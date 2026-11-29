@@ -868,6 +868,24 @@ int proc_dointvec_minmax(const struct ctl_table *table, int dir,
 			   (union proc_vec_conv){ .int_conv = do_proc_int_conv_minmax });
 }
 
+/* Restrict writes to a bounded scalar sysctl to administrators. */
+int proc_dointvec_minmax_admin(const struct ctl_table *table, int dir,
+			       void *buffer, size_t *lenp, loff_t *ppos)
+{
+	const int *min = table->extra1;
+	const int *max = table->extra2;
+
+	if (SYSCTL_USER_TO_KERN(dir) && !capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	if (!table->data || table->maxlen != sizeof(int) ||
+	    !min || !max || *min > *max)
+		return -EINVAL;
+
+	return proc_dointvec_minmax(table, dir, buffer, lenp, ppos);
+}
+EXPORT_SYMBOL_GPL(proc_dointvec_minmax_admin);
+
 /**
  * proc_douintvec_minmax - read a vector of unsigned ints with min/max values
  * @table: the sysctl table

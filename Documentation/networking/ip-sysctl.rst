@@ -953,6 +953,15 @@ tcp_stdurg - BOOLEAN
 
 	Default: 0 (disabled)
 
+tcp_simultaneous_open - BOOLEAN
+	Allow an actively connecting TCP socket to accept a crossed SYN
+	and perform a simultaneous open. Applies to IPv4 and IPv6.
+
+	This is a system-wide setting exposed in the initial network
+	namespace. Writes require ``CAP_SYS_ADMIN``.
+
+	Default is 0 (disabled).
+
 tcp_synack_retries - INTEGER
 	Number of times SYNACKs for a passive TCP connection attempt will
 	be retransmitted. Values above 127 are treated as 127. Default value
