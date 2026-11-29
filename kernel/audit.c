@@ -1787,8 +1787,8 @@ static int __init audit_enable(char *str)
 		audit_default = AUDIT_ON;
 	}
 
-	if (audit_default == AUDIT_OFF)
-		audit_initialized = AUDIT_DISABLED;
+	audit_initialized = audit_default == AUDIT_OFF ?
+			    AUDIT_DISABLED : AUDIT_UNINITIALIZED;
 	if (audit_set_enabled(audit_default))
 		pr_err("audit: error setting audit state (%d)\n",
 		       audit_default);
