@@ -511,6 +511,15 @@ shrinks the kernel's attack surface.
   used.
 = ======================================================================
 
+With ``CONFIG_IO_URING_PRIVILEGED``, callers of ``io_uring_setup()``,
+``io_uring_enter()`` and ``io_uring_register()`` require ``CAP_SYS_ADMIN``
+in the initial user namespace, including when they inherit an existing
+ring. Other callers receive ``EOPNOTSUPP``. The setup sysctl can still
+deny all new rings. Submission-queue polling is unavailable in this mode
+because it accepts submissions from shared memory without a system call.
+Previously submitted requests can complete and descriptor close releases
+the usual references.
+
 
 io_uring_group
 ==============
