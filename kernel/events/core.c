@@ -14147,6 +14147,9 @@ SYSCALL_DEFINE5(perf_event_open,
 	int f_flags = O_RDWR;
 	int cgroup_fd = -1;
 
+	if (IS_ENABLED(CONFIG_PERF_EVENTS_PRIVILEGED) && !perfmon_capable())
+		return -EACCES;
+
 	/* for future expandability... */
 	if (flags & ~PERF_FLAG_ALL)
 		return -EINVAL;
