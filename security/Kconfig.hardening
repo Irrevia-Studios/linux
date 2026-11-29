@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 menu "Kernel hardening options"
 
+config HARDENED_SYSCTL_DEFAULTS
+	bool "Enable hardened sysctl defaults"
+	help
+	  Initialize kernel.kptr_restrict and net.core.bpf_jit_harden to 2.
+	  Set fs.protected_symlinks and fs.protected_hardlinks to 1, and
+	  fs.protected_fifos and fs.protected_regular to 2. Set
+	  kernel.io_uring_disabled to 1.
+
 menu "Memory initialization"
 
 config CC_HAS_AUTO_VAR_INIT_PATTERN
