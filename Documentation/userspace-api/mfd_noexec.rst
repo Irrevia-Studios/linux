@@ -66,7 +66,8 @@ The new pid namespaced sysctl vm.memfd_noexec has 3 values:
 	MFD_NOEXEC_SEAL was set.
 
  - 2: MEMFD_NOEXEC_SCOPE_NOEXEC_ENFORCED
-	memfd_create() without MFD_NOEXEC_SEAL will be rejected.
+	memfd_create() implies MFD_NOEXEC_SEAL when neither flag is set.
+	Requests with MFD_EXEC fail with EACCES.
 
 The sysctl allows finer control of memfd_create for old software that
 doesn't set the executable bit; for example, a container with

@@ -36,9 +36,9 @@ handlers apply. The Irrevia x86_64 defconfig selects this option.
      - Protect FIFO and regular-file opens with ``O_CREAT`` in group- or
        world-writable sticky directories.
    * - ``vm.memfd_noexec``
-     - 1
-     - Make new memfds non-executable and seal that state unless execution is
-       explicitly requested with ``MFD_EXEC``.
+     - 2
+     - Create non-executable, execution-sealed memfds and reject explicit
+       ``MFD_EXEC`` requests.
    * - ``dev.tty.ldisc_autoload``
      - 0
      - Require ``CAP_SYS_MODULE`` to autoload TTY line disciplines.
