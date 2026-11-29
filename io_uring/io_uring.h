@@ -2,6 +2,7 @@
 #ifndef IOU_CORE_H
 #define IOU_CORE_H
 
+#include <linux/capability.h>
 #include <linux/errno.h>
 #include <linux/file.h>
 #include <linux/lockdep.h>
@@ -32,6 +33,11 @@ struct io_ctx_config {
 	struct io_rings_layout layout;
 	struct io_uring_params __user *uptr;
 };
+
+static inline bool io_uring_user_allowed(void)
+{
+	return !IS_ENABLED(CONFIG_IO_URING_PRIVILEGED) || capable(CAP_SYS_ADMIN);
+}
 
 #define IORING_FEAT_FLAGS (IORING_FEAT_SINGLE_MMAP |\
 			IORING_FEAT_NODROP |\

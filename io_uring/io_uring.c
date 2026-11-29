@@ -2855,6 +2855,9 @@ SYSCALL_DEFINE6(io_uring_enter, unsigned int, fd, u32, to_submit,
 	struct file *file;
 	long ret;
 
+	if (!io_uring_user_allowed())
+		return -EOPNOTSUPP;
+
 	if (unlikely(flags & ~IORING_ENTER_FLAGS))
 		return -EINVAL;
 
@@ -3056,6 +3059,8 @@ static int io_uring_sanitise_params(struct io_uring_params *p)
 
 	if (flags & ~IORING_SETUP_FLAGS)
 		return -EINVAL;
+	if (IS_ENABLED(CONFIG_IO_URING_PRIVILEGED) && (flags & IORING_SETUP_SQPOLL))
+		return -EOPNOTSUPP;
 
 	if (flags & IORING_SETUP_SQ_REWIND) {
 		if ((flags & IORING_SETUP_SQPOLL) ||
@@ -3382,10 +3387,14 @@ static inline int io_uring_allowed(void)
 	int disabled = READ_ONCE(sysctl_io_uring_disabled);
 	kgid_t io_uring_group;
 
+	if (!io_uring_user_allowed())
+		return -EOPNOTSUPP;
+
 	if (disabled == 2)
 		return -EPERM;
 
-	if (disabled == 0 || capable(CAP_SYS_ADMIN))
+	if (disabled == 0 || IS_ENABLED(CONFIG_IO_URING_PRIVILEGED) ||
+	    capable(CAP_SYS_ADMIN))
 		goto allowed_lsm;
 
 	io_uring_group = make_kgid(&init_user_ns, sysctl_io_uring_group);

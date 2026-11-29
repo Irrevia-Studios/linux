@@ -1107,6 +1107,9 @@ SYSCALL_DEFINE4(io_uring_register, unsigned int, fd, unsigned int, opcode,
 	struct file *file;
 	bool use_registered_ring;
 
+	if (!io_uring_user_allowed())
+		return -EOPNOTSUPP;
+
 	use_registered_ring = !!(opcode & IORING_REGISTER_USE_REGISTERED_RING);
 	opcode &= ~IORING_REGISTER_USE_REGISTERED_RING;
 

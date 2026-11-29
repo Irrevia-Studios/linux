@@ -38,6 +38,12 @@ requests.  ``aio-max-nr`` allows you to change the maximum value
 ``aio-max-nr`` does not result in the
 pre-allocation or re-sizing of any kernel data structures.
 
+With ``CONFIG_AIO_PRIVILEGED``, legacy AIO system calls require
+``CAP_SYS_ADMIN`` in the initial user namespace. Other callers receive
+``EOPNOTSUPP``, including through compatibility entry points. Requests
+already submitted can complete and the kernel releases contexts on
+address-space exit.
+
 dentry-negative
 ----------------------------
 

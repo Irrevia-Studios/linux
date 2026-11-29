@@ -1723,6 +1723,14 @@ config AIO
 	  by some high performance threaded applications. Disabling
 	  this option saves about 7k.
 
+config AIO_PRIVILEGED
+	bool "Restrict legacy AIO system calls to administrators"
+	depends on AIO
+	help
+	  Require initial-user-namespace CAP_SYS_ADMIN for all legacy AIO
+	  system calls, including the compatibility entry points. Other
+	  callers receive EOPNOTSUPP.
+
 config IO_URING
 	bool "Enable IO uring support" if EXPERT
 	select IO_WQ
@@ -1731,6 +1739,15 @@ config IO_URING
 	  This option enables support for the io_uring interface, enabling
 	  applications to submit and complete IO through submission and
 	  completion rings that are shared between the kernel and application.
+
+config IO_URING_PRIVILEGED
+	bool "Restrict io_uring system calls to administrators"
+	depends on IO_URING
+	help
+	  Require initial-user-namespace CAP_SYS_ADMIN for io_uring setup,
+	  registration and submission system calls. Other callers receive
+	  EOPNOTSUPP. Disable submission-queue polling so new submissions
+	  always enter through an authorized system call.
 
 config GCOV_PROFILE_URING
 	bool "Enable GCOV profiling on the io_uring subsystem"

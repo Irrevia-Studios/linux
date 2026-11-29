@@ -23,6 +23,7 @@
 #include <linux/uio.h>
 
 #include <linux/sched/signal.h>
+#include <linux/capability.h>
 #include <linux/fs.h>
 #include <linux/file.h>
 #include <linux/mm.h>
@@ -76,6 +77,11 @@ struct aio_ring {
 #define AIO_PLUG_THRESHOLD	2
 
 #define AIO_RING_PAGES	8
+
+static bool aio_user_allowed(void)
+{
+	return !IS_ENABLED(CONFIG_AIO_PRIVILEGED) || capable(CAP_SYS_ADMIN);
+}
 
 struct kioctx_table {
 	struct rcu_head		rcu;
@@ -1448,6 +1454,9 @@ SYSCALL_DEFINE2(io_setup, unsigned, nr_events, aio_context_t __user *, ctxp)
 	unsigned long ctx;
 	long ret;
 
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
+
 	ret = get_user(ctx, ctxp);
 	if (unlikely(ret))
 		goto out;
@@ -1478,6 +1487,9 @@ COMPAT_SYSCALL_DEFINE2(io_setup, unsigned, nr_events, u32 __user *, ctx32p)
 	struct kioctx *ioctx = NULL;
 	unsigned long ctx;
 	long ret;
+
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
 
 	ret = get_user(ctx, ctx32p);
 	if (unlikely(ret))
@@ -1513,7 +1525,12 @@ out:
  */
 SYSCALL_DEFINE1(io_destroy, aio_context_t, ctx)
 {
-	struct kioctx *ioctx = lookup_ioctx(ctx);
+	struct kioctx *ioctx;
+
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
+
+	ioctx = lookup_ioctx(ctx);
 	if (likely(NULL != ioctx)) {
 		struct ctx_rq_wait wait;
 		int ret;
@@ -2155,6 +2172,9 @@ SYSCALL_DEFINE3(io_submit, aio_context_t, ctx_id, long, nr,
 	int i = 0;
 	struct blk_plug plug;
 
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
+
 	if (unlikely(nr < 0))
 		return -EINVAL;
 
@@ -2196,6 +2216,9 @@ COMPAT_SYSCALL_DEFINE3(io_submit, compat_aio_context_t, ctx_id,
 	long ret = 0;
 	int i = 0;
 	struct blk_plug plug;
+
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
 
 	if (unlikely(nr < 0))
 		return -EINVAL;
@@ -2249,6 +2272,9 @@ SYSCALL_DEFINE3(io_cancel, aio_context_t, ctx_id, struct iocb __user *, iocb,
 	int ret = -EINVAL;
 	u32 key;
 	u64 obj = (u64)(unsigned long)iocb;
+
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
 
 	if (unlikely(get_user(key, &iocb->aio_key)))
 		return -EFAULT;
@@ -2325,6 +2351,9 @@ SYSCALL_DEFINE5(io_getevents, aio_context_t, ctx_id,
 	struct timespec64	ts;
 	int			ret;
 
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
+
 	if (timeout && unlikely(get_timespec64(&ts, timeout)))
 		return -EFAULT;
 
@@ -2353,6 +2382,9 @@ SYSCALL_DEFINE6(io_pgetevents,
 	struct timespec64	ts;
 	bool interrupted;
 	int ret;
+
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
 
 	if (timeout && unlikely(get_timespec64(&ts, timeout)))
 		return -EFAULT;
@@ -2389,6 +2421,9 @@ SYSCALL_DEFINE6(io_pgetevents_time32,
 	bool interrupted;
 	int ret;
 
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
+
 	if (timeout && unlikely(get_old_timespec32(&ts, timeout)))
 		return -EFAULT;
 
@@ -2423,6 +2458,9 @@ SYSCALL_DEFINE5(io_getevents_time32, __u32, ctx_id,
 	struct timespec64 t;
 	int ret;
 
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
+
 	if (timeout && get_old_timespec32(&t, timeout))
 		return -EFAULT;
 
@@ -2455,6 +2493,9 @@ COMPAT_SYSCALL_DEFINE6(io_pgetevents,
 	struct timespec64 t;
 	bool interrupted;
 	int ret;
+
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
 
 	if (timeout && get_old_timespec32(&t, timeout))
 		return -EFAULT;
@@ -2490,6 +2531,9 @@ COMPAT_SYSCALL_DEFINE6(io_pgetevents_time64,
 	struct timespec64 t;
 	bool interrupted;
 	int ret;
+
+	if (!aio_user_allowed())
+		return -EOPNOTSUPP;
 
 	if (timeout && get_timespec64(&t, timeout))
 		return -EFAULT;
