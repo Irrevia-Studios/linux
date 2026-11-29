@@ -616,6 +616,8 @@ Kernel parameters
 			    enabled, storing at most audit_backlog_limit
 			    messages in RAM until it is fully enabled by the
 			    userspace auditd.
+			When specified more than once, the final setting
+			controls initialization.
 			Default: unset
 
 	audit_backlog_limit= [KNL] Set the audit queue size limit.
