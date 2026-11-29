@@ -28,6 +28,7 @@
 #include <linux/stackprotector.h>
 #include <linux/utsname.h>
 #include <linux/efi.h>
+#include <xen/xen.h>
 
 #include <asm/alternative.h>
 #include <asm/cmdline.h>
@@ -501,6 +502,15 @@ void cr4_update_irqsoff(unsigned long set, unsigned long clear)
 	if (newval != cr4) {
 		this_cpu_write(cpu_tlbstate.cr4, newval);
 		__write_cr4(newval);
+	}
+
+	if (IS_ENABLED(CONFIG_HARDENED_KERNEL_INVARIANTS) &&
+	    static_branch_likely(&cr_pinning) && !xen_pv_domain()) {
+		unsigned long live = __read_cr4();
+
+		if (unlikely(live != newval))
+			panic("CPU %u: CR4 shadow %lx differs from live %lx",
+			      smp_processor_id(), newval, live);
 	}
 }
 EXPORT_SYMBOL_FOR_KVM(cr4_update_irqsoff);

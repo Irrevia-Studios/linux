@@ -12,6 +12,8 @@
 #ifndef __LIBATA_H__
 #define __LIBATA_H__
 
+#include <linux/panic.h>
+
 #define DRV_NAME	"libata"
 #define DRV_VERSION	"3.00"	/* must be exactly four chars */
 
@@ -91,6 +93,17 @@ extern void ata_qc_free(struct ata_queued_cmd *qc);
 extern void ata_qc_issue(struct ata_port *ap, struct ata_queued_cmd *qc)
 	__must_hold(ap->lock);
 extern void __ata_qc_complete(struct ata_queued_cmd *qc);
+
+static inline bool ata_qc_check_present(const struct ata_queued_cmd *qc)
+{
+	if (likely(qc))
+		return true;
+
+	pr_err_ratelimited("ATA: completion without a queued command\n");
+	if (IS_ENABLED(CONFIG_HARDENED_KERNEL_INVARIANTS))
+		add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+	return false;
+}
 extern int atapi_check_dma(struct ata_queued_cmd *qc);
 extern void swap_buf_le16(u16 *buf, unsigned int buf_words);
 extern bool ata_phys_link_online(struct ata_link *link);

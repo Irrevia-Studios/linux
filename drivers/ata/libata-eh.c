@@ -1223,8 +1223,11 @@ static void __ata_eh_qc_complete(struct ata_queued_cmd *qc)
  */
 static void ata_eh_qc_complete(struct ata_queued_cmd *qc)
 {
-	struct scsi_cmnd *scmd = qc->scsicmd;
+	struct scsi_cmnd *scmd;
 
+	if (!ata_qc_check_present(qc))
+		return;
+	scmd = qc->scsicmd;
 	scmd->retries = scmd->allowed;
 	__ata_eh_qc_complete(qc);
 }
@@ -1242,8 +1245,11 @@ static void ata_eh_qc_complete(struct ata_queued_cmd *qc)
  */
 static void ata_eh_qc_retry(struct ata_queued_cmd *qc)
 {
-	struct scsi_cmnd *scmd = qc->scsicmd;
+	struct scsi_cmnd *scmd;
 
+	if (!ata_qc_check_present(qc))
+		return;
+	scmd = qc->scsicmd;
 	if (!qc->err_mask)
 		scmd->allowed++;
 	__ata_eh_qc_complete(qc);
