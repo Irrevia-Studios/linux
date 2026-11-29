@@ -152,6 +152,10 @@ One can select between RSA (``MODULE_SIG_KEY_TYPE_RSA``), ECDSA
 (``MODULE_SIG_KEY_TYPE_ECDSA``) and ML-DSA (``MODULE_SIG_KEY_TYPE_MLDSA_*``) to
 generate an RSA 4k, a NIST P-384 keypair or an ML-DSA 44, 65 or 87 keypair.
 
+Select ``CONFIG_MODULE_SIG_MLDSA_PURE`` to sign module contents directly
+with ML-DSA's internal hash and omit CMS authenticated attributes. This
+mode requires OpenSSL 4.0 or newer and an ML-DSA private key.
+
 It is strongly recommended that you provide your own x509.genkey file.
 
 Most notably, in the x509.genkey file, the req_distinguished_name section
@@ -235,6 +239,8 @@ The following is an example to sign a kernel module::
 The hash algorithm used does not have to match the one configured, but if it
 doesn't, you should make sure that hash algorithm is either built into the
 kernel or can be loaded without requiring itself.
+
+Pass ``none`` in place of the hash algorithm to use ML-DSA internal hashing.
 
 If the private key requires a passphrase or PIN, it can be provided in the
 $KBUILD_SIGN_PIN environment variable.

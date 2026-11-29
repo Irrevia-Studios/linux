@@ -408,6 +408,15 @@ config DEBUG_INFO_BTF
 	  Turning this on requires pahole v1.22 or later, which will convert
 	  DWARF type info into equivalent deduplicated BTF type info.
 
+config DEBUG_INFO_BTF_ONLY
+	bool "Retain only BTF debug information in the linked kernel and modules"
+	depends on DEBUG_INFO_BTF
+	help
+	  Generate DWARF during compilation for pahole, then omit it from
+	  the final linked kernel and strip it from modules after BTF
+	  generation. This retains BTF for consumers such as BPF CO-RE.
+	  Deferred stripping keeps the DWARF input in intermediate objects.
+
 config PAHOLE_HAS_BTF_TAG
 	def_bool PAHOLE_VERSION >= 123
 	depends on CC_IS_CLANG
@@ -444,6 +453,7 @@ config MODULE_ALLOW_BTF_MISMATCH
 
 config GDB_SCRIPTS
 	bool "Provide GDB scripts for kernel debugging"
+	depends on !DEBUG_INFO_BTF_ONLY
 	help
 	  This creates the required links to GDB helper scripts in the
 	  build directory. If you load vmlinux into gdb, the helper

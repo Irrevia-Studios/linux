@@ -53,14 +53,14 @@ config SND_SOC_SOF_COMPRESS
 	select SND_SOC_COMPRESS
 
 config SND_SOC_SOF_DEBUG_PROBES
-	tristate
+	tristate "SOF audio pipeline data probes"
+	depends on SND_SOC_SOF_AMD_COMMON || SND_SOC_SOF_HDA_GENERIC
+	default y
 	select SND_SOC_SOF_CLIENT
 	select SND_SOC_COMPRESS
 	help
 	  This option enables the data probing feature that can be used to
 	  gather data directly from specific points of the audio pipeline.
-	  This option is not user-selectable but automagically handled by
-	  'select' statements at a higher level.
 
 config SND_SOC_SOF_CLIENT
 	tristate

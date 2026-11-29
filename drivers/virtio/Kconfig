@@ -61,7 +61,7 @@ config VIRTIO_PCI
 	  If unsure, say M.
 
 config VIRTIO_PCI_ADMIN_LEGACY
-	bool
+	bool "Support legacy virtio PCI administration commands"
 	depends on VIRTIO_PCI && (X86 || COMPILE_TEST)
 	default y
 

@@ -20,6 +20,6 @@ config CB710_DEBUG
 	  say N here.  This adds a lot of debugging output to dmesg.
 
 config CB710_DEBUG_ASSUMPTIONS
-	bool
+	bool "Check CB710 driver assumptions"
 	depends on CB710_CORE != n
 	default y
