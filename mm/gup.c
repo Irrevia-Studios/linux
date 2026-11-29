@@ -1234,6 +1234,10 @@ static int check_vma_flags(struct vm_area_struct *vma, unsigned long gup_flags)
 		return -EFAULT;
 
 	if (write) {
+		/* A forced write must not replace executable file contents. */
+		if (execmod_protected_mapping(vma->vm_file, &vma->flags))
+			return -EFAULT;
+
 		if (!vma_anon &&
 		    !writable_file_mapping_allowed(vma, gup_flags))
 			return -EFAULT;

@@ -2687,7 +2687,7 @@ static int __mmap_new_file_vma(struct mmap_state *map,
 	vma_clear_flags_mask(vma, VMA_LOCKED_MASK);
 	error = mmap_file(vma->vm_file, vma);
 	map->vm_file = vma->vm_file;
-	if (!error && map_deny_write_exec(&map->vma_flags, &vma->flags))
+	if (!error && mmap_exec_denied(map->vm_file, &map->vma_flags, &vma->flags))
 		error = -EACCES;
 
 	if (error) {
@@ -2996,7 +2996,7 @@ static int call_mmap_prepare(struct mmap_state *map,
 	/* It's invalid for mmap_prepare hooks to clear vm_ops. */
 	if (!desc->vm_ops)
 		return -EINVAL;
-	if (map_deny_write_exec(&map->vma_flags, &desc->vma_flags))
+	if (mmap_exec_denied(map->vm_file, &map->vma_flags, &desc->vma_flags))
 		return -EACCES;
 
 	err = call_action_prepare(map, desc);
@@ -3185,8 +3185,7 @@ unsigned long mmap_region(struct file *file, unsigned long addr,
 
 	mmap_assert_write_locked(current->mm);
 
-	/* Check to see if MDWE is applicable. */
-	if (map_deny_write_exec(&vma_flags, &vma_flags))
+	if (mmap_exec_denied(file, &vma_flags, &vma_flags))
 		return -EACCES;
 
 	/* Allow architectures to sanity-check the vm_flags. */

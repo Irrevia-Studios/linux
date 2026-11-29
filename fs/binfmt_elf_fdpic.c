@@ -157,6 +157,14 @@ static int elf_fdpic_fetch_phdrs(struct elf_fdpic_params *params,
 	if (unlikely(retval != size))
 		return retval < 0 ? retval : -ENOEXEC;
 
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD)) {
+		phdr = params->phdrs;
+		for (loop = 0; loop < params->hdr.e_phnum; loop++, phdr++) {
+			if (elf_disallowed_executable_segment(phdr->p_type, phdr->p_flags))
+				return -EACCES;
+		}
+	}
+
 	/* determine stack size for this binary */
 	phdr = params->phdrs;
 	for (loop = 0; loop < params->hdr.e_phnum; loop++, phdr++) {

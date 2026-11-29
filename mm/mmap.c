@@ -409,6 +409,13 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
 	vma_flags_set(&vma_flags, VMA_MAYREAD_BIT, VMA_MAYWRITE_BIT,
 		      VMA_MAYEXEC_BIT);
 
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD) &&
+	    ((flags & MAP_STACK) || vma_flags_is_stack(&vma_flags))) {
+		if (vma_flags_test(&vma_flags, VMA_EXEC_BIT))
+			return -EACCES;
+		vma_flags_clear(&vma_flags, VMA_MAYEXEC_BIT);
+	}
+
 	/* Obtain the address to map to. we verify (or select) it and ensure
 	 * that it represents a valid section of the address space.
 	 */

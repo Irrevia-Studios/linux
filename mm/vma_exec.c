@@ -137,6 +137,8 @@ int create_init_stack_vma(struct mm_struct *mm, struct vm_area_struct **vmap,
 		goto err_ksm;
 
 	vma_flags_set_mask(&flags, VMA_STACK_FLAGS);
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD))
+		vma_flags_clear(&flags, VMA_EXEC_BIT, VMA_MAYEXEC_BIT);
 	vma_set_anonymous(vma);
 
 	/*

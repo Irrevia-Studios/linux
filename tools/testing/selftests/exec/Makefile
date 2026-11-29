@@ -22,6 +22,9 @@ TEST_GEN_PROGS += null-argv
 TEST_GEN_PROGS += check-exec
 TEST_GEN_PROGS += personality
 
+# Run manually on kernels with CONFIG_DENY_EXECSTACK_EXECMOD=y.
+TEST_GEN_PROGS_EXTENDED += execstack-execmod execstack-elf
+
 # binfmt_misc must not be reachable as an exec source or as a stacking layer,
 # or an 'F' entry can pin the instance that owns it. Unprivileged, no bpf.
 TEST_GEN_PROGS += binfmt_misc_selfpin
@@ -105,6 +108,8 @@ $(OUTPUT)/inc: $(CHECK_EXEC_SAMPLES)/inc.c
 	$(CC) $(CFLAGS) $(LDFLAGS) $< -o $@
 $(OUTPUT)/set-exec: $(CHECK_EXEC_SAMPLES)/set-exec.c
 	$(CC) $(CFLAGS) $(LDFLAGS) $< -o $@
+$(OUTPUT)/execstack-elf: false.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-z,execstack $< -o $@
 $(OUTPUT)/script-exec.inc: $(CHECK_EXEC_SAMPLES)/script-exec.inc
 	cp $< $@
 $(OUTPUT)/script-noexec.inc: $(CHECK_EXEC_SAMPLES)/script-noexec.inc
