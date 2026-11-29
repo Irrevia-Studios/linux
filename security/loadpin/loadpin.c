@@ -49,7 +49,7 @@ static char *exclude_read_files[READING_MAX_ID];
 static int ignore_read_file_id[READING_MAX_ID] __ro_after_init;
 static struct super_block *pinned_root;
 static DEFINE_SPINLOCK(pinned_root_spinlock);
-#ifdef CONFIG_SECURITY_LOADPIN_VERITY
+#if defined(CONFIG_SECURITY_LOADPIN_VERITY) && !defined(CONFIG_SECURITY_LOADPIN_VERITY_BUILTIN)
 static bool deny_reading_verity_digests;
 #endif
 
@@ -272,11 +272,21 @@ enum loadpin_securityfs_interface_index {
 	LOADPIN_DM_VERITY,
 };
 
-static int read_trusted_verity_root_digests(unsigned int fd)
+#ifdef CONFIG_SECURITY_LOADPIN_VERITY_BUILTIN
+static int read_trusted_verity_root_digests(void __user *uarg)
+{
+	return -EPERM;
+}
+#else
+static int read_trusted_verity_root_digests(void __user *uarg)
 {
 	void *data;
 	int rc;
 	char *p, *d;
+	unsigned int fd;
+
+	if (copy_from_user(&fd, uarg, sizeof(fd)))
+		return -EFAULT;
 
 	if (deny_reading_verity_digests)
 		return -EPERM;
@@ -370,20 +380,15 @@ err:
 
 	return rc;
 }
+#endif
 
 /******************************** securityfs ********************************/
 
 static long dm_verity_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
-	void __user *uarg = (void __user *)arg;
-	unsigned int fd;
-
 	switch (cmd) {
 	case LOADPIN_IOC_SET_TRUSTED_VERITY_DIGESTS:
-		if (copy_from_user(&fd, uarg, sizeof(fd)))
-			return -EFAULT;
-
-		return read_trusted_verity_root_digests(fd);
+		return read_trusted_verity_root_digests((void __user *)arg);
 
 	default:
 		return -EINVAL;
@@ -406,6 +411,7 @@ static const struct file_operations loadpin_dm_verity_ops = {
 static int __init init_loadpin_securityfs(void)
 {
 	struct dentry *loadpin_dir, *dentry;
+	umode_t mode = IS_ENABLED(CONFIG_SECURITY_LOADPIN_VERITY_BUILTIN) ? 0400 : 0600;
 
 	loadpin_dir = securityfs_create_dir("loadpin", NULL);
 	if (IS_ERR(loadpin_dir)) {
@@ -414,7 +420,7 @@ static int __init init_loadpin_securityfs(void)
 		return PTR_ERR(loadpin_dir);
 	}
 
-	dentry = securityfs_create_file("dm-verity", 0600, loadpin_dir,
+	dentry = securityfs_create_file("dm-verity", mode, loadpin_dir,
 					(void *)LOADPIN_DM_VERITY, &loadpin_dm_verity_ops);
 	if (IS_ERR(dentry)) {
 		pr_err("LoadPin: could not create securityfs entry 'dm-verity': %ld\n",

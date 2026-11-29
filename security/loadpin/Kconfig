@@ -42,3 +42,22 @@ config SECURITY_LOADPIN_VERITY
 
 	  This is followed by the verity digests, with one digest per
 	  line.
+
+config SECURITY_LOADPIN_VERITY_BUILTIN
+	bool "Use a built-in LoadPin verity allowlist"
+	depends on SECURITY_LOADPIN_VERITY
+	help
+	  Use only the additional verity volumes named in the kernel
+	  configuration and deny provisioning digests through securityfs.
+	  The first filesystem pin and enforcement policy still apply.
+
+config SECURITY_LOADPIN_VERITY_BUILTIN_ROOTS
+	string "Built-in LoadPin verity volumes"
+	depends on SECURITY_LOADPIN_VERITY_BUILTIN
+	default ""
+	help
+	  Space-separated records in this form:
+	  algorithm:version:data_block_bytes:hash_block_bytes:data_blocks:digest:salt
+	  Provide digest and salt as hex, with '-' for an absent salt. Use
+	  the decimal values from the verity table. An empty string permits
+	  no additional filesystems.
