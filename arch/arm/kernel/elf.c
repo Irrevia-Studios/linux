@@ -115,8 +115,7 @@ EXPORT_SYMBOL(arm_elf_read_implies_exec);
 
 void elf_fdpic_arch_lay_out_mm(struct elf_fdpic_params *exec_params,
 			       struct elf_fdpic_params *interp_params,
-			       unsigned long *start_stack,
-			       unsigned long *start_brk)
+			       unsigned long *start_stack)
 {
 	elf_set_personality(&exec_params->hdr);
 

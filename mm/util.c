@@ -338,14 +338,33 @@ EXPORT_SYMBOL(vma_set_file);
 #define STACK_RND_MASK (0x7ff >> (PAGE_SHIFT - 12))     /* 8MB of VA */
 #endif
 
+#ifdef CONFIG_HARDENED_USER_ASLR
+unsigned long stack_aslr_max_offset(unsigned long task_size, bool compat)
+{
+	unsigned long pages = (task_size >> (PAGE_SHIFT + 3)) + 1;
+	unsigned int bits = mmap_rnd_bits_max;
+
+#ifdef CONFIG_HAVE_ARCH_MMAP_RND_COMPAT_BITS
+	if (compat)
+		bits = mmap_rnd_compat_bits_max;
+#endif
+	/* Keep the stack displacement within one eighth of the window. */
+	pages = min(1UL << bits, rounddown_pow_of_two(pages));
+	return (pages - 1) << PAGE_SHIFT;
+}
+#endif
+
 unsigned long randomize_stack_top(unsigned long stack_top)
 {
 	unsigned long random_variable = 0;
 
 	if (current->flags & PF_RANDOMIZE) {
-		random_variable = get_random_long();
-		random_variable &= STACK_RND_MASK;
-		random_variable <<= PAGE_SHIFT;
+		if (IS_ENABLED(CONFIG_HARDENED_USER_ASLR))
+			random_variable = arch_mmap_rnd() &
+				stack_aslr_max_offset(stack_top, stack_top <= SZ_4G);
+		else
+			random_variable = (get_random_long() & STACK_RND_MASK)
+					  << PAGE_SHIFT;
 	}
 #ifdef CONFIG_STACK_GROWSUP
 	return PAGE_ALIGN(stack_top) + random_variable;
@@ -387,25 +406,17 @@ unsigned long randomize_page(unsigned long start, unsigned long range)
 }
 
 #ifdef CONFIG_ARCH_WANT_DEFAULT_TOPDOWN_MMAP_LAYOUT
-unsigned long __weak arch_randomize_brk(struct mm_struct *mm)
-{
-	/* Is the current task 32bit ? */
-	if (!IS_ENABLED(CONFIG_64BIT) || is_compat_task())
-		return randomize_page(mm->brk, SZ_32M);
-
-	return randomize_page(mm->brk, SZ_1G);
-}
-
 unsigned long arch_mmap_rnd(void)
 {
 	unsigned long rnd;
 
 #ifdef CONFIG_HAVE_ARCH_MMAP_RND_COMPAT_BITS
 	if (is_compat_task())
-		rnd = get_random_long() & ((1UL << mmap_rnd_compat_bits) - 1);
+		rnd = get_random_long() &
+		      ((1UL << READ_ONCE(mmap_rnd_compat_bits)) - 1);
 	else
 #endif /* CONFIG_HAVE_ARCH_MMAP_RND_COMPAT_BITS */
-		rnd = get_random_long() & ((1UL << mmap_rnd_bits) - 1);
+		rnd = get_random_long() & ((1UL << READ_ONCE(mmap_rnd_bits)) - 1);
 
 	return rnd << PAGE_SHIFT;
 }
@@ -446,8 +457,12 @@ static unsigned long mmap_base(const unsigned long rnd, const struct rlimit *rli
 	unsigned long pad = stack_guard_gap;
 
 	/* Account for stack randomization if necessary */
-	if (current->flags & PF_RANDOMIZE)
-		pad += (STACK_RND_MASK << PAGE_SHIFT);
+	if (current->flags & PF_RANDOMIZE) {
+		if (IS_ENABLED(CONFIG_HARDENED_USER_ASLR))
+			pad += stack_aslr_max_offset(STACK_TOP, is_compat_task());
+		else
+			pad += STACK_RND_MASK << PAGE_SHIFT;
+	}
 
 	/* Values close to RLIM_INFINITY can overflow. */
 	if (gap + pad > gap)

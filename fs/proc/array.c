@@ -648,7 +648,7 @@ static int do_task_stat(struct seq_file *m, struct pid_namespace *ns,
 	if (mm && permitted) {
 		seq_put_decimal_ull(m, " ", mm->start_data);
 		seq_put_decimal_ull(m, " ", mm->end_data);
-		seq_put_decimal_ull(m, " ", mm->start_brk);
+		seq_put_decimal_ull(m, " ", 0); /* Reserved start_brk field. */
 		seq_put_decimal_ull(m, " ", mm->arg_start);
 		seq_put_decimal_ull(m, " ", mm->arg_end);
 		seq_put_decimal_ull(m, " ", mm->env_start);

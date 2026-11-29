@@ -10037,9 +10037,7 @@ static void perf_event_mmap_event(struct perf_mmap_event *mmap_event)
 		if (!name)
 			name = (char *)arch_vma_name(vma);
 		if (!name) {
-			if (vma_is_initial_heap(vma))
-				name = "[heap]";
-			else if (vma_is_initial_stack(vma))
+			if (vma_is_initial_stack(vma))
 				name = "[stack]";
 			else
 				name = "//anon";

@@ -76,6 +76,10 @@ COND_SYSCALL(timerfd_gettime32);
 COND_SYSCALL(acct);
 COND_SYSCALL(capget);
 COND_SYSCALL(capset);
+COND_SYSCALL(brk);
+#ifdef CONFIG_ALPHA
+COND_SYSCALL(osf_brk);
+#endif
 COND_SYSCALL(futex);
 COND_SYSCALL(futex_time32);
 COND_SYSCALL(set_robust_list);

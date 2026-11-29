@@ -505,6 +505,31 @@ static unsigned long maximum_alignment(struct elf_phdr *cmds, int nr)
 	return ELF_PAGEALIGN(alignment);
 }
 
+static bool hardened_pie_load_bias(unsigned long vaddr, unsigned long alignment,
+				   unsigned long *bias)
+{
+	const unsigned long floor = (unsigned long)SZ_4G;
+	unsigned long first_page = ELF_PAGESTART(vaddr);
+	unsigned long addr, random = 0;
+
+	alignment = max_t(unsigned long, alignment, ELF_MIN_ALIGN);
+	/*
+	 * The first mapping must be at or above the floor, and the bias
+	 * relative to its ELF address must preserve PT_LOAD alignment.
+	 * Apply ASLR in multiples of the alignment from that first slot.
+	 */
+	addr = ALIGN_DOWN(floor, alignment) + (first_page & (alignment - 1));
+	if (addr < floor && check_add_overflow(addr, alignment, &addr))
+		return false;
+	if (current->flags & PF_RANDOMIZE)
+		random = ALIGN_DOWN(arch_mmap_rnd(), alignment);
+	if (check_add_overflow(addr, random, &addr) || BAD_ADDR(addr))
+		return false;
+
+	*bias = addr - first_page;
+	return true;
+}
+
 /**
  * load_elf_phdrs() - load ELF program headers
  * @elf_ex:   ELF header of the binary whose program headers should be loaded
@@ -834,8 +859,6 @@ static int load_elf_binary(struct linux_binprm *bprm)
 	unsigned long error;
 	struct elf_phdr *elf_ppnt, *elf_phdata, *interp_elf_phdata = NULL;
 	struct elf_phdr *elf_property_phdata = NULL;
-	unsigned long elf_brk;
-	bool brk_moved = false;
 	int retval, i;
 	unsigned long elf_entry;
 	unsigned long e_entry;
@@ -1042,7 +1065,6 @@ out_free_interp:
 	if (retval < 0)
 		goto out_free_dentry;
 
-	elf_brk = 0;
 
 	start_code = ~0UL;
 	end_code = 0;
@@ -1083,6 +1105,9 @@ out_free_interp:
 			 */
 			elf_flags |= MAP_FIXED_NOREPLACE;
 		} else if (elf_ex->e_type == ET_DYN) {
+			bool hardened_pie = interpreter &&
+				IS_ENABLED(CONFIG_HARDENED_USER_ASLR) && ELF_CLASS == ELFCLASS64;
+
 			/*
 			 * This logic is run once for the first LOAD Program
 			 * Header for ET_DYN binaries to calculate the
@@ -1134,27 +1159,26 @@ out_free_interp:
 			 * "./ld.so someprog" to test out a new version of
 			 * the loader, the subsequent program that the
 			 * loader loads must avoid the loader itself, so
-			 * they cannot share the same load range. Sufficient
-			 * room for the brk must be allocated with the
-			 * loader as well, since brk must be available with
-			 * the loader.
+			 * they cannot share the same load range.
 			 *
 			 * Therefore, programs are loaded offset from
 			 * ELF_ET_DYN_BASE and loaders are loaded into the
 			 * independently randomized mmap region (0 load_bias
 			 * without MAP_FIXED nor MAP_FIXED_NOREPLACE).
-			 *
-			 * See below for "brk" handling details, which is
-			 * also affected by program vs loader and ASLR.
 			 */
 			if (interpreter) {
-				/* On ET_DYN with PT_INTERP, we do the ASLR. */
-				load_bias = ELF_ET_DYN_BASE;
-				if (current->flags & PF_RANDOMIZE)
-					load_bias += arch_mmap_rnd();
-				/* Adjust alignment as requested. */
-				if (alignment)
-					load_bias &= ~(alignment - 1);
+				if (hardened_pie) {
+					if (!hardened_pie_load_bias(vaddr, alignment, &load_bias)) {
+						retval = -ENOMEM;
+						goto out_free_dentry;
+					}
+				} else {
+					load_bias = ELF_ET_DYN_BASE;
+					if (current->flags & PF_RANDOMIZE)
+						load_bias += arch_mmap_rnd();
+					if (alignment)
+						load_bias = ALIGN_DOWN(load_bias, alignment);
+				}
 				elf_flags |= MAP_FIXED_NOREPLACE;
 			} else {
 				/*
@@ -1194,7 +1218,8 @@ out_free_interp:
 			 * ELF vaddrs will be correctly offset. The result
 			 * is then page aligned.
 			 */
-			load_bias = ELF_PAGESTART(load_bias - vaddr);
+			if (!hardened_pie)
+				load_bias = ELF_PAGESTART(load_bias - vaddr);
 		}
 
 		error = elf_load(bprm->file, load_bias + vaddr, elf_ppnt,
@@ -1238,7 +1263,7 @@ out_free_interp:
 		if (BAD_ADDR(k) || elf_ppnt->p_filesz > elf_ppnt->p_memsz ||
 		    elf_ppnt->p_memsz > TASK_SIZE ||
 		    TASK_SIZE - elf_ppnt->p_memsz < k) {
-			/* set_brk can never work. Avoid overflows. */
+			/* Reject an overflowing segment extent. */
 			retval = -EINVAL;
 			goto out_free_dentry;
 		}
@@ -1249,14 +1274,10 @@ out_free_interp:
 			end_code = k;
 		if (end_data < k)
 			end_data = k;
-		k = elf_ppnt->p_vaddr + elf_ppnt->p_memsz;
-		if (k > elf_brk)
-			elf_brk = k;
 	}
 
 	e_entry = elf_ex->e_entry + load_bias;
 	phdr_addr += load_bias;
-	elf_brk += load_bias;
 	start_code += load_bias;
 	end_code += load_bias;
 	start_data += load_bias;
@@ -1318,45 +1339,6 @@ out_free_interp:
 	mm->start_stack = bprm->p;
 
 	elf_coredump_set_mm_eflags(mm, elf_ex->e_flags);
-
-	/**
-	 * DOC: "brk" handling
-	 *
-	 * For architectures with ELF randomization, when executing a
-	 * loader directly (i.e. static PIE: ET_DYN without PT_INTERP),
-	 * move the brk area out of the mmap region and into the unused
-	 * ELF_ET_DYN_BASE region. Since "brk" grows up it may collide
-	 * early with the stack growing down or other regions being put
-	 * into the mmap region by the kernel (e.g. vdso).
-	 *
-	 * In the CONFIG_COMPAT_BRK case, though, everything is turned
-	 * off because we're not allowed to move the brk at all.
-	 */
-	if (!IS_ENABLED(CONFIG_COMPAT_BRK) &&
-	    IS_ENABLED(CONFIG_ARCH_HAS_ELF_RANDOMIZE) &&
-	    elf_ex->e_type == ET_DYN && !interpreter) {
-		elf_brk = ELF_ET_DYN_BASE;
-		/* This counts as moving the brk, so let brk(2) know. */
-		brk_moved = true;
-	}
-	mm->start_brk = mm->brk = ELF_PAGEALIGN(elf_brk);
-
-	if ((current->flags & PF_RANDOMIZE) && snapshot_randomize_va_space > 1) {
-		/*
-		 * If we didn't move the brk to ELF_ET_DYN_BASE (above),
-		 * leave a gap between .bss and brk.
-		 */
-		if (!brk_moved)
-			mm->brk = mm->start_brk = mm->brk + PAGE_SIZE;
-
-		mm->brk = mm->start_brk = arch_randomize_brk(mm);
-		brk_moved = true;
-	}
-
-#ifdef compat_brk_randomized
-	if (brk_moved)
-		current->brk_randomized = 1;
-#endif
 
 	if (current->personality & MMAP_PAGE_ZERO) {
 		/* Why this, you ask???  Well SVr4 maps page 0 as read-only,

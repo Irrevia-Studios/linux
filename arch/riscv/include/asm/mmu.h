@@ -11,7 +11,7 @@
 
 typedef struct {
 #ifndef CONFIG_MMU
-	unsigned long	end_brk;
+
 #else
 	atomic_long_t id;
 #endif

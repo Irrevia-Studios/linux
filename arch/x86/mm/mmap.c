@@ -42,6 +42,9 @@ static unsigned long stack_maxrandom_size(unsigned long task_size)
 {
 	unsigned long max = 0;
 	if (current->flags & PF_RANDOMIZE) {
+		if (IS_ENABLED(CONFIG_HARDENED_USER_ASLR))
+			return stack_aslr_max_offset(task_size,
+						     task_size == task_size_32bit());
 		max = (-1UL) & __STACK_RND_MASK(task_size == task_size_32bit());
 		max <<= PAGE_SHIFT;
 	}
@@ -76,7 +79,8 @@ static unsigned long arch_rnd(unsigned int rndbits)
 
 unsigned long arch_mmap_rnd(void)
 {
-	return arch_rnd(mmap_is_ia32() ? mmap32_rnd_bits : mmap64_rnd_bits);
+	return arch_rnd(mmap_is_ia32() ? READ_ONCE(mmap32_rnd_bits) :
+				       READ_ONCE(mmap64_rnd_bits));
 }
 
 static unsigned long mmap_base(unsigned long rnd, unsigned long task_size,

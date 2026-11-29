@@ -112,18 +112,8 @@ static __always_inline bool vmf_orig_pte_uffd_wp(struct vm_fault *vmf)
 	return pte_is_uffd_wp_marker(vmf->orig_pte);
 }
 
-/*
- * Randomize the address space (stacks, mmaps, brk, etc.).
- *
- * ( When CONFIG_COMPAT_BRK=y we exclude brk from randomization,
- *   as ancient (libc5 based) binaries can segfault. )
- */
-int randomize_va_space __read_mostly =
-#ifdef CONFIG_COMPAT_BRK
-					1;
-#else
-					2;
-#endif
+/* Randomize the address space (stack, mmap base and PIE placement). */
+int randomize_va_space __read_mostly = 2;
 
 static const struct ctl_table mmu_sysctl_table[] = {
 	{

@@ -28,6 +28,7 @@
 #include <linux/file.h>
 #include <linux/fdtable.h>
 #include <linux/mm.h>
+#include <linux/random.h>
 #include <linux/stat.h>
 #include <linux/fcntl.h>
 #include <linux/futex.h>
@@ -279,6 +280,10 @@ static int bprm_mm_init(struct linux_binprm *bprm)
 	err = create_init_stack_vma(bprm->mm, &bprm->vma, &bprm->p);
 	if (err)
 		goto err;
+	if (IS_ENABLED(CONFIG_HARDENED_USER_ASLR) &&
+	    READ_ONCE(randomize_va_space) &&
+	    !(current->personality & ADDR_NO_RANDOMIZE))
+		bprm->p -= get_random_u32_below(PAGE_SIZE - sizeof(void *));
 #endif
 
 	return 0;

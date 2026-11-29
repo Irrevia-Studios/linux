@@ -48,7 +48,7 @@ typedef struct {
 	mm_context_id_t		id;
 	void			*vdso;
 #else
-	unsigned long		end_brk;
+
 #endif
 #ifdef CONFIG_BINFMT_ELF_FDPIC
 	unsigned long		exec_fdpic_loadmap;

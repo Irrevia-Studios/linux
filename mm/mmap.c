@@ -114,107 +114,6 @@ static int check_brk_limits(unsigned long addr, unsigned long len)
 	return mlock_future_ok(mm, is_def_locked, len) ? 0 : -EAGAIN;
 }
 
-SYSCALL_DEFINE1(brk, unsigned long, brk)
-{
-	unsigned long newbrk, oldbrk, origbrk;
-	struct mm_struct *mm = current->mm;
-	struct vm_area_struct *brkvma, *next = NULL;
-	unsigned long min_brk;
-	bool populate = false;
-	LIST_HEAD(uf);
-	struct vma_iterator vmi;
-
-	if (mmap_write_lock_killable(mm))
-		return -EINTR;
-
-	origbrk = mm->brk;
-
-	min_brk = mm->start_brk;
-#ifdef CONFIG_COMPAT_BRK
-	/*
-	 * CONFIG_COMPAT_BRK can still be overridden by setting
-	 * randomize_va_space to 2, which will still cause mm->start_brk
-	 * to be arbitrarily shifted
-	 */
-	if (!current->brk_randomized)
-		min_brk = mm->end_data;
-#endif
-	if (brk < min_brk)
-		goto out;
-
-	/*
-	 * Check against rlimit here. If this check is done later after the test
-	 * of oldbrk with newbrk then it can escape the test and let the data
-	 * segment grow beyond its set limit the in case where the limit is
-	 * not page aligned -Ram Gupta
-	 */
-	if (check_data_rlimit(rlimit(RLIMIT_DATA), brk, mm->start_brk,
-			      mm->end_data, mm->start_data))
-		goto out;
-
-	newbrk = PAGE_ALIGN(brk);
-	oldbrk = PAGE_ALIGN(mm->brk);
-	if (oldbrk == newbrk) {
-		mm->brk = brk;
-		goto success;
-	}
-
-	/* Always allow shrinking brk. */
-	if (brk <= mm->brk) {
-		/* Search one past newbrk */
-		vma_iter_init(&vmi, mm, newbrk);
-		brkvma = vma_find(&vmi, oldbrk);
-		if (!brkvma || brkvma->vm_start >= oldbrk)
-			goto out; /* mapping intersects with an existing non-brk vma. */
-		/*
-		 * mm->brk must be protected by write mmap_lock.
-		 * do_vmi_align_munmap() will drop the lock on success,  so
-		 * update it before calling do_vma_munmap().
-		 */
-		mm->brk = brk;
-		if (do_vmi_align_munmap(&vmi, brkvma, mm, newbrk, oldbrk, &uf,
-					/* unlock = */ true))
-			goto out;
-
-		goto success_unlocked;
-	}
-
-	if (check_brk_limits(oldbrk, newbrk - oldbrk))
-		goto out;
-
-	/*
-	 * Only check if the next VMA is within the stack_guard_gap of the
-	 * expansion area
-	 */
-	vma_iter_init(&vmi, mm, oldbrk);
-	next = vma_find(&vmi, newbrk + PAGE_SIZE + stack_guard_gap);
-	if (next && newbrk + PAGE_SIZE > vm_start_gap(next))
-		goto out;
-
-	brkvma = vma_prev_limit(&vmi, mm->start_brk);
-	/* Ok, looks good - let it rip. */
-	if (do_brk_flags(&vmi, brkvma, oldbrk, newbrk - oldbrk,
-			 EMPTY_VMA_FLAGS) < 0)
-		goto out;
-
-	mm->brk = brk;
-	if (vma_flags_test(&mm->def_vma_flags, VMA_LOCKED_BIT))
-		populate = true;
-
-success:
-	mmap_write_unlock(mm);
-success_unlocked:
-	userfaultfd_unmap_complete(mm, &uf);
-	if (populate)
-		mm_populate(oldbrk, newbrk - oldbrk);
-	return brk;
-
-out:
-	mm->brk = origbrk;
-	mmap_write_unlock(mm);
-	return origbrk;
-}
-
 /*
  * If a hint addr is less than mmap_min_addr change hint to be as
  * low as possible but still greater than mmap_min_addr
@@ -959,16 +858,17 @@ find_vma_prev(struct mm_struct *mm, unsigned long addr,
 }
 
 /* enforced gap between the expanding stack and other mappings. */
-unsigned long stack_guard_gap = 256UL<<PAGE_SHIFT;
+unsigned long stack_guard_gap __ro_after_init = 256UL << PAGE_SHIFT;
 
 static int __init cmdline_parse_stack_guard_gap(char *p)
 {
 	unsigned long val;
-	char *endptr;
 
-	val = simple_strtoul(p, &endptr, 10);
-	if (!*endptr)
+	if (!kstrtoul(p, 10, &val) && val <= ULONG_MAX >> PAGE_SHIFT) {
+		if (IS_ENABLED(CONFIG_HARDENED_USER_ASLR))
+			val = max(val, 1UL);
 		stack_guard_gap = val << PAGE_SHIFT;
+	}
 
 	return 1;
 }
