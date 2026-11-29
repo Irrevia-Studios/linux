@@ -2672,26 +2672,33 @@ static int __mmap_new_file_vma(struct mmap_state *map,
 			       struct vm_area_struct *vma)
 {
 	struct vma_iterator *vmi = map->vmi;
+	bool mdwe_denied;
 	int error;
 
 	vma->vm_file = map->file;
-	if (!map->file_doesnt_need_get)
+	if (map->file_doesnt_need_get)
+		map->file_doesnt_need_get = false;
+	else
 		get_file(map->file);
 
 	if (!map->file->f_op->mmap)
 		return 0;
 
 	error = mmap_file(vma->vm_file, vma);
-	if (error) {
+	mdwe_denied = !error && map_deny_write_exec(&map->vma_flags, &vma->flags);
+	if (error || mdwe_denied) {
 		UNMAP_STATE(unmap, vmi, vma, vma->vm_start, vma->vm_end,
 			    map->prev, map->next);
-		fput(vma->vm_file);
-		vma->vm_file = NULL;
 
 		vma_iter_set(vmi, vma->vm_end);
-		/* Undo any partial mapping done by a device driver. */
+		/* Undo the driver's mappings before releasing the VMA. */
 		unmap_region(&unmap);
-		return error;
+		if (mdwe_denied)
+			vma_close(vma);
+		if (vma->vm_file)
+			fput(vma->vm_file);
+		vma->vm_file = NULL;
+		return mdwe_denied ? -EACCES : error;
 	}
 
 	/* Drivers cannot alter the address of the VMA. */
@@ -2866,16 +2873,20 @@ static int call_mmap_prepare(struct mmap_state *map,
 	if (err)
 		return err;
 
+	/* Record ownership of a replacement file before any further checks. */
+	if (desc->vm_file != map->file) {
+		map->file_doesnt_need_get = desc->vm_file != NULL;
+		map->file = desc->vm_file;
+	}
+	if (map_deny_write_exec(&map->vma_flags, &desc->vma_flags))
+		return -EACCES;
+
 	err = call_action_prepare(map, desc);
 	if (err)
 		return err;
 
 	/* Update fields permitted to be changed. */
 	map->pgoff = desc->pgoff;
-	if (desc->vm_file != map->file) {
-		map->file_doesnt_need_get = true;
-		map->file = desc->vm_file;
-	}
 	map->vma_flags = desc->vma_flags;
 	map->page_prot = desc->page_prot;
 	/* User-defined fields. */

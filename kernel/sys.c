@@ -2427,11 +2427,12 @@ static int prctl_set_vma(unsigned long opt, unsigned long addr,
 
 static inline unsigned long get_current_mdwe(void)
 {
+	unsigned long flags = __mm_flags_get_word(current->mm);
 	unsigned long ret = 0;
 
-	if (mm_flags_test(MMF_HAS_MDWE, current->mm))
+	if (flags & MMF_HAS_MDWE_MASK)
 		ret |= PR_MDWE_REFUSE_EXEC_GAIN;
-	if (mm_flags_test(MMF_HAS_MDWE_NO_INHERIT, current->mm))
+	if (flags & BIT(MMF_HAS_MDWE_NO_INHERIT))
 		ret |= PR_MDWE_NO_INHERIT;
 
 	return ret;
@@ -2440,6 +2441,8 @@ static inline unsigned long get_current_mdwe(void)
 static inline int prctl_set_mdwe(unsigned long bits, unsigned long arg3,
 				 unsigned long arg4, unsigned long arg5)
 {
+	struct mm_struct *mm = current->mm;
+	unsigned long flags = MMF_HAS_MDWE_MASK;
 	unsigned long current_bits;
 
 	if (arg3 || arg4 || arg5)
@@ -2456,17 +2459,21 @@ static inline int prctl_set_mdwe(unsigned long bits, unsigned long arg3,
 	 * EOPNOTSUPP might be more appropriate here in principle, but
 	 * existing userspace depends on EINVAL specifically.
 	 */
-	if (!arch_memory_deny_write_exec_supported())
+	if (!IS_ENABLED(CONFIG_MMU) || !arch_memory_deny_write_exec_supported())
 		return -EINVAL;
 
+	/* Serialize opting in with mmap and mprotect in other threads. */
+	guard(mmap_write_lock)(mm);
 	current_bits = get_current_mdwe();
-	if (current_bits && current_bits != bits)
-		return -EPERM; /* Cannot unset the flags */
+	if (current_bits)
+		return current_bits == bits ? 0 : -EPERM;
+	if (!bits)
+		return 0;
 
 	if (bits & PR_MDWE_NO_INHERIT)
-		mm_flags_set(MMF_HAS_MDWE_NO_INHERIT, current->mm);
-	if (bits & PR_MDWE_REFUSE_EXEC_GAIN)
-		mm_flags_set(MMF_HAS_MDWE, current->mm);
+		flags |= BIT(MMF_HAS_MDWE_NO_INHERIT);
+	__mm_flags_set_mask_bits_word(mm, MMF_HAS_MDWE_MASK |
+				      BIT(MMF_HAS_MDWE_NO_INHERIT), flags);
 
 	return 0;
 }

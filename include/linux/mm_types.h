@@ -1444,10 +1444,10 @@ static inline const unsigned long *__mm_flags_get_bitmap(const struct mm_struct 
 	return (const unsigned long *)ACCESS_PRIVATE(&mm->flags, __mm_flags);
 }
 
-/* Read the first system word of mm flags, non-atomically. */
+/* Take a single snapshot of the first system word of mm flags. */
 static inline unsigned long __mm_flags_get_word(const struct mm_struct *mm)
 {
-	return *__mm_flags_get_bitmap(mm);
+	return READ_ONCE(*__mm_flags_get_bitmap(mm));
 }
 
 /*
