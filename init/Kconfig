@@ -2102,6 +2102,15 @@ config PERF_EVENTS
 
 	  Say Y if unsure.
 
+config PERF_EVENTS_PRIVILEGED
+	bool "Restrict perf_event_open to privileged callers"
+	depends on PERF_EVENTS
+	help
+	  Require CAP_PERFMON or CAP_SYS_ADMIN to open performance events
+	  through perf_event_open(). This applies to all event types and
+	  remains in effect at every setting of perf_event_paranoid.
+	  Kernel users of the performance events subsystem retain direct access.
+
 config DEBUG_PERF_USE_VMALLOC
 	default n
 	bool "Debug: use vmalloc to back perf mmap() buffers"

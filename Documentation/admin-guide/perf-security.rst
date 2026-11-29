@@ -223,8 +223,13 @@ capabilities.
 Unprivileged users
 -----------------------------------
 
-perf_events *scope* and *access* control for unprivileged processes
-is governed by perf_event_paranoid [2]_ setting:
+With ``CONFIG_PERF_EVENTS_PRIVILEGED=y``, all ``perf_event_open()`` calls
+require ``CAP_PERFMON`` or ``CAP_SYS_ADMIN``. The Irrevia x86-64
+defconfig selects this option.
+
+Builds with ``CONFIG_PERF_EVENTS_PRIVILEGED=n`` govern the scope and access
+of unprivileged performance events through the perf_event_paranoid [2]_
+setting:
 
 -1:
      Impose no *scope* and *access* restrictions on using perf_events
