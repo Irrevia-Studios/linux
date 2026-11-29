@@ -85,6 +85,7 @@
 #include <net/mptcp.h>
 
 int sysctl_tcp_max_orphans __read_mostly = NR_FILE;
+int sysctl_tcp_simultaneous_open __read_mostly;
 
 #define FLAG_DATA		0x01 /* Incoming frame contained data.		*/
 #define FLAG_WIN_UPDATE		0x02 /* Incoming ACK was a window update.	*/
@@ -7139,7 +7140,14 @@ consume:
 		 */
 #ifdef CONFIG_TCP_AO
 		struct tcp_ao_info *ao;
+#endif
 
+		if (!READ_ONCE(sysctl_tcp_simultaneous_open)) {
+			SKB_DR_SET(reason, TCP_INVALID_SYN);
+			goto discard_and_undo;
+		}
+
+#ifdef CONFIG_TCP_AO
 		ao = rcu_dereference_protected(tp->ao_info,
 					       lockdep_sock_is_held(sk));
 		if (ao) {
