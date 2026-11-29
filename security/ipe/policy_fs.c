@@ -201,7 +201,7 @@ out:
  *
  * Return:
  * * Length of buffer written	- Success
- * * %-EPERM			- Insufficient permission
+ * * %-EPERM			- Insufficient permission or policy locked
  * * %-EINVAL			- Invalid input
  * * %-ENOENT			- Policy initializing/deleted
  */
@@ -289,7 +289,7 @@ static ssize_t getactive(struct file *f, char __user *data,
  *
  * Return:
  * * Length of buffer written		- Success
- * * %-EPERM				- Insufficient permission
+ * * %-EPERM				- Insufficient permission or policy locked
  * * %-ENOMEM				- Out of memory (OOM)
  * * %-ENOENT				- Policy was deleted while updating
  * * %-EINVAL				- Policy name mismatch
@@ -302,7 +302,8 @@ static ssize_t update_policy(struct file *f, const char __user *data,
 	char *copy = NULL;
 	int rc = 0;
 
-	if (!file_ns_capable(f, &init_user_ns, CAP_MAC_ADMIN)) {
+	if (!file_ns_capable(f, &init_user_ns, CAP_MAC_ADMIN) ||
+	    READ_ONCE(ipe_policy_locked)) {
 		rc = -EPERM;
 		goto out;
 	}
@@ -479,12 +480,20 @@ int ipe_new_policyfs_node(struct ipe_policy *p)
 	}
 
 	inode_lock(root);
-	p->policyfs = policyfs;
-	root->i_private = p;
+	scoped_guard(mutex, &ipe_policy_lock) {
+		if (ipe_policy_locked) {
+			rc = -EPERM;
+		} else {
+			p->policyfs = policyfs;
+			root->i_private = p;
+		}
+	}
 	/* Only audit signed policies from userspace */
-	if (p->pkcs7)
+	if (!rc && p->pkcs7)
 		ipe_audit_policy_load(p);
 	inode_unlock(root);
+	if (rc)
+		goto err;
 
 	return 0;
 err:

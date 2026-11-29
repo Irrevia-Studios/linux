@@ -21,6 +21,7 @@
 struct ipe_policy __rcu *ipe_active_policy;
 bool success_audit;
 bool enforce = true;
+bool ipe_boot_verified_disabled;
 #define INO_BLOCK_DEV(ino) ((ino)->i_sb->s_bdev)
 
 #define FILE_SUPERBLOCK(f) ((f)->f_path.mnt->mnt_sb)
@@ -306,50 +307,52 @@ static bool evaluate_property(const struct ipe_eval_ctx *const ctx,
 	}
 }
 
-/**
- * ipe_evaluate_event() - Analyze @ctx against the current active policy.
- * @ctx: Supplies a pointer to the context to be evaluated.
- *
- * This is the loop where all policy evaluations happen against the IPE policy.
- *
- * Return:
- * * %0		- Success
- * * %-EACCES	- @ctx did not pass evaluation
- */
-int ipe_evaluate_event(const struct ipe_eval_ctx *const ctx)
+static bool rule_uses_boot_verified(const struct ipe_rule *rule)
 {
-	const struct ipe_op_table *rules = NULL;
-	const struct ipe_rule *rule = NULL;
-	struct ipe_policy *pol = NULL;
-	struct ipe_prop *prop = NULL;
-	enum ipe_action_type action;
-	enum ipe_match match_type;
-	bool match = false;
-	int rc = 0;
+	const struct ipe_prop *prop;
 
-	rcu_read_lock();
-
-	pol = rcu_dereference(ipe_active_policy);
-	if (!pol) {
-		rcu_read_unlock();
-		return 0;
+	list_for_each_entry(prop, &rule->props, next) {
+		if (prop->type == IPE_PROP_BOOT_VERIFIED_TRUE ||
+		    prop->type == IPE_PROP_BOOT_VERIFIED_FALSE)
+			return true;
 	}
+
+	return false;
+}
+
+/**
+ * ipe_evaluate_policy() - Determine the first matching policy decision.
+ * @ctx: Context to evaluate.
+ * @policy: Parsed policy to evaluate.
+ * @boot_verified_disabled: Whether matching boot_verified execution grants
+ *			    are treated as denials.
+ *
+ * Return: The effective decision and its source in the policy.
+ */
+struct ipe_decision ipe_evaluate_policy(const struct ipe_eval_ctx *ctx,
+				       const struct ipe_parsed_policy *policy,
+				       bool boot_verified_disabled)
+{
+	struct ipe_decision decision = {
+		.action = policy->global_default_action,
+		.match_type = IPE_MATCH_GLOBAL,
+	};
+	const struct ipe_op_table *rules;
+	const struct ipe_rule *rule;
+	struct ipe_prop *prop;
 
 	if (ctx->op == IPE_OP_INVALID) {
-		if (pol->parsed->global_default_action == IPE_ACTION_INVALID) {
+		if (decision.action == IPE_ACTION_INVALID) {
 			WARN(1, "no default rule set for unknown op, ALLOW it");
-			action = IPE_ACTION_ALLOW;
-		} else {
-			action = pol->parsed->global_default_action;
+			decision.action = IPE_ACTION_ALLOW;
 		}
-		match_type = IPE_MATCH_GLOBAL;
-		goto eval;
+		return decision;
 	}
 
-	rules = &pol->parsed->rules[ctx->op];
+	rules = &policy->rules[ctx->op];
 
 	list_for_each_entry(rule, &rules->rules, next) {
-		match = true;
+		bool match = true;
 
 		list_for_each_entry(prop, &rule->props, next) {
 			match = evaluate_property(ctx, prop);
@@ -357,32 +360,52 @@ int ipe_evaluate_event(const struct ipe_eval_ctx *const ctx)
 				break;
 		}
 
-		if (match)
-			break;
+		if (!match)
+			continue;
+
+		decision.match_type = IPE_MATCH_RULE;
+		decision.rule = rule;
+		decision.action = rule->action;
+		if (boot_verified_disabled && ctx->op == IPE_OP_EXEC &&
+		    decision.action == IPE_ACTION_ALLOW && rule_uses_boot_verified(rule))
+			decision.action = IPE_ACTION_DENY;
+		return decision;
 	}
 
-	if (match) {
-		action = rule->action;
-		match_type = IPE_MATCH_RULE;
-	} else if (rules->default_action != IPE_ACTION_INVALID) {
-		action = rules->default_action;
-		match_type = IPE_MATCH_TABLE;
-	} else {
-		action = pol->parsed->global_default_action;
-		match_type = IPE_MATCH_GLOBAL;
+	if (rules->default_action != IPE_ACTION_INVALID) {
+		decision.action = rules->default_action;
+		decision.match_type = IPE_MATCH_TABLE;
 	}
 
-eval:
-	ipe_audit_match(ctx, match_type, action, rule);
+	return decision;
+}
+
+/**
+ * ipe_evaluate_event() - Analyze @ctx against the current active policy.
+ * @ctx: Supplies a pointer to the context to be evaluated.
+ *
+ * Return:
+ * * %0		- Success
+ * * %-EACCES	- @ctx did not pass evaluation
+ */
+int ipe_evaluate_event(const struct ipe_eval_ctx *const ctx)
+{
+	struct ipe_decision decision;
+	const struct ipe_policy *pol;
+
+	rcu_read_lock();
+	pol = rcu_dereference(ipe_active_policy);
+	if (!pol) {
+		rcu_read_unlock();
+		return 0;
+	}
+
+	decision = ipe_evaluate_policy(ctx, pol->parsed,
+				       READ_ONCE(ipe_boot_verified_disabled));
+	ipe_audit_match(ctx, decision.match_type, decision.action, decision.rule);
 	rcu_read_unlock();
 
-	if (action == IPE_ACTION_DENY)
-		rc = -EACCES;
-
-	if (!READ_ONCE(enforce))
-		rc = 0;
-
-	return rc;
+	return decision.action == IPE_ACTION_DENY && READ_ONCE(enforce) ? -EACCES : 0;
 }
 
 /* Set the right module name */

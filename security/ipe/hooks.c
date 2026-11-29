@@ -69,7 +69,7 @@ int ipe_bprm_creds_for_exec(struct linux_binprm *bprm)
  * @reqprot: The requested protection on the mmap, passed from usermode.
  * @prot: The effective protection on the mmap, resolved from reqprot and
  *	  system configuration.
- * @flags: Unused.
+ * @flags: Mapping flags supplied to mmap.
  *
  * This hook is called when a file is loaded through the mmap
  * family of system calls.
@@ -83,12 +83,16 @@ int ipe_mmap_file(struct file *f, unsigned long reqprot __always_unused,
 {
 	struct ipe_eval_ctx ctx = IPE_EVAL_CTX_INIT;
 
-	if (prot & PROT_EXEC) {
-		ipe_build_eval_ctx(&ctx, f, IPE_OP_EXEC, IPE_HOOK_MMAP);
-		return ipe_evaluate_event(&ctx);
-	}
+	if (!(prot & PROT_EXEC))
+		return 0;
 
-	return 0;
+	/* Shared anonymous and hugetlb mappings can acquire file backing. */
+	if (!f && (flags & MAP_TYPE) == MAP_PRIVATE &&
+	    (flags & MAP_ANONYMOUS) && !(flags & MAP_HUGETLB))
+		return 0;
+
+	ipe_build_eval_ctx(&ctx, f, IPE_OP_EXEC, IPE_HOOK_MMAP);
+	return ipe_evaluate_event(&ctx);
 }
 
 /**
@@ -109,18 +113,23 @@ int ipe_file_mprotect(struct vm_area_struct *vma,
 		      unsigned long reqprot __always_unused,
 		      unsigned long prot)
 {
+	vma_flags_t excluded = mk_vma_flags_from_masks(
+		VMA_DROPPABLE, VMA_SHADOW_STACK,
+		mk_vma_flags(VMA_IO_BIT, VMA_DONTEXPAND_BIT, VMA_PFNMAP_BIT,
+			     VMA_MIXEDMAP_BIT, VMA_SHARED_BIT, VMA_MAYSHARE_BIT,
+			     VMA_HUGETLB_BIT));
 	struct ipe_eval_ctx ctx = IPE_EVAL_CTX_INIT;
 
-	/* Already Executable */
-	if (vma->vm_flags & VM_EXEC)
+	if (!(prot & PROT_EXEC) || vma_test(vma, VMA_EXEC_BIT))
 		return 0;
 
-	if (prot & PROT_EXEC) {
-		ipe_build_eval_ctx(&ctx, vma->vm_file, IPE_OP_EXEC, IPE_HOOK_MPROTECT);
-		return ipe_evaluate_event(&ctx);
-	}
+	/* A private file VMA can have anonymous COW pages. */
+	if (!vma->vm_file && vma_is_anonymous(vma) &&
+	    !vma_test_any_mask(vma, excluded))
+		return 0;
 
-	return 0;
+	ipe_build_eval_ctx(&ctx, vma->vm_file, IPE_OP_EXEC, IPE_HOOK_MPROTECT);
+	return ipe_evaluate_event(&ctx);
 }
 
 /**

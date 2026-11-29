@@ -382,18 +382,17 @@ Implementation Notes
 Anonymous Memory
 ~~~~~~~~~~~~~~~~
 
-Anonymous memory isn't treated any differently from any other access in IPE.
-When anonymous memory is mapped with ``+X``, it still comes into the ``file_mmap``
-or ``file_mprotect`` hook, but with a ``NULL`` file object. This is submitted to
-the evaluation, like any other file. However, all current trust properties will
-evaluate to false, as they are all file-based and the operation is not
-associated with a file.
+IPE permits effective execute permission at ``mmap_file`` for a fileless
+``MAP_PRIVATE | MAP_ANONYMOUS`` mapping without ``MAP_HUGETLB``. An absent
+file alone is insufficient because a shared anonymous mapping can acquire
+shmem backing later in the mmap path.
 
-.. WARNING::
-
-  This also occurs with the ``kernel_load_data`` hook, when the kernel is
-  loading data from a userspace buffer that is not backed by a file. In this
-  scenario all current trust properties will also evaluate to false.
+The ``file_mprotect`` hook, shared by mprotect and pkey_mprotect, allows
+adding execute permission to a fileless anonymous VMA with ordinary private
+mapping flags. Shared, hugetlb, droppable, shadow-stack and special VMAs go
+through policy evaluation, as do file-backed VMAs with copy-on-write pages.
+Other operations, including ``kernel_load_data`` on a buffer without file
+backing, are evaluated by the policy.
 
 Securityfs Interface
 ~~~~~~~~~~~~~~~~~~~~
@@ -412,10 +411,21 @@ a standard securityfs policy tree::
 
 The policy is stored in the ``->i_private`` data of the MyPolicy inode.
 
+The ``lock_policy`` control uses the same mutex as the final publication of
+new, updated and activated policies. Publication takes the policy directory's
+inode lock first. Policy parsing and setup can proceed before that final
+check, and a denied install removes the unpublished directory.
+
+The ``disable_boot_verified`` control publishes its state before waiting for
+an RCU grace period. Evaluators sample the state inside their RCU read-side
+section and apply it to the first matching rule. The property test itself
+continues to report the real boot provenance.
+
 Tests
 -----
 
-IPE has KUnit Tests for the policy parser. Recommended kunitconfig::
+IPE has KUnit tests for the policy parser and boot trust decisions.
+Recommended kunitconfig::
 
   CONFIG_KUNIT=y
   CONFIG_SECURITY=y

@@ -4,7 +4,10 @@
  */
 
 #include <linux/dcache.h>
+#include <linux/mutex.h>
+#include <linux/rcupdate.h>
 #include <linux/security.h>
+#include <linux/uaccess.h>
 
 #include "ipe.h"
 #include "fs.h"
@@ -115,6 +118,43 @@ static ssize_t getenforce(struct file *f, char __user *data,
 	return simple_read_from_buffer(data, len, offset, result, 1);
 }
 
+static ssize_t read_one_way_control(struct file *f, char __user *data,
+				    size_t len, loff_t *offset)
+{
+	const bool *state = file_inode(f)->i_private;
+	const char *value = READ_ONCE(*state) ? "1" : "0";
+
+	return simple_read_from_buffer(data, len, offset, value, 1);
+}
+
+static ssize_t write_one_way_control(struct file *f, const char __user *data,
+				     size_t len, loff_t *offset)
+{
+	bool *state = file_inode(f)->i_private;
+	char value[2];
+
+	if (!file_ns_capable(f, &init_user_ns, CAP_MAC_ADMIN))
+		return -EPERM;
+	if (*offset || (len != 1 && len != 2))
+		return -EINVAL;
+	if (copy_from_user(value, data, len))
+		return -EFAULT;
+	if (value[0] != '1' || (len == 2 && value[1] != '\n'))
+		return -EINVAL;
+
+	scoped_guard(mutex, &ipe_policy_lock) {
+		if (*state)
+			return -EALREADY;
+		WRITE_ONCE(*state, true);
+	}
+
+	/* Drain evaluations that may have observed the previous trust state. */
+	if (state == &ipe_boot_verified_disabled)
+		synchronize_rcu();
+
+	return len;
+}
+
 /**
  * new_policy() - Write handler for the securityfs node, "ipe/new_policy".
  * @f: Supplies a file structure representing the securityfs node.
@@ -124,7 +164,7 @@ static ssize_t getenforce(struct file *f, char __user *data,
  *
  * Return:
  * * Length of buffer written	- Success
- * * %-EPERM			- Insufficient permission
+ * * %-EPERM			- Insufficient permission or policy locked
  * * %-ENOMEM			- Out of memory (OOM)
  * * %-EBADMSG			- Policy is invalid
  * * %-ERANGE			- Policy version number overflow
@@ -140,7 +180,8 @@ static ssize_t new_policy(struct file *f, const char __user *data,
 	char *copy = NULL;
 	int rc = 0;
 
-	if (!file_ns_capable(f, &init_user_ns, CAP_MAC_ADMIN)) {
+	if (!file_ns_capable(f, &init_user_ns, CAP_MAC_ADMIN) ||
+	    READ_ONCE(ipe_policy_locked)) {
 		rc = -EPERM;
 		goto out;
 	}
@@ -183,6 +224,11 @@ static const struct file_operations audit_fops = {
 static const struct file_operations enforce_fops = {
 	.write = setenforce,
 	.read = getenforce,
+};
+
+static const struct file_operations one_way_control_fops = {
+	.write = write_one_way_control,
+	.read = read_one_way_control,
 };
 
 /**
@@ -232,6 +278,20 @@ int __init ipe_init_securityfs(void)
 	}
 
 	dentry = securityfs_create_file("new_policy", 0200, root, NULL, &np_fops);
+	if (IS_ERR(dentry)) {
+		rc = PTR_ERR(dentry);
+		goto err;
+	}
+
+	dentry = securityfs_create_file("disable_boot_verified", 0600, root,
+					&ipe_boot_verified_disabled, &one_way_control_fops);
+	if (IS_ERR(dentry)) {
+		rc = PTR_ERR(dentry);
+		goto err;
+	}
+
+	dentry = securityfs_create_file("lock_policy", 0600, root,
+					&ipe_policy_locked, &one_way_control_fops);
 	if (IS_ERR(dentry)) {
 		rc = PTR_ERR(dentry);
 		goto err;

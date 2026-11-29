@@ -85,10 +85,11 @@ could be used to enable and support general-purpose computing use cases.
 Known Limitations
 -----------------
 
-IPE cannot verify the integrity of anonymous executable memory, such as
-the trampolines created by gcc closures and libffi (<3.4.2), or JIT'd code.
-Unfortunately, as this is dynamically generated code, there is no way
-for IPE to ensure the integrity of this code to form a trust basis.
+IPE permits executable mappings of ordinary private anonymous memory, such as
+memory used to hold JIT-generated code. IPE provides no integrity guarantee for
+that memory. File-backed mappings, including memfd and private copy-on-write
+mappings, and special mappings still receive IPE policy checks. Other kernel
+memory and security checks apply to all mappings.
 
 IPE cannot verify the integrity of programs written in interpreted
 languages when these scripts are invoked by passing these program files
@@ -318,6 +319,28 @@ Writing ``1`` to that file deletes the policy::
 There is only one requirement to delete a policy: the policy being deleted
 must be inactive.
 
+One-way controls
+~~~~~~~~~~~~~~~~
+
+IPE provides two one-way controls under ``/sys/kernel/security/ipe/``. Both
+start at ``0`` and accept a write of ``1`` with an optional trailing newline.
+They then read as ``1`` for the rest of the boot. Writes require
+``CAP_MAC_ADMIN`` in the initial user namespace when opening the file.
+
+Write ``1`` to ``disable_boot_verified`` when the boot stage is complete. In
+subsequent ``EXECUTE`` checks, a matching ``ALLOW`` rule containing either
+``boot_verified=TRUE`` or ``boot_verified=FALSE`` is treated as ``DENY`` at
+that rule. IPE still evaluates all properties in order and preserves matching
+denials. The audit record for a revoked grant includes
+``boot_verified_disabled=1`` and the effective deny action. The normal
+enforcing or permissive mode applies to that decision.
+
+Write ``1`` to ``lock_policy`` after activating the policy for this boot.
+Writes to ``new_policy``, per-policy ``update`` and per-policy ``active``
+then fail with ``EPERM``. This prevents replacing the active policy through
+another installed policy. Reading policies and deleting inactive policies
+remain available. This control applies in both IPE modes.
+
 .. NOTE::
 
    If a traditional MAC system is enabled (SELinux, apparmor, smack), all
@@ -475,7 +498,7 @@ The following table lists the error codes that may appear in the errno field whi
 +================+========================================================+
 | 0              | Success                                                |
 +----------------+--------------------------------------------------------+
-| -EPERM         | Insufficient permission                                |
+| -EPERM         | Insufficient permission or policy locked               |
 +----------------+--------------------------------------------------------+
 | -EEXIST        | Same name policy already deployed                      |
 +----------------+--------------------------------------------------------+

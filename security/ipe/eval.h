@@ -17,6 +17,7 @@
 extern struct ipe_policy __rcu *ipe_active_policy;
 extern bool success_audit;
 extern bool enforce;
+extern bool ipe_boot_verified_disabled;
 
 struct ipe_superblock {
 	bool initramfs;
@@ -61,10 +62,19 @@ enum ipe_match {
 	__IPE_MATCH_MAX
 };
 
+struct ipe_decision {
+	enum ipe_action_type action;
+	enum ipe_match match_type;
+	const struct ipe_rule *rule;
+};
+
 void ipe_build_eval_ctx(struct ipe_eval_ctx *ctx,
 			const struct file *file,
 			enum ipe_op_type op,
 			enum ipe_hook_type hook);
+struct ipe_decision ipe_evaluate_policy(const struct ipe_eval_ctx *ctx,
+				       const struct ipe_parsed_policy *policy,
+				       bool boot_verified_disabled);
 int ipe_evaluate_event(const struct ipe_eval_ctx *const ctx);
 
 #endif /* _IPE_EVAL_H */
