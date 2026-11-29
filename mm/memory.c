@@ -7411,9 +7411,13 @@ static int __access_remote_vm(struct mm_struct *mm, unsigned long addr,
 			 */
 			bytes = 0;
 #ifdef CONFIG_HAVE_IOREMAP_PROT
-			if (vma->vm_ops && vma->vm_ops->access)
-				bytes = vma->vm_ops->access(vma, addr, buf,
-							    len, write);
+			if (vma->vm_ops && vma->vm_ops->access) {
+				if (write && !(gup_flags & FOLL_FORCE) &&
+				    !vma_test(vma, VMA_WRITE_BIT))
+					break;
+				bytes = min_t(unsigned long, len, vma->vm_end - addr);
+				bytes = vma->vm_ops->access(vma, addr, buf, bytes, write);
+			}
 #endif
 			if (bytes <= 0)
 				break;

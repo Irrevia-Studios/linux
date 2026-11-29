@@ -31,10 +31,11 @@ choice
 	  require actual active ptrace attachment (default).
 
 config PROC_MEM_ALWAYS_FORCE
-	bool "Traditional /proc/pid/mem behavior"
+	bool "Allow forced reads through /proc/pid/mem"
 	help
-	  This allows /proc/pid/mem accesses to override memory mapping
-	  permissions if you have ptrace access rights.
+	  Allow /proc/pid/mem reads to override memory permissions after
+	  the usual access checks. Forced writes require an active tracer
+	  in a separate address space.
 
 config PROC_MEM_FORCE_PTRACE
 	bool "Require active ptrace() use for access override"

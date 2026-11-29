@@ -1673,6 +1673,7 @@ static int __access_remote_vm(struct mm_struct *mm, unsigned long addr,
 {
 	struct vm_area_struct *vma;
 	int write = gup_flags & FOLL_WRITE;
+	vm_flags_t write_perm = gup_flags & FOLL_FORCE ? VM_MAYWRITE : VM_WRITE;
 
 	if (addr + len < addr)
 		return 0;
@@ -1681,14 +1682,14 @@ static int __access_remote_vm(struct mm_struct *mm, unsigned long addr,
 		return 0;
 
 	/* the access must start within one of the target process's mappings */
-	vma = find_vma(mm, addr);
+	vma = vma_lookup(mm, addr);
 	if (vma) {
 		/* don't overrun this mapping */
 		if (addr + len >= vma->vm_end)
 			len = vma->vm_end - addr;
 
 		/* only read or write mappings where it is permitted */
-		if (write && vma->vm_flags & VM_MAYWRITE)
+		if (write && vma->vm_flags & write_perm)
 			copy_to_user_page(vma, NULL, addr,
 					 (void *) addr, buf, len);
 		else if (!write && vma->vm_flags & VM_MAYREAD)
