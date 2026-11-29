@@ -855,26 +855,29 @@ static int mem_open(struct inode *inode, struct file *file)
 	return __mem_open(inode, file, PTRACE_MODE_ATTACH);
 }
 
-static bool proc_mem_foll_force(struct file *file, struct mm_struct *mm)
+static bool proc_mem_foll_force(struct file *file, struct mm_struct *mm,
+				bool write)
 {
 	struct task_struct *task;
 	bool ptrace_active = false;
 
-	switch (proc_mem_force_override) {
-	case PROC_MEM_FORCE_NEVER:
+	if (proc_mem_force_override == PROC_MEM_FORCE_NEVER)
 		return false;
-	case PROC_MEM_FORCE_PTRACE:
-		task = get_proc_task(file_inode(file));
-		if (task) {
-			ptrace_active =	READ_ONCE(task->ptrace) &&
-					READ_ONCE(task->mm) == mm &&
-					READ_ONCE(task->parent) == current;
-			put_task_struct(task);
-		}
-		return ptrace_active;
-	default:
+
+	/* Forced writes require an active tracer in a separate address space. */
+	if (write && mm == current->mm)
+		return false;
+	if (!write && proc_mem_force_override == PROC_MEM_FORCE_ALWAYS)
 		return true;
+
+	task = get_proc_task(file_inode(file));
+	if (task) {
+		ptrace_active = READ_ONCE(task->ptrace) &&
+				READ_ONCE(task->mm) == mm &&
+				READ_ONCE(task->parent) == current;
+		put_task_struct(task);
 	}
+	return ptrace_active;
 }
 
 static ssize_t mem_rw(struct file *file, char __user *buf,
@@ -898,7 +901,7 @@ static ssize_t mem_rw(struct file *file, char __user *buf,
 		goto free;
 
 	flags = write ? FOLL_WRITE : 0;
-	if (proc_mem_foll_force(file, mm))
+	if (proc_mem_foll_force(file, mm, write))
 		flags |= FOLL_FORCE;
 
 	while (count > 0) {
