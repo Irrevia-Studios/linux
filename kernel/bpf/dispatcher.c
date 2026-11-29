@@ -134,16 +134,43 @@ static void bpf_dispatcher_update(struct bpf_dispatcher *d, int prev_num_progs)
 		d->image_off = noff;
 }
 
+static void bpf_dispatcher_use_indirect_calls(struct bpf_dispatcher *d)
+{
+	int i;
+
+	if (!d->num_progs)
+		return;
+
+	__BPF_DISPATCHER_UPDATE(d, (void *)&bpf_dispatcher_nop_func);
+	synchronize_rcu();
+	for (i = 0; i < BPF_DISPATCHER_MAX; i++) {
+		struct bpf_dispatcher_prog *entry = &d->progs[i];
+
+		if (!entry->prog)
+			continue;
+		bpf_prog_put(entry->prog);
+		entry->prog = NULL;
+		refcount_set(&entry->users, 0);
+	}
+	d->num_progs = 0;
+}
+
 void bpf_dispatcher_change_prog(struct bpf_dispatcher *d, struct bpf_prog *from,
 				struct bpf_prog *to)
 {
 	bool changed = false;
+	bool jit __free(bpf_jit_end) = false;
 	int prev_num_progs;
 
 	if (from == to)
 		return;
 
 	mutex_lock(&d->mutex);
+	jit = bpf_jit_begin();
+	if (!jit) {
+		bpf_dispatcher_use_indirect_calls(d);
+		goto out;
+	}
 	if (!d->image) {
 		d->image = bpf_prog_pack_alloc(PAGE_SIZE, bpf_jit_fill_hole_with_zero, false);
 		if (!d->image)

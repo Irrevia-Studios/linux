@@ -1423,11 +1423,17 @@ int bpf_jit_subprogs(struct bpf_verifier_env *env)
 	struct bpf_insn *insn;
 	struct bpf_prog *prog, *orig_prog;
 	u32 *orig_subprog_starts;
+	bool jit __free(bpf_jit_end) = false;
 
 	if (env->subprog_cnt <= 1)
 		return 0;
 
 	prog = orig_prog = env->prog;
+	jit = bpf_jit_begin();
+	if (!jit) {
+		err = -ENOTSUPP;
+		goto out_cleanup;
+	}
 	if (bpf_prog_need_blind(prog)) {
 		orig_subprog_starts = bpf_dup_subprog_starts(env);
 		if (!orig_subprog_starts) {

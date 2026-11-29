@@ -436,6 +436,10 @@ static unsigned int bpf_prog_warn_on_exec(const void *ctx,
 
 int bpf_prog_offload_compile(struct bpf_prog *prog)
 {
+	bool jit __free(bpf_jit_end) = bpf_jit_begin();
+
+	if (!jit)
+		return -EOPNOTSUPP;
 	prog->bpf_func = bpf_prog_warn_on_exec;
 
 	return bpf_prog_offload_translate(prog);

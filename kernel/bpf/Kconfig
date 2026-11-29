@@ -55,6 +55,15 @@ config BPF_JIT
 	  /proc/sys/net/core/bpf_jit_harden   (optional)
 	  /proc/sys/net/core/bpf_jit_kallsyms (optional)
 
+config BPF_JIT_CUTOFF
+	bool "Allow irreversible BPF JIT cutoff after boot"
+	depends on BPF_JIT && SYSFS
+	help
+	  An administrator can write 1 to /sys/kernel/bpf_jit_cutoff to
+	  stop generating BPF native code until reboot. Existing images
+	  continue to run. Programs that support interpretation can still
+	  load if the interpreter is built.
+
 config BPF_JIT_ALWAYS_ON
 	bool "Permanently enable BPF JIT and remove BPF interpreter"
 	depends on BPF_SYSCALL && HAVE_EBPF_JIT && BPF_JIT
