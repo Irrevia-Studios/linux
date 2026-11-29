@@ -415,6 +415,9 @@ STATIC void
 xfs_shutdown_devices(
 	struct xfs_mount	*mp)
 {
+	/* A read-only mount without log recovery has no writes to flush. */
+	bool flush = !sb_rdonly_noflush(mp->m_super) || !xfs_has_norecovery(mp);
+
 	/*
 	 * Udev is triggered whenever anyone closes a block device or unmounts
 	 * a file systemm on a block device.
@@ -442,14 +445,17 @@ xfs_shutdown_devices(
 	 * race, everyone loses.
 	 */
 	if (mp->m_logdev_targp && mp->m_logdev_targp != mp->m_ddev_targp) {
-		blkdev_issue_flush(mp->m_logdev_targp->bt_bdev);
+		if (flush)
+			blkdev_issue_flush(mp->m_logdev_targp->bt_bdev);
 		invalidate_bdev(mp->m_logdev_targp->bt_bdev);
 	}
 	if (mp->m_rtdev_targp && mp->m_rtdev_targp != mp->m_ddev_targp) {
-		blkdev_issue_flush(mp->m_rtdev_targp->bt_bdev);
+		if (flush)
+			blkdev_issue_flush(mp->m_rtdev_targp->bt_bdev);
 		invalidate_bdev(mp->m_rtdev_targp->bt_bdev);
 	}
-	blkdev_issue_flush(mp->m_ddev_targp->bt_bdev);
+	if (flush)
+		blkdev_issue_flush(mp->m_ddev_targp->bt_bdev);
 	invalidate_bdev(mp->m_ddev_targp->bt_bdev);
 }
 

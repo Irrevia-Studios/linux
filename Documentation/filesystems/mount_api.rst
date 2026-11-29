@@ -57,6 +57,28 @@ future system call.
 Note that security initialisation is done *after* the filesystem is called so
 that the namespaces may be adjusted first.
 
+Read-only flush policy
+----------------------
+
+Set ``ro`` and ``ro_noflush`` at the initial mount to suppress optional
+file and directory flushes through the VFS on a read-only filesystem. The
+settings are available through mount option strings and ``fsconfig()``.
+The policy belongs to the superblock and applies to each view of that
+filesystem. A read-only bind of a writable filesystem keeps normal flush
+behavior. A new mount cannot use a conflicting setting on an active
+superblock.
+
+With this option, VFS file sync skips the filesystem's regular file and
+directory sync hooks and still reports pending writeback errors. The
+existing read-only behavior of ``syncfs()`` and global ``sync()`` applies.
+Raw block-device sync, journal recovery and durability barriers for
+writable filesystems retain their usual behavior. XFS also skips shutdown
+cache flushes when mounted read-only with ``norecovery``.
+
+Use ``ro_flush`` in a filesystem remount or reconfiguration to clear the
+policy. A successful transition to a writable filesystem also clears it.
+Once cleared, enabling it again requires a new superblock.
+
 
 The Filesystem context
 ======================
