@@ -505,6 +505,31 @@ static unsigned long maximum_alignment(struct elf_phdr *cmds, int nr)
 	return ELF_PAGEALIGN(alignment);
 }
 
+static bool hardened_pie_load_bias(unsigned long vaddr, unsigned long alignment,
+				   unsigned long *bias)
+{
+	const unsigned long floor = (unsigned long)SZ_4G;
+	unsigned long first_page = ELF_PAGESTART(vaddr);
+	unsigned long addr, random = 0;
+
+	alignment = max_t(unsigned long, alignment, ELF_MIN_ALIGN);
+	/*
+	 * The first mapping must be at or above the floor, and the bias
+	 * relative to its ELF address must preserve PT_LOAD alignment.
+	 * Apply ASLR in multiples of the alignment from that first slot.
+	 */
+	addr = ALIGN_DOWN(floor, alignment) + (first_page & (alignment - 1));
+	if (addr < floor && check_add_overflow(addr, alignment, &addr))
+		return false;
+	if (current->flags & PF_RANDOMIZE)
+		random = ALIGN_DOWN(arch_mmap_rnd(), alignment);
+	if (check_add_overflow(addr, random, &addr) || BAD_ADDR(addr))
+		return false;
+
+	*bias = addr - first_page;
+	return true;
+}
+
 /**
  * load_elf_phdrs() - load ELF program headers
  * @elf_ex:   ELF header of the binary whose program headers should be loaded
@@ -826,6 +851,34 @@ static int parse_elf_properties(struct file *f, const struct elf_phdr *phdr,
 	return ret == -ENOENT ? 0 : ret;
 }
 
+static int elf_randomize_byte_brk(struct mm_struct *mm)
+{
+	unsigned long span = sizeof(elf_addr_t) == sizeof(u32) ? SZ_32M : SZ_1G;
+	unsigned long brk, mapped;
+
+	if (mm->brk >= TASK_SIZE || TASK_SIZE - mm->brk <= PAGE_SIZE)
+		return -ENOMEM;
+
+	span = min(span, TASK_SIZE - mm->brk);
+	brk = mm->brk + PAGE_SIZE + get_random_u32_below(span - PAGE_SIZE);
+
+	/*
+	 * brk(2) uses page-aligned endpoints for mapping and unmapping.
+	 * Account for the initial partial page before publishing the break.
+	 */
+	if (!PAGE_ALIGNED(brk)) {
+		mapped = vm_mmap(NULL, brk & PAGE_MASK, PAGE_SIZE,
+				 PROT_READ | PROT_WRITE,
+				 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+				 0);
+		if (IS_ERR_VALUE(mapped))
+			return (int)mapped;
+	}
+
+	mm->start_brk = mm->brk = brk;
+	return 0;
+}
+
 static int load_elf_binary(struct linux_binprm *bprm)
 {
 	struct file *interpreter = NULL; /* to shut gcc up */
@@ -1083,6 +1136,9 @@ out_free_interp:
 			 */
 			elf_flags |= MAP_FIXED_NOREPLACE;
 		} else if (elf_ex->e_type == ET_DYN) {
+			bool hardened_pie = interpreter &&
+				IS_ENABLED(CONFIG_HARDENED_USER_ASLR) && ELF_CLASS == ELFCLASS64;
+
 			/*
 			 * This logic is run once for the first LOAD Program
 			 * Header for ET_DYN binaries to calculate the
@@ -1148,13 +1204,18 @@ out_free_interp:
 			 * also affected by program vs loader and ASLR.
 			 */
 			if (interpreter) {
-				/* On ET_DYN with PT_INTERP, we do the ASLR. */
-				load_bias = ELF_ET_DYN_BASE;
-				if (current->flags & PF_RANDOMIZE)
-					load_bias += arch_mmap_rnd();
-				/* Adjust alignment as requested. */
-				if (alignment)
-					load_bias &= ~(alignment - 1);
+				if (hardened_pie) {
+					if (!hardened_pie_load_bias(vaddr, alignment, &load_bias)) {
+						retval = -ENOMEM;
+						goto out_free_dentry;
+					}
+				} else {
+					load_bias = ELF_ET_DYN_BASE;
+					if (current->flags & PF_RANDOMIZE)
+						load_bias += arch_mmap_rnd();
+					if (alignment)
+						load_bias = ALIGN_DOWN(load_bias, alignment);
+				}
 				elf_flags |= MAP_FIXED_NOREPLACE;
 			} else {
 				/*
@@ -1194,7 +1255,8 @@ out_free_interp:
 			 * ELF vaddrs will be correctly offset. The result
 			 * is then page aligned.
 			 */
-			load_bias = ELF_PAGESTART(load_bias - vaddr);
+			if (!hardened_pie)
+				load_bias = ELF_PAGESTART(load_bias - vaddr);
 		}
 
 		error = elf_load(bprm->file, load_bias + vaddr, elf_ppnt,
@@ -1346,10 +1408,15 @@ out_free_interp:
 		 * If we didn't move the brk to ELF_ET_DYN_BASE (above),
 		 * leave a gap between .bss and brk.
 		 */
-		if (!brk_moved)
-			mm->brk = mm->start_brk = mm->brk + PAGE_SIZE;
-
-		mm->brk = mm->start_brk = arch_randomize_brk(mm);
+		if (IS_ENABLED(CONFIG_HARDENED_USER_ASLR)) {
+			retval = elf_randomize_byte_brk(mm);
+			if (retval)
+				goto out_free_dentry;
+		} else {
+			if (!brk_moved)
+				mm->brk = mm->start_brk = mm->brk + PAGE_SIZE;
+			mm->brk = mm->start_brk = arch_randomize_brk(mm);
+		}
 		brk_moved = true;
 	}
 
