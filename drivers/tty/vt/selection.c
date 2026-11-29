@@ -191,6 +191,10 @@ int set_selection_user(const struct tiocl_selection __user *sel,
 	if (copy_from_user(&v, sel, sizeof(*sel)))
 		return -EFAULT;
 
+	if ((v.sel_mode & TIOCL_SELMOUSEREPORT) &&
+	    !tty_input_injection_allowed(tty))
+		return -EPERM;
+
 	/*
 	 * TIOCL_SELCLEAR and TIOCL_SELPOINTER are OK to use without
 	 * CAP_SYS_ADMIN as they do not modify the selection.

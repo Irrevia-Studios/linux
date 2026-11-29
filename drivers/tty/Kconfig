@@ -137,6 +137,14 @@ config LDISC_AUTOLOAD
 	  dev.tty.ldisc_autoload sysctl, this configuration option will
 	  only set the default value of this functionality.
 
+config TTY_RESTRICT_INJECTION
+	bool "Restrict tty input injection ioctls"
+	help
+	  Require CAP_SYS_ADMIN in the user namespace in which the tty was
+	  allocated for input injection through TIOCSTI and the paste and
+	  mouse reporting operations of TIOCLINUX. The normal ioctl access
+	  checks also apply.
+
 source "drivers/tty/serial/Kconfig"
 
 config SERIAL_NONSTANDARD

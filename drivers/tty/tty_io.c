@@ -109,6 +109,7 @@
 
 #include <linux/kmod.h>
 #include <linux/nsproxy.h>
+#include <linux/user_namespace.h>
 #include "tty.h"
 
 #undef TTY_DEBUG_HANGUP
@@ -169,6 +170,9 @@ static void release_tty(struct tty_struct *tty, int idx);
 static void free_tty_struct(struct tty_struct *tty)
 {
 	tty_ldisc_deinit(tty);
+#ifdef CONFIG_TTY_RESTRICT_INJECTION
+	put_user_ns(tty->alloc_user_ns);
+#endif
 	put_device(tty->dev);
 	kvfree(tty->write_buf);
 	kfree(tty);
@@ -2230,6 +2234,13 @@ static int tty_fasync(int fd, struct file *filp, int on)
 	return retval;
 }
 
+#ifdef CONFIG_TTY_RESTRICT_INJECTION
+bool tty_input_injection_allowed(const struct tty_struct *tty)
+{
+	return ns_capable(tty->alloc_user_ns, CAP_SYS_ADMIN);
+}
+#endif
+
 static bool tty_legacy_tiocsti __read_mostly = IS_ENABLED(CONFIG_LEGACY_TIOCSTI);
 /**
  * tiocsti - fake input character
@@ -2249,10 +2260,12 @@ static int tiocsti(struct tty_struct *tty, u8 __user *p)
 	struct tty_ldisc *ld;
 	u8 ch;
 
-	if (!tty_legacy_tiocsti && !capable(CAP_SYS_ADMIN))
+	if (!READ_ONCE(tty_legacy_tiocsti) && !capable(CAP_SYS_ADMIN))
 		return -EIO;
 
 	if ((current->signal->tty != tty) && !capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!tty_input_injection_allowed(tty))
 		return -EPERM;
 	if (get_user(ch, p))
 		return -EFAULT;
@@ -3097,6 +3110,9 @@ struct tty_struct *alloc_tty_struct(struct tty_driver *driver, int idx)
 		kfree(tty);
 		return NULL;
 	}
+#ifdef CONFIG_TTY_RESTRICT_INJECTION
+	tty->alloc_user_ns = get_user_ns(current_user_ns());
+#endif
 	tty->ctrl.session = NULL;
 	tty->ctrl.pgrp = NULL;
 	mutex_init(&tty->legacy_mutex);

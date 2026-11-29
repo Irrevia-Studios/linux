@@ -117,6 +117,7 @@
 struct device;
 struct signal_struct;
 struct tty_operations;
+struct user_namespace;
 
 /**
  * struct tty_struct - state associated with a tty while open
@@ -127,6 +128,7 @@ struct tty_operations;
  * @driver: &struct tty_driver operating this tty
  * @ops: &struct tty_operations of @driver for this tty (open, close, etc.)
  * @index: index of this tty (e.g. to construct @name like tty12)
+ * @alloc_user_ns: user namespace captured when allocating this tty
  * @ldisc_sem: protects line discipline changes (@ldisc) -- lock tty not pty
  * @ldisc: the current line discipline for this tty (n_tty by default)
  * @atomic_write_lock: protects against concurrent writers, i.e. locks
@@ -193,6 +195,9 @@ struct tty_struct {
 	struct tty_driver *driver;
 	struct tty_port *port;
 	const struct tty_operations *ops;
+#ifdef CONFIG_TTY_RESTRICT_INJECTION
+	struct user_namespace *alloc_user_ns;
+#endif
 
 	struct tty_ldisc *ldisc;
 	struct ld_semaphore ldisc_sem;
@@ -335,6 +340,15 @@ static inline bool tty_throttled(struct tty_struct *tty)
 {
 	return test_bit(TTY_THROTTLED, &tty->flags);
 }
+
+#ifdef CONFIG_TTY_RESTRICT_INJECTION
+bool tty_input_injection_allowed(const struct tty_struct *tty);
+#else
+static inline bool tty_input_injection_allowed(const struct tty_struct *tty)
+{
+	return true;
+}
+#endif
 
 #ifdef CONFIG_TTY
 void tty_kref_put(struct tty_struct *tty);
