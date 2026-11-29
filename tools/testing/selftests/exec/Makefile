@@ -20,6 +20,7 @@ TEST_FILES := Makefile
 TEST_GEN_PROGS += recursion-depth
 TEST_GEN_PROGS += null-argv
 TEST_GEN_PROGS += check-exec
+TEST_GEN_PROGS += personality
 
 # binfmt_misc must not be reachable as an exec source or as a stacking layer,
 # or an 'F' entry can pin the instance that owns it. Unprivileged, no bpf.
@@ -76,6 +77,8 @@ EXTRA_CLEAN := $(OUTPUT)/subdir.moved $(OUTPUT)/execveat.moved $(OUTPUT)/xxxxx*	
 LOCAL_HDRS += binfmt_misc_common.h
 
 include ../lib.mk
+
+$(OUTPUT)/personality: LDLIBS := $(filter-out -lcap,$(LDLIBS))
 
 CHECK_EXEC_SAMPLES := $(top_srcdir)/samples/check-exec
 

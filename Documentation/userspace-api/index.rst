@@ -34,6 +34,7 @@ Security-related interfaces
    landlock
    lsm
    mfd_noexec
+   personality
    spec_ctrl
    tee
    check_exec

@@ -82,7 +82,7 @@ static long do_ppc64_personality(unsigned long personality)
 	    && personality(personality) == PER_LINUX)
 		personality = (personality & ~PER_MASK) | PER_LINUX32;
 	ret = ksys_personality(personality);
-	if (personality(ret) == PER_LINUX32)
+	if (ret >= 0 && personality(ret) == PER_LINUX32)
 		ret = (ret & ~PER_MASK) | PER_LINUX;
 	return ret;
 }

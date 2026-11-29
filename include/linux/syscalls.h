@@ -1294,15 +1294,7 @@ static inline long ksys_lchown(const char __user *filename, uid_t user,
 int ksys_ftruncate(unsigned int fd, loff_t length, unsigned int flags);
 int ksys_truncate(const char __user *pathname, loff_t length);
 
-static inline unsigned int ksys_personality(unsigned int personality)
-{
-	unsigned int old = current->personality;
-
-	if (personality != 0xffffffff)
-		set_personality(personality);
-
-	return old;
-}
+long ksys_personality(unsigned int personality);
 
 /* for __ARCH_WANT_SYS_IPC */
 long ksys_semtimedop(int semid, struct sembuf __user *tsops,
