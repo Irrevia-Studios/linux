@@ -9,6 +9,14 @@ config HARDENED_SYSCTL_DEFAULTS
 	  these settings through their normal sysctl interfaces.
 	  See Documentation/admin-guide/sysctl/hardened-defaults.rst.
 
+config HARDENED_DEVICE_TIMING
+	bool "Restrict timing metadata for accessible device nodes"
+	help
+	  Report ctime in place of atime and mtime to callers without
+	  CAP_MKNOD for device nodes with other-read or other-write
+	  permission. Suppress filesystem access and modify notifications
+	  for those block and character device nodes.
+
 config DENY_EXECSTACK_EXECMOD
 	bool "Deny executable stacks and modified executable file mappings"
 	depends on MMU

@@ -507,6 +507,17 @@ int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
 	int ret = 0;
 	__u32 test_mask, marks_mask = 0;
 
+	if (IS_ENABLED(CONFIG_HARDENED_DEVICE_TIMING) &&
+	    (mask & (FS_ACCESS | FS_MODIFY))) {
+		struct inode *target = inode ?: fsnotify_data_inode(data, data_type);
+
+		if (target && device_timing_protected(READ_ONCE(target->i_mode))) {
+			mask &= ~(FS_ACCESS | FS_MODIFY);
+			if (!(mask & ALL_FSNOTIFY_EVENTS))
+				return 0;
+		}
+	}
+
 	trace_fsnotify(mask, data, data_type, dir, file_name, inode, cookie);
 
 	if (path)

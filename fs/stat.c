@@ -14,6 +14,7 @@
 #include <linux/fs.h>
 #include <linux/namei.h>
 #include <linux/security.h>
+#include <linux/capability.h>
 #include <linux/cred.h>
 #include <linux/syscalls.h>
 #include <linux/pagemap.h>
@@ -258,12 +259,26 @@ EXPORT_SYMBOL(vfs_getattr_nosec);
 int vfs_getattr(const struct path *path, struct kstat *stat,
 		u32 request_mask, unsigned int query_flags)
 {
+	struct inode *inode = d_backing_inode(path->dentry);
+	bool hide_timing;
 	int retval;
 
 	retval = security_inode_getattr(path);
 	if (unlikely(retval))
 		return retval;
-	return vfs_getattr_nosec(path, stat, request_mask, query_flags);
+
+	hide_timing = IS_ENABLED(CONFIG_HARDENED_DEVICE_TIMING) &&
+		      device_timing_protected(READ_ONCE(inode->i_mode)) &&
+		      !capable_noaudit(CAP_MKNOD);
+	if (hide_timing)
+		request_mask |= STATX_CTIME;
+
+	retval = vfs_getattr_nosec(path, stat, request_mask, query_flags);
+	if (!retval && hide_timing) {
+		stat->atime = stat->ctime;
+		stat->mtime = stat->ctime;
+	}
+	return retval;
 }
 EXPORT_SYMBOL(vfs_getattr);
 

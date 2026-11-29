@@ -872,6 +872,13 @@ struct inode {
 	void			*i_private; /* fs or device private pointer */
 } __randomize_layout;
 
+static inline bool device_timing_protected(umode_t mode)
+{
+	return IS_ENABLED(CONFIG_HARDENED_DEVICE_TIMING) &&
+		(S_ISBLK(mode) || S_ISCHR(mode)) &&
+		(mode & 0006);
+}
+
 /*
  * i_state handling
  *
