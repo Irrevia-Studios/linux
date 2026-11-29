@@ -2687,12 +2687,14 @@ static int __mmap_new_file_vma(struct mmap_state *map,
 	vma_clear_flags_mask(vma, VMA_LOCKED_MASK);
 	error = mmap_file(vma->vm_file, vma);
 	map->vm_file = vma->vm_file;
+	if (!error && map_deny_write_exec(&map->vma_flags, &vma->flags))
+		error = -EACCES;
 
 	if (error) {
 		UNMAP_STATE(unmap, vmi, vma, vma->vm_start, vma->vm_end,
 			    map->prev, map->next);
 
-		if (vma->vm_ops->close) {
+		if (vma->vm_ops && vma->vm_ops->close) {
 			zap_vma(vma);
 			/* Safe, because VMA zapped. */
 			vma_close(vma);
@@ -2702,7 +2704,7 @@ static int __mmap_new_file_vma(struct mmap_state *map,
 
 		vma->vm_file = NULL;
 		vma_iter_set(vmi, vma->vm_end);
-		/* Undo any partial mapping done by a device driver. */
+		/* Undo the driver's mappings before releasing the VMA. */
 		unmap_region(&unmap);
 		return error;
 	}
@@ -2994,6 +2996,8 @@ static int call_mmap_prepare(struct mmap_state *map,
 	/* It's invalid for mmap_prepare hooks to clear vm_ops. */
 	if (!desc->vm_ops)
 		return -EINVAL;
+	if (map_deny_write_exec(&map->vma_flags, &desc->vma_flags))
+		return -EACCES;
 
 	err = call_action_prepare(map, desc);
 	if (err)

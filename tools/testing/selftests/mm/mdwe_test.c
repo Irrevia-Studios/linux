@@ -7,6 +7,7 @@
 #include <linux/mman.h>
 #include <linux/prctl.h>
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/auxv.h>
@@ -120,6 +121,47 @@ TEST_F(consecutive_prctl_flags, two_prctls)
 		EXPECT_NE(ret, 0);
 		ASSERT_EQ(errno, EPERM);
 	}
+}
+
+struct mdwe_activation {
+	pthread_barrier_t *start;
+	unsigned long flags;
+	int ret;
+	int error;
+};
+
+static void *activate_mdwe(void *arg)
+{
+	struct mdwe_activation *activation = arg;
+
+	pthread_barrier_wait(activation->start);
+	activation->ret = prctl(PR_SET_MDWE, activation->flags, 0L, 0L, 0L);
+	activation->error = errno;
+	return NULL;
+}
+
+TEST(prctl_concurrent_activation)
+{
+	const unsigned long flags = PR_MDWE_REFUSE_EXEC_GAIN;
+	pthread_barrier_t start;
+	struct mdwe_activation other = {
+		.start = &start,
+		.flags = PR_MDWE_REFUSE_EXEC_GAIN | PR_MDWE_NO_INHERIT,
+	};
+	pthread_t thread;
+	int ret, error;
+
+	ASSERT_EQ(pthread_barrier_init(&start, NULL, 2), 0);
+	ASSERT_EQ(pthread_create(&thread, NULL, activate_mdwe, &other), 0);
+	pthread_barrier_wait(&start);
+	ret = prctl(PR_SET_MDWE, flags, 0L, 0L, 0L);
+	error = errno;
+	ASSERT_EQ(pthread_join(thread, NULL), 0);
+	ASSERT_EQ(pthread_barrier_destroy(&start), 0);
+
+	ASSERT_NE(ret == 0, other.ret == 0);
+	EXPECT_EQ(ret ? error : other.error, EPERM);
+	EXPECT_EQ(prctl(PR_GET_MDWE, 0L, 0L, 0L, 0L), ret ? other.flags : flags);
 }
 
 FIXTURE(mdwe)
