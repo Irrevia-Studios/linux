@@ -78,10 +78,13 @@ static int call_modprobe(char *orig_module_name, int wait)
 		"PATH=/sbin:/usr/sbin:/bin:/usr/bin",
 		NULL
 	};
+	char *path = IS_ENABLED(CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS) ?
+		     CONFIG_MODPROBE_PATH : modprobe_path;
 	char *module_name;
+	char **argv;
 	int ret;
 
-	char **argv = kmalloc(sizeof(char *[5]), GFP_KERNEL);
+	argv = kmalloc_array(5, sizeof(*argv), GFP_KERNEL);
 	if (!argv)
 		goto out;
 
@@ -89,13 +92,13 @@ static int call_modprobe(char *orig_module_name, int wait)
 	if (!module_name)
 		goto free_argv;
 
-	argv[0] = modprobe_path;
+	argv[0] = path;
 	argv[1] = "-q";
 	argv[2] = "--";
 	argv[3] = module_name;	/* check free_modprobe_argv() */
 	argv[4] = NULL;
 
-	info = call_usermodehelper_setup(modprobe_path, argv, envp, GFP_KERNEL,
+	info = call_usermodehelper_setup(path, argv, envp, GFP_KERNEL,
 					 NULL, free_modprobe_argv, NULL);
 	if (!info)
 		goto free_module_name;
@@ -145,6 +148,9 @@ int __request_module(bool wait, const char *fmt, ...)
 
 	if (!modprobe_path[0])
 		return -ENOENT;
+	if (IS_ENABLED(CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS) &&
+	    strcmp(modprobe_path, CONFIG_MODPROBE_PATH))
+		return -EACCES;
 
 	va_start(args, fmt);
 	ret = vsnprintf(module_name, MODULE_NAME_LEN, fmt, args);
