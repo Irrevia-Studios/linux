@@ -42,6 +42,8 @@ void set_module_sig_enforced(void)
  */
 int mod_verify_sig(const void *mod, struct load_info *info)
 {
+	struct key *trusted_keys = IS_ENABLED(CONFIG_MODULE_SIG_BUILTIN_ONLY) ?
+		NULL : VERIFY_USE_SECONDARY_KEYRING;
 	struct module_signature ms;
 	size_t sig_len, modlen = info->len;
 	int ret;
@@ -62,7 +64,7 @@ int mod_verify_sig(const void *mod, struct load_info *info)
 	info->len = modlen;
 
 	return verify_pkcs7_signature(mod, modlen, mod + modlen, sig_len,
-				      VERIFY_USE_SECONDARY_KEYRING,
+				      trusted_keys,
 				      VERIFYING_MODULE_SIGNATURE,
 				      NULL, NULL);
 }
