@@ -68,7 +68,8 @@ struct bpf_trampoline_ops {
 
 #ifdef CONFIG_DYNAMIC_FTRACE_WITH_DIRECT_CALLS
 static int bpf_trampoline_update(struct bpf_trampoline *tr, bool lock_direct_mutex,
-				 const struct bpf_trampoline_ops *ops, void *data);
+				 const struct bpf_trampoline_ops *ops, void *data,
+				 bool retain_image);
 static const struct bpf_trampoline_ops trampoline_ops;
 
 #ifdef CONFIG_HAVE_SINGLE_FTRACE_DIRECT_OPS
@@ -99,6 +100,7 @@ static int bpf_tramp_ftrace_ops_func(struct ftrace_ops *ops, unsigned long ip,
 				     enum ftrace_ops_cmd cmd)
 {
 	struct bpf_trampoline *tr;
+	u32 old_flags;
 	int ret = 0;
 
 	tr = direct_ops_ip_lookup(ops, ip);
@@ -148,6 +150,7 @@ static int bpf_tramp_ftrace_ops_func(struct ftrace_ops *ops, unsigned long ip,
 		return -EAGAIN;
 	}
 
+	old_flags = tr->flags;
 	switch (cmd) {
 	case FTRACE_OPS_CMD_ENABLE_SHARE_IPMODIFY_PEER:
 		tr->flags |= BPF_TRAMP_F_SHARE_IPMODIFY;
@@ -155,19 +158,21 @@ static int bpf_tramp_ftrace_ops_func(struct ftrace_ops *ops, unsigned long ip,
 		if ((tr->flags & BPF_TRAMP_F_CALL_ORIG) &&
 		    !(tr->flags & BPF_TRAMP_F_ORIG_STACK))
 			ret = bpf_trampoline_update(tr, false /* lock_direct_mutex */,
-						    &trampoline_ops, NULL);
+						    &trampoline_ops, NULL, false);
 		break;
 	case FTRACE_OPS_CMD_DISABLE_SHARE_IPMODIFY_PEER:
 		tr->flags &= ~BPF_TRAMP_F_SHARE_IPMODIFY;
 
 		if (tr->flags & BPF_TRAMP_F_ORIG_STACK)
 			ret = bpf_trampoline_update(tr, false /* lock_direct_mutex */,
-						    &trampoline_ops, NULL);
+						    &trampoline_ops, NULL, true);
 		break;
 	default:
 		ret = -EINVAL;
 		break;
 	}
+	if (ret)
+		tr->flags = old_flags;
 
 	trampoline_unlock(tr);
 	return ret;
@@ -498,21 +503,28 @@ static const struct bpf_trampoline_ops trampoline_ops = {
 	.modify_fentry     = modify_fentry,
 };
 
+static int bpf_trampoline_prog_count(const struct bpf_trampoline *tr)
+{
+	int kind, total = 0;
+
+	for (kind = 0; kind < BPF_TRAMP_MAX; kind++)
+		total += tr->progs_cnt[kind];
+	return total;
+}
+
 static struct bpf_tramp_nodes *
-bpf_trampoline_get_progs(const struct bpf_trampoline *tr, int *total, bool *ip_arg)
+bpf_trampoline_get_progs(const struct bpf_trampoline *tr, bool *ip_arg)
 {
 	struct bpf_tramp_node *node, **nodes;
 	struct bpf_tramp_nodes *tnodes;
 	int kind;
 
-	*total = 0;
 	tnodes = kzalloc_objs(*tnodes, BPF_TRAMP_MAX);
 	if (!tnodes)
 		return ERR_PTR(-ENOMEM);
 
 	for (kind = 0; kind < BPF_TRAMP_MAX; kind++) {
 		tnodes[kind].nr_nodes = tr->progs_cnt[kind];
-		*total += tr->progs_cnt[kind];
 		nodes = tnodes[kind].nodes;
 
 		hlist_for_each_entry(node, &tr->progs_hlist[kind], tramp_hlist) {
@@ -710,22 +722,28 @@ void bpf_trampoline_set_flags(struct bpf_trampoline *tr, u32 flags)
 }
 
 static int bpf_trampoline_update(struct bpf_trampoline *tr, bool lock_direct_mutex,
-				 const struct bpf_trampoline_ops *ops, void *data)
+				 const struct bpf_trampoline_ops *ops, void *data,
+				 bool retain_image)
 {
 	struct bpf_tramp_image *im;
-	struct bpf_tramp_nodes *tnodes;
+	struct bpf_tramp_nodes *tnodes = NULL;
 	u32 orig_flags = tr->flags;
+	bool jit __free(bpf_jit_end) = false;
 	bool ip_arg = false;
 	int err, total, size;
 
-	tnodes = bpf_trampoline_get_progs(tr, &total, &ip_arg);
-	if (IS_ERR(tnodes))
-		return PTR_ERR(tnodes);
-
+	total = bpf_trampoline_prog_count(tr);
 	if (total == 0) {
 		err = ops->unregister_fentry(tr, orig_flags, data);
 		goto out;
 	}
+	jit = bpf_jit_begin();
+	if (!jit)
+		return retain_image ? 0 : -EOPNOTSUPP;
+
+	tnodes = bpf_trampoline_get_progs(tr, &ip_arg);
+	if (IS_ERR(tnodes))
+		return PTR_ERR(tnodes);
 
 	/* clear all bits except SHARE_IPMODIFY and TAIL_CALL_CTX */
 	tr->flags &= (BPF_TRAMP_F_SHARE_IPMODIFY | BPF_TRAMP_F_TAIL_CALL_CTX);
@@ -993,7 +1011,7 @@ static int __bpf_trampoline_link_prog(struct bpf_tramp_node *node,
 {
 	enum bpf_tramp_prog_type kind;
 	int err = 0;
-	int cnt = 0, i;
+	int cnt;
 
 	kind = bpf_attach_type_to_tramp(node->link->prog);
 	/*
@@ -1009,8 +1027,7 @@ static int __bpf_trampoline_link_prog(struct bpf_tramp_node *node,
 		 */
 		return -EBUSY;
 
-	for (i = 0; i < BPF_TRAMP_MAX; i++)
-		cnt += tr->progs_cnt[i];
+	cnt = bpf_trampoline_prog_count(tr);
 
 	if (kind == BPF_TRAMP_REPLACE) {
 		/* Cannot attach extension if fentry/fexit are in use. */
@@ -1034,7 +1051,7 @@ static int __bpf_trampoline_link_prog(struct bpf_tramp_node *node,
 	err = bpf_trampoline_add_prog(tr, node, cnt);
 	if (err)
 		return err;
-	err = bpf_trampoline_update(tr, true /* lock_direct_mutex */, ops, data);
+	err = bpf_trampoline_update(tr, true /* lock_direct_mutex */, ops, data, false);
 	if (err)
 		bpf_trampoline_remove_prog(tr, node);
 	return err;
@@ -1044,8 +1061,11 @@ int bpf_trampoline_link_prog(struct bpf_tramp_node *node,
 			     struct bpf_trampoline *tr,
 			     struct bpf_prog *tgt_prog)
 {
+	bool jit __free(bpf_jit_end) = bpf_jit_begin();
 	int err;
 
+	if (!jit)
+		return -EOPNOTSUPP;
 	trampoline_lock(tr);
 	err = __bpf_trampoline_link_prog(node, tr, tgt_prog, &trampoline_ops, NULL);
 	trampoline_unlock(tr);
@@ -1072,8 +1092,9 @@ static int __bpf_trampoline_unlink_prog(struct bpf_tramp_node *node,
 		tgt_prog->aux->freplace_link_cnt--;
 		return err;
 	}
+	/* Patch detached calls out before keeping a shared image alive. */
 	bpf_trampoline_remove_prog(tr, node);
-	return bpf_trampoline_update(tr, true /* lock_direct_mutex */, ops, data);
+	return bpf_trampoline_update(tr, true /* lock_direct_mutex */, ops, data, true);
 }
 
 /* bpf_trampoline_unlink_prog() should never fail. */
@@ -1731,9 +1752,12 @@ int bpf_trampoline_multi_attach(struct bpf_prog *prog, u32 *ids,
 	struct btf *btf = prog->aux->attach_btf;
 	struct bpf_tracing_multi_node *mnode;
 	struct bpf_trampoline *tr;
+	bool jit __free(bpf_jit_end) = bpf_jit_begin();
 	int i, err, rollback_cnt;
 	u64 key;
 
+	if (!jit)
+		return -EOPNOTSUPP;
 	for_each_mnode(mnode, link) {
 		rollback_cnt = i;
 
@@ -1828,6 +1852,7 @@ void bpf_trampoline_multi_detach(struct bpf_prog *prog,
 {
 	struct bpf_tracing_multi_data *data = &link->data;
 	struct bpf_tracing_multi_node *mnode;
+	bool jit __free(bpf_jit_end) = bpf_jit_begin();
 	int i, err;
 
 	trampoline_lock_all();

@@ -7,6 +7,7 @@
 
 #include <linux/atomic.h>
 #include <linux/bpf.h>
+#include <linux/cleanup.h>
 #include <linux/refcount.h>
 #include <linux/compat.h>
 #include <linux/skbuff.h>
@@ -1288,6 +1289,16 @@ u64 __bpf_call_base(u64 r1, u64 r2, u64 r3, u64 r4, u64 r5);
 
 struct bpf_prog *bpf_int_jit_compile(struct bpf_verifier_env *env, struct bpf_prog *prog);
 void bpf_jit_compile(struct bpf_prog *prog);
+
+#ifdef CONFIG_BPF_JIT_CUTOFF
+bool bpf_jit_begin(void);
+void bpf_jit_end(void);
+#else
+static inline bool bpf_jit_begin(void) { return true; }
+static inline void bpf_jit_end(void) { }
+#endif
+
+DEFINE_FREE(bpf_jit_end, bool, if (_T) bpf_jit_end())
 bool bpf_jit_needs_zext(void);
 bool bpf_jit_inlines_helper_call(s32 imm);
 bool bpf_jit_supports_subprog_tailcalls(void);

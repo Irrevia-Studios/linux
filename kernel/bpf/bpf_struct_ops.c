@@ -747,7 +747,10 @@ static long bpf_struct_ops_map_update_elem(struct bpf_map *map, void *key,
 	struct bpf_link **plink;
 	struct bpf_ksym **pksym;
 	const char *tname, *mname;
+	bool jit __free(bpf_jit_end) = bpf_jit_begin();
 
+	if (!jit)
+		return -EOPNOTSUPP;
 	if (flags)
 		return -EINVAL;
 

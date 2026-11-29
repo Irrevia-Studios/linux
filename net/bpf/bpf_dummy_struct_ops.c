@@ -140,7 +140,10 @@ int bpf_struct_ops_test_run(struct bpf_prog *prog, const union bpf_attr *kattr,
 	int prog_ret;
 	s32 type_id;
 	int err;
+	bool jit __free(bpf_jit_end) = bpf_jit_begin();
 
+	if (!jit)
+		return -EOPNOTSUPP;
 	type_id = btf_find_by_name_kind(bpf_dummy_ops_btf,
 					bpf_bpf_dummy_ops.name,
 					BTF_KIND_STRUCT);

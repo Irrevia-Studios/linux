@@ -1,0 +1,18 @@
+What:		/sys/kernel/bpf_jit_cutoff
+Date:		November 2026
+KernelVersion:	7.3
+Contact:	maintainers at Irrevia
+Description:
+		Available with CONFIG_BPF_JIT_CUTOFF. The file reads 0 until
+		native BPF generation is closed and admitted work has drained.
+		Write 1 with CAP_SYS_ADMIN in the initial user namespace to
+		close generation for this boot. The write waits for admitted
+		work to finish. Repeating the write leaves the policy in effect.
+
+		Existing programs and attachments keep running. Programs that
+		can use the interpreter may still load when it is built. New
+		trampolines, struct-ops images and hardware compilation are
+		unavailable. Detaching a program can patch its call out of an
+		existing shared trampoline. Dispatcher changes can switch to
+		the ordinary indirect call path. Existing tail-call map updates
+		can still patch their preallocated locations.

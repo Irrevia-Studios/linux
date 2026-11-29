@@ -2721,6 +2721,13 @@ static struct bpf_prog *bpf_prog_jit_compile(struct bpf_verifier_env *env, struc
 {
 #ifdef CONFIG_BPF_JIT
 	struct bpf_prog *orig_prog;
+	bool jit __free(bpf_jit_end) = bpf_jit_begin();
+
+	if (!jit) {
+		prog->jit_requested = 0;
+		prog->blinding_requested = 0;
+		return prog;
+	}
 
 	prog->aux->uses_arena_insns = bpf_prog_has_arena_insns(prog);
 	if (!bpf_prog_need_blind(prog))

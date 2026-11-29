@@ -90,6 +90,11 @@ Values:
 	- 1 - enable the JIT
 	- 2 - enable the JIT and ask the compiler to emit traces on kernel log.
 
+On kernels with ``CONFIG_BPF_JIT_CUTOFF``, an administrator can close native
+BPF generation for the rest of the boot by writing ``1`` to
+``/sys/kernel/bpf_jit_cutoff``. Existing native images remain executable.
+Changing ``bpf_jit_enable`` after the cutoff leaves the cutoff in effect.
+
 bpf_jit_harden
 --------------
 
