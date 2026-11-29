@@ -569,6 +569,12 @@ void dup_mm_exe_file(struct mm_struct *mm, struct mm_struct *oldmm)
 
 	exe_file = get_mm_exe_file(oldmm);
 	RCU_INIT_POINTER(mm->exe_file, exe_file);
+	if (IS_ENABLED(CONFIG_HOST_EXEC_PROVENANCE) &&
+	    mm_flags_test(MMF_USERNS_VERIFIED_EXEC, oldmm))
+		mm_flags_set(MMF_USERNS_VERIFIED_EXEC, mm);
+	if (IS_ENABLED(CONFIG_MSEAL_RUNSC_EXCEPTION) &&
+	    mm_flags_test(MMF_NO_SYSTEM_MAPPING_SEAL, oldmm))
+		mm_flags_set(MMF_NO_SYSTEM_MAPPING_SEAL, mm);
 	/*
 	 * We depend on the oldmm having properly denied write access to the
 	 * exe_file already.
@@ -1303,6 +1309,8 @@ int replace_mm_exe_file(struct mm_struct *mm, struct file *new_exe_file)
 	/* set the new file */
 	mmap_write_lock(mm);
 	old_exe_file = rcu_dereference_raw(mm->exe_file);
+	if (IS_ENABLED(CONFIG_HOST_EXEC_PROVENANCE))
+		mm_flags_clear(MMF_USERNS_VERIFIED_EXEC, mm);
 	rcu_assign_pointer(mm->exe_file, new_exe_file);
 	mmap_write_unlock(mm);
 

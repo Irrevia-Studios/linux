@@ -744,6 +744,10 @@ static int ovl_parse_param(struct fs_context *fc, struct fs_parameter *param)
 
 static int ovl_get_tree(struct fs_context *fc)
 {
+	if (IS_ENABLED(CONFIG_RESTRICT_UNPRIVILEGED_OVERLAYFS) &&
+	    !capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
 	return get_tree_nodev(fc, ovl_fill_super);
 }
 

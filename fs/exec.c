@@ -71,6 +71,8 @@
 #include <linux/user_events.h>
 #include <linux/rseq.h>
 #include <linux/ksm.h>
+#include <linux/ctype.h>
+#include <linux/dm-verity.h>
 
 #include <linux/uaccess.h>
 #include <asm/mmu_context.h>
@@ -78,6 +80,7 @@
 
 #include <trace/events/task.h>
 #include "internal.h"
+#include "mount.h"
 
 #include <trace/events/sched.h>
 
@@ -1123,6 +1126,196 @@ static struct file *bprm_identity_file(const struct linux_binprm *bprm)
 	return bprm->file;
 }
 
+#ifdef CONFIG_HOST_EXEC_PROVENANCE
+static bool canonical_host_exec_path(const char *path, size_t len)
+{
+	size_t start, end;
+
+	if (len < 2 || len >= PATH_MAX || path[0] != '/' || path[len - 1] == '/')
+		return false;
+
+	for (start = 1; start < len; start = end + 1) {
+		for (end = start; end < len && path[end] != '/'; end++)
+			if (isspace(path[end]) || iscntrl(path[end]))
+				return false;
+		if (end == start || (path[start] == '.' &&
+		    (end == start + 1 || (end == start + 2 && path[start + 1] == '.'))))
+			return false;
+	}
+	return true;
+}
+
+static int lookup_host_exec_path(struct fs_struct *fs, const char *name,
+				 struct path *path)
+{
+	struct path root;
+	int ret;
+
+	get_fs_root(fs, &root);
+	ret = vfs_path_lookup(root.dentry, root.mnt, name,
+			      LOOKUP_FOLLOW | LOOKUP_NO_SYMLINKS |
+			      LOOKUP_NO_MAGICLINKS, path);
+	path_put(&root);
+	return ret;
+}
+
+static bool host_exec_basename_matches(const struct qstr *name, const char *path,
+				       size_t len)
+{
+	return len > name->len && path[len - name->len - 1] == '/' &&
+	       !memcmp(path + len - name->len, name->name, name->len);
+}
+
+static bool verified_host_exec_path(const struct file *file, const char *name,
+				    bool system_file)
+{
+	const struct inode *inode = file_inode(file);
+	const struct path *actual = &file->f_path;
+	const struct mount *mnt = real_mount(actual->mnt);
+	struct path local __free(path_put) = {};
+	struct path host __free(path_put) = {};
+	const struct mount *host_mnt;
+
+	if (!current->fs || !userspace_init_fs || !inode->i_sb->s_bdev ||
+	    !S_ISREG(inode->i_mode) ||
+	    !__mnt_is_readonly(actual->mnt) || path_noexec(actual))
+		return false;
+	if (system_file && (mnt->mnt_origin_is_bind ||
+			    mnt_idmap(actual->mnt) != &nop_mnt_idmap ||
+			    i_user_ns(inode) != &init_user_ns ||
+			    !uid_eq(inode->i_uid, GLOBAL_ROOT_UID) ||
+			    inode->i_mode & (S_IWGRP | S_IWOTH)))
+		return false;
+	if (lookup_host_exec_path(current->fs, name, &local) ||
+	    !path_equal(actual, &local))
+		return false;
+	if (lookup_host_exec_path(userspace_init_fs, name, &host))
+		return false;
+	host_mnt = real_mount(host.mnt);
+	return actual->dentry == host.dentry &&
+	       mnt->mnt_origin_id == host_mnt->mnt_origin_id &&
+	       __mnt_is_readonly(host.mnt) && !path_noexec(&host) &&
+	       dm_verity_bdev_is_verified(inode->i_sb->s_bdev);
+}
+
+#ifdef CONFIG_USERNS_VERIFIED_EXEC_PATHS
+static bool userns_exec_paths_valid __ro_after_init;
+static const char userns_exec_paths[] = CONFIG_USERNS_VERIFIED_EXEC_PATHS;
+
+static const char *next_userns_exec_path(const char *path, size_t *len)
+{
+	path += strspn(path, " ");
+	*len = strcspn(path, " ");
+	return path;
+}
+
+static int __init validate_userns_exec_paths(void)
+{
+	const char *path = userns_exec_paths;
+	size_t len;
+
+	for (;; path += len) {
+		path = next_userns_exec_path(path, &len);
+		if (!len)
+			break;
+		if (!canonical_host_exec_path(path, len)) {
+			pr_err("Invalid CONFIG_USERNS_VERIFIED_EXEC_PATHS; exceptions disabled\n");
+			return 0;
+		}
+	}
+	userns_exec_paths_valid = true;
+	return 0;
+}
+core_initcall(validate_userns_exec_paths);
+
+static bool userns_verified_exec(const struct file *file)
+{
+	const char *path = userns_exec_paths;
+	const struct path *actual = &file->f_path;
+	struct name_snapshot name;
+	size_t len;
+	bool allowed = false;
+
+	if (!userns_exec_paths_valid || !*path)
+		return false;
+
+	take_dentry_name_snapshot(&name, actual->dentry);
+	for (;; path += len) {
+		char *candidate __free(kfree) = NULL;
+
+		path = next_userns_exec_path(path, &len);
+		if (!len)
+			break;
+		/* A file bind may have a mountpoint with a different basename. */
+		if (actual->dentry != actual->mnt->mnt_root &&
+		    !host_exec_basename_matches(&name.name, path, len))
+			continue;
+		candidate = kmemdup_nul(path, len, GFP_KERNEL);
+		if (candidate && verified_host_exec_path(file, candidate, false)) {
+			allowed = true;
+			break;
+		}
+	}
+	release_dentry_name_snapshot(&name);
+	return allowed;
+}
+
+bool current_is_userns_verified_exec(void)
+{
+	struct mm_struct *mm = current->mm;
+	struct file *file = NULL;
+	bool allowed;
+
+	if (!mm || !mm_flags_test(MMF_USERNS_VERIFIED_EXEC, mm))
+		return false;
+	/* Take a consistent snapshot with respect to PR_SET_MM_EXE_FILE. */
+	mmap_read_lock(mm);
+	if (mm_flags_test(MMF_USERNS_VERIFIED_EXEC, mm))
+		file = get_mm_exe_file(mm);
+	mmap_read_unlock(mm);
+	if (!file)
+		return false;
+
+	allowed = userns_verified_exec(file);
+	fput(file);
+	return allowed;
+}
+#endif /* CONFIG_USERNS_VERIFIED_EXEC_PATHS */
+
+#ifdef CONFIG_MSEAL_RUNSC_EXCEPTION
+static bool verified_system_runsc(const struct file *file)
+{
+	static const char path[] = CONFIG_MSEAL_RUNSC_PATH;
+	struct name_snapshot name;
+	bool matches;
+
+	take_dentry_name_snapshot(&name, file->f_path.dentry);
+	matches = host_exec_basename_matches(&name.name, path, sizeof(path) - 1);
+	release_dentry_name_snapshot(&name);
+	return matches && canonical_host_exec_path(path, sizeof(path) - 1) &&
+	       verified_host_exec_path(file, path, true);
+}
+#endif
+
+static void classify_host_exec(const struct linux_binprm *bprm)
+{
+	/* An interpreter dispatch must use ordinary admission and sealing. */
+	if (bprm->executable || bprm->interp != bprm->filename)
+		return;
+
+#ifdef CONFIG_USERNS_VERIFIED_EXEC_PATHS
+	if (userns_verified_exec(bprm->file))
+		mm_flags_set(MMF_USERNS_VERIFIED_EXEC, bprm->mm);
+#endif
+#ifdef CONFIG_MSEAL_RUNSC_EXCEPTION
+	if (verified_system_runsc(bprm->file))
+		mm_flags_set(MMF_NO_SYSTEM_MAPPING_SEAL, bprm->mm);
+#endif
+}
+#else
+static inline void classify_host_exec(const struct linux_binprm *bprm) { }
+#endif /* CONFIG_HOST_EXEC_PROVENANCE */
+
 /*
  * Calling this is the point of no return. None of the failures will be
  * seen by userspace since either the process is already taking a fatal
@@ -1210,6 +1403,7 @@ int begin_new_exec(struct linux_binprm * bprm)
 	retval = set_mm_exe_file(bprm->mm, bprm_identity_file(bprm));
 	if (retval)
 		goto out;
+	classify_host_exec(bprm);
 
 	/* If the binary is not readable then enforce mm->dumpable=0 */
 	would_dump(bprm, bprm->file);

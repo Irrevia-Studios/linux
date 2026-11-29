@@ -36,6 +36,38 @@ config HARDENED_USER_ASLR
 	  on the address space. Randomize the initial argument string
 	  cursor within its first page.
 
+config RESTRICT_UNPRIVILEGED_USERNS
+	bool "Restrict unprivileged creation of user namespaces"
+	depends on USER_NS
+	help
+	  Default to requiring initial-namespace CAP_SYS_ADMIN to create
+	  user namespaces. An administrator can allow the regular policy
+	  through kernel.unprivileged_userns_clone. Exact verified host
+	  executable paths can be allowed at build time.
+
+config USERNS_VERIFIED_EXEC_PATHS
+	string "Verified host executables allowed to create user namespaces"
+	depends on RESTRICT_UNPRIVILEGED_USERNS
+	depends on DM_VERITY=y && DM_VERITY_VERIFY_ROOTHASH_SIG && SECURITY
+	default ""
+	help
+	  Space-separated canonical absolute paths on signed verity volumes.
+	  The executable must match the host installation through an
+	  inherited view of the same mount. Nested callers also need the
+	  existing admin capability in their current user namespace.
+
+config RESTRICT_UNPRIVILEGED_OVERLAYFS
+	bool "Restrict OverlayFS mounts to initial-namespace administrators"
+	depends on OVERLAY_FS
+	help
+	  Require CAP_SYS_ADMIN in the initial user namespace to create a
+	  new OverlayFS mount. The ordinary OverlayFS permission and
+	  underlying filesystem checks also apply to authorized callers.
+	  This policy applies to both mount interfaces.
+
+config HOST_EXEC_PROVENANCE
+	def_bool MSEAL_RUNSC_EXCEPTION || USERNS_VERIFIED_EXEC_PATHS != ""
+
 config DENY_EXECSTACK_EXECMOD
 	bool "Deny executable stacks and modified executable file mappings"
 	depends on MMU

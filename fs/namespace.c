@@ -230,8 +230,12 @@ static int mnt_alloc_id(struct mount *mnt)
 
 	xa_lock(&mnt_id_xa);
 	res = __xa_alloc(&mnt_id_xa, &mnt->mnt_id, mnt, xa_limit_31b, GFP_KERNEL);
-	if (!res)
+	if (!res) {
 		mnt->mnt_id_unique = ++mnt_id_ctr;
+#ifdef CONFIG_HOST_EXEC_PROVENANCE
+		mnt->mnt_origin_id = mnt->mnt_id_unique;
+#endif
+	}
 	xa_unlock(&mnt_id_xa);
 	return res;
 }
@@ -1335,6 +1339,15 @@ static struct mount *clone_mnt(struct mount *old, struct dentry *root,
 	mnt = alloc_vfsmnt(old->mnt_devname);
 	if (!mnt)
 		return ERR_PTR(-ENOMEM);
+
+#ifdef CONFIG_HOST_EXEC_PROVENANCE
+	if ((flag & CL_PRESERVE_ORIGIN) && root == old->mnt.mnt_root) {
+		mnt->mnt_origin_id = old->mnt_origin_id;
+		mnt->mnt_origin_is_bind = old->mnt_origin_is_bind;
+	} else {
+		mnt->mnt_origin_is_bind = true;
+	}
+#endif
 
 	mnt->mnt.mnt_flags = READ_ONCE(old->mnt.mnt_flags) &
 			     ~MNT_INTERNAL_FLAGS;
@@ -4476,7 +4489,7 @@ struct mnt_namespace *copy_mnt_ns(u64 flags, struct mnt_namespace *ns,
 	if (flags & CLONE_EMPTY_MNTNS)
 		copy_flags = 0;
 	else
-		copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE;
+		copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE | CL_PRESERVE_ORIGIN;
 	if (user_ns != ns->user_ns)
 		copy_flags |= CL_SLAVE;
 
