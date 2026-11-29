@@ -318,6 +318,14 @@ KBUILD_MODPOST_NOFINAL
 KBUILD_MODPOST_NOFINAL can be set to skip the final link of modules.
 This is solely useful to speed up test compiles.
 
+KBUILD_REPORT_WRITABLE_CODE_REFS
+------------------------------
+Set to 1 to count the REL and RELA records modpost inspects from allocated
+writable data into executable sections. Set to 2 to include each source
+section and offset. The report covers local targets in each scanned ELF
+object and excludes init, exit, discard and read-only-after-init sources.
+The count describes static relocations and is independent of runtime stores.
+
 KBUILD_EXTRA_SYMBOLS
 --------------------
 For modules that use symbols from other modules.

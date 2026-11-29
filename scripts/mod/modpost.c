@@ -1155,13 +1155,41 @@ static void check_export_symbol(struct module *mod, struct elf_info *elf,
 			 name);
 }
 
+static unsigned int report_writable_code_refs;
+static unsigned long writable_code_refs;
+
+static void check_writable_code_ref(struct module *mod, struct elf_info *elf,
+				    unsigned int from, unsigned int to,
+				    Elf_Addr offset)
+{
+	uint64_t flags = elf->sechdrs[from].sh_flags;
+	const char *name = sec_name(elf, from);
+
+	if ((flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR)) !=
+	    (SHF_ALLOC | SHF_WRITE) ||
+	    match(name, PATTERNS(ALL_INIT_SECTIONS, ALL_EXIT_SECTIONS,
+				 ".discard.*", ".data..ro_after_init*")))
+		return;
+	if (!is_executable_section(elf, to))
+		return;
+
+	writable_code_refs++;
+	if (report_writable_code_refs == 2)
+		printf("%s: %s+%#llx -> %s\n", mod->name, name,
+		       (unsigned long long)offset, sec_name(elf, to));
+}
+
 static void check_section_mismatch(struct module *mod, struct elf_info *elf,
 				   Elf_Sym *sym,
 				   unsigned int fsecndx, const char *fromsec,
 				   Elf_Addr faddr, Elf_Addr taddr)
 {
-	const char *tosec = sec_name(elf, get_secindex(elf, sym));
+	unsigned int tsecndx = get_secindex(elf, sym);
+	const char *tosec = sec_name(elf, tsecndx);
 	const struct sectioncheck *mismatch;
+
+	if (report_writable_code_refs)
+		check_writable_code_ref(mod, elf, fsecndx, tsecndx, faddr);
 
 	if (module_enabled && elf->export_symbol_secndx == fsecndx) {
 		check_export_symbol(mod, elf, faddr, tosec, sym);
@@ -2306,7 +2334,7 @@ int main(int argc, char **argv)
 	LIST_HEAD(dump_lists);
 	struct dump_list *dl, *dl2;
 
-	while ((opt = getopt(argc, argv, "ei:MmnT:to:au:WwENd:xb")) != -1) {
+	while ((opt = getopt(argc, argv, "ei:MmnT:to:au:WwENd:xbR:")) != -1) {
 		switch (opt) {
 		case 'e':
 			external_module = true;
@@ -2342,6 +2370,14 @@ int main(int argc, char **argv)
 			break;
 		case 'W':
 			extra_warn = true;
+			break;
+		case 'R':
+			if (!strcmp(optarg, "1"))
+				report_writable_code_refs = 1;
+			else if (!strcmp(optarg, "2"))
+				report_writable_code_refs = 2;
+			else
+				fatal("Expected report level 1 or 2\n");
 			break;
 		case 'w':
 			warn_unresolved = true;
@@ -2379,6 +2415,10 @@ int main(int argc, char **argv)
 
 	if (files_source)
 		read_symbols_from_files(files_source);
+
+	if (report_writable_code_refs)
+		printf("  WRITABLE-CODE-REFS %lu executable-section relocations\n",
+		       writable_code_refs);
 
 	list_for_each_entry(mod, &modules, list) {
 		keep_no_trim_symbols(mod);
