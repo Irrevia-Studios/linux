@@ -6,6 +6,14 @@
 #include <asm/elf.h>
 #include <uapi/linux/elf.h>
 
+static inline bool elf_disallowed_executable_segment(u32 type, u32 flags)
+{
+	if (!IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD) || !(flags & PF_X))
+		return false;
+
+	return type == PT_GNU_STACK || (type == PT_LOAD && (flags & PF_W));
+}
+
 #ifndef elf_read_implies_exec
   /* Executables for which elf_read_implies_exec() returns TRUE will
      have the READ_IMPLIES_EXEC personality flag set automatically.

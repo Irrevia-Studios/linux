@@ -936,7 +936,12 @@ out_free_interp:
 	bprm_drop_loader(bprm);
 
 	elf_ppnt = elf_phdata;
-	for (i = 0; i < elf_ex->e_phnum; i++, elf_ppnt++)
+	for (i = 0; i < elf_ex->e_phnum; i++, elf_ppnt++) {
+		if (elf_disallowed_executable_segment(elf_ppnt->p_type,
+						      elf_ppnt->p_flags)) {
+			retval = -EACCES;
+			goto out_free_dentry;
+		}
 		switch (elf_ppnt->p_type) {
 		case PT_GNU_STACK:
 			if (elf_ppnt->p_flags & PF_X)
@@ -953,6 +958,7 @@ out_free_interp:
 				goto out_free_dentry;
 			break;
 		}
+	}
 
 	/* Some simple consistency checks for the interpreter */
 	if (interpreter) {
@@ -974,7 +980,12 @@ out_free_interp:
 		/* Pass PT_LOPROC..PT_HIPROC headers to arch code */
 		elf_property_phdata = NULL;
 		elf_ppnt = interp_elf_phdata;
-		for (i = 0; i < interp_elf_ex->e_phnum; i++, elf_ppnt++)
+		for (i = 0; i < interp_elf_ex->e_phnum; i++, elf_ppnt++) {
+			if (elf_disallowed_executable_segment(elf_ppnt->p_type,
+							      elf_ppnt->p_flags)) {
+				retval = -EACCES;
+				goto out_free_dentry;
+			}
 			switch (elf_ppnt->p_type) {
 			case PT_GNU_PROPERTY:
 				elf_property_phdata = elf_ppnt;
@@ -988,6 +999,7 @@ out_free_interp:
 					goto out_free_dentry;
 				break;
 			}
+		}
 	}
 
 	retval = parse_elf_properties(interpreter ?: bprm->file,

@@ -219,6 +219,14 @@ static void mfill_put_vma(struct mfill_state *state)
 	state->vma = NULL;
 }
 
+static bool mfill_execmod_denied(const struct vm_area_struct *vma,
+				uffd_flags_t flags)
+{
+	return execmod_protected_mapping(vma->vm_file, &vma->flags) &&
+		(uffd_flags_mode_is(flags, MFILL_ATOMIC_COPY) ||
+		 uffd_flags_mode_is(flags, MFILL_ATOMIC_ZEROPAGE));
+}
+
 static int mfill_get_vma(struct mfill_state *state)
 {
 	struct userfaultfd_ctx *ctx = state->ctx;
@@ -245,6 +253,11 @@ static int mfill_get_vma(struct mfill_state *state)
 	err = -EAGAIN;
 	if (atomic_read(&ctx->mmap_changing))
 		goto out_unlock;
+
+	if (mfill_execmod_denied(dst_vma, flags)) {
+		err = -EACCES;
+		goto out_unlock;
+	}
 
 	err = -EINVAL;
 
@@ -850,6 +863,11 @@ retry:
 		err = -EAGAIN;
 		if (atomic_read(&ctx->mmap_changing))
 			goto out_unlock;
+
+		if (mfill_execmod_denied(dst_vma, flags)) {
+			err = -EACCES;
+			goto out_unlock;
+		}
 	}
 
 	while (src_addr < src_start + len) {

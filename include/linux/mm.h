@@ -1600,6 +1600,12 @@ static inline bool vma_flags_can_grow(const vma_flags_t *flags)
 	return false;
 }
 
+static inline bool vma_flags_is_stack(const vma_flags_t *flags)
+{
+	return vma_flags_can_grow(flags) ||
+		vma_flags_test_single_mask(flags, VMA_SHADOW_STACK);
+}
+
 static inline bool vma_can_grow(const struct vm_area_struct *vma)
 {
 	return vma_flags_can_grow(&vma->flags);
@@ -2383,6 +2389,15 @@ static inline bool vma_flags_is_cow_mapping(const vma_flags_t *flags)
 {
 	return vma_flags_test(flags, VMA_MAYWRITE_BIT) &&
 		!vma_flags_test(flags, VMA_SHARED_BIT);
+}
+
+/* A private file mapping must retain its file contents while executable. */
+static inline bool execmod_protected_mapping(const struct file *file,
+					     const vma_flags_t *flags)
+{
+	return IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD) && file &&
+		vma_flags_test(flags, VMA_EXEC_BIT) &&
+		vma_flags_is_cow_mapping(flags);
 }
 
 /**

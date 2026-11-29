@@ -35,6 +35,7 @@ Security-related interfaces
    lsm
    mfd_noexec
    personality
+   execstack-execmod
    spec_ctrl
    tee
    check_exec

@@ -868,6 +868,27 @@ fail:
 /*
  * pkey==-1 when doing a legacy mprotect()
  */
+static bool mprotect_exec_denied(const struct vm_area_struct *vma,
+				 const vma_flags_t *flags)
+{
+	if (!IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD) ||
+	    !vma_flags_test(flags, VMA_EXEC_BIT))
+		return false;
+
+	if (vma_flags_is_stack(&vma->flags) ||
+	    vma_is_initial_stack(vma) || vma_is_stack_for_current(vma))
+		return true;
+
+	/*
+	 * An anon_vma on a private file mapping records that the mapping
+	 * may contain anonymous pages instead of original file pages.
+	 * The mmap write lock serializes this check with the first COW fault.
+	 */
+	return execmod_protected_mapping(vma->vm_file, flags) &&
+		(vma_flags_test(flags, VMA_WRITE_BIT) ||
+		 (!vma_test(vma, VMA_EXEC_BIT) && vma->anon_vma));
+}
+
 static int do_mprotect_pkey(unsigned long start, size_t len,
 		unsigned long prot, int pkey)
 {
@@ -974,7 +995,8 @@ static int do_mprotect_pkey(unsigned long start, size_t len,
 			break;
 		}
 
-		if (map_deny_write_exec(&vma->flags, &new_vma_flags)) {
+		if (map_deny_write_exec(&vma->flags, &new_vma_flags) ||
+		    mprotect_exec_denied(vma, &new_vma_flags)) {
 			error = -EACCES;
 			break;
 		}

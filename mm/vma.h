@@ -844,6 +844,25 @@ static inline bool map_deny_write_exec(const vma_flags_t *old,
 
 	return false;
 }
+
+static inline bool mmap_exec_denied(const struct file *file,
+				    const vma_flags_t *requested,
+				    vma_flags_t *effective)
+{
+#ifdef CONFIG_DENY_EXECSTACK_EXECMOD
+	/* Preserve the original maximum execute permission. */
+	if (!vma_flags_test(requested, VMA_MAYEXEC_BIT))
+		vma_flags_clear(effective, VMA_MAYEXEC_BIT);
+	if (vma_flags_test(effective, VMA_EXEC_BIT) &&
+	    (!vma_flags_test(effective, VMA_MAYEXEC_BIT) ||
+	     vma_flags_is_stack(effective) ||
+	     (vma_flags_test(effective, VMA_WRITE_BIT) &&
+	      execmod_protected_mapping(file, effective))))
+		return true;
+#endif
+
+	return map_deny_write_exec(requested, effective);
+}
 #endif
 
 struct vm_area_struct *__install_special_mapping(struct mm_struct *mm,

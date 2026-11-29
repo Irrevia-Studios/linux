@@ -6877,6 +6877,9 @@ static vm_fault_t sanitize_fault_flags(struct vm_area_struct *vma,
 		if (!vma_is_cow_mapping(vma))
 			*flags &= ~FAULT_FLAG_UNSHARE;
 	} else if (*flags & FAULT_FLAG_WRITE) {
+		if (execmod_protected_mapping(vma->vm_file, &vma->flags))
+			return VM_FAULT_SIGSEGV;
+
 		/* Write faults on read-only mappings are impossible ... */
 		if (WARN_ON_ONCE(!(vma->vm_flags & VM_MAYWRITE)))
 			return VM_FAULT_SIGSEGV;
@@ -7345,6 +7348,9 @@ static int __access_remote_vm(struct mm_struct *mm, unsigned long addr,
 			bytes = 0;
 #ifdef CONFIG_HAVE_IOREMAP_PROT
 			if (vma->vm_ops && vma->vm_ops->access) {
+				if (write &&
+				    execmod_protected_mapping(vma->vm_file, &vma->flags))
+					break;
 				if (write && !(gup_flags & FOLL_FORCE) &&
 				    !vma_test(vma, VMA_WRITE_BIT))
 					break;

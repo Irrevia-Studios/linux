@@ -2672,7 +2672,7 @@ static int __mmap_new_file_vma(struct mmap_state *map,
 			       struct vm_area_struct *vma)
 {
 	struct vma_iterator *vmi = map->vmi;
-	bool mdwe_denied;
+	bool exec_denied;
 	int error;
 
 	vma->vm_file = map->file;
@@ -2685,20 +2685,21 @@ static int __mmap_new_file_vma(struct mmap_state *map,
 		return 0;
 
 	error = mmap_file(vma->vm_file, vma);
-	mdwe_denied = !error && map_deny_write_exec(&map->vma_flags, &vma->flags);
-	if (error || mdwe_denied) {
+	exec_denied = !error && mmap_exec_denied(vma->vm_file, &map->vma_flags,
+					       &vma->flags);
+	if (error || exec_denied) {
 		UNMAP_STATE(unmap, vmi, vma, vma->vm_start, vma->vm_end,
 			    map->prev, map->next);
 
 		vma_iter_set(vmi, vma->vm_end);
 		/* Undo the driver's mappings before releasing the VMA. */
 		unmap_region(&unmap);
-		if (mdwe_denied)
+		if (exec_denied)
 			vma_close(vma);
 		if (vma->vm_file)
 			fput(vma->vm_file);
 		vma->vm_file = NULL;
-		return mdwe_denied ? -EACCES : error;
+		return exec_denied ? -EACCES : error;
 	}
 
 	/* Drivers cannot alter the address of the VMA. */
@@ -2878,7 +2879,7 @@ static int call_mmap_prepare(struct mmap_state *map,
 		map->file_doesnt_need_get = desc->vm_file != NULL;
 		map->file = desc->vm_file;
 	}
-	if (map_deny_write_exec(&map->vma_flags, &desc->vma_flags))
+	if (mmap_exec_denied(map->file, &map->vma_flags, &desc->vma_flags))
 		return -EACCES;
 
 	err = call_action_prepare(map, desc);
@@ -3046,8 +3047,7 @@ unsigned long mmap_region(struct file *file, unsigned long addr,
 
 	mmap_assert_write_locked(current->mm);
 
-	/* Check to see if MDWE is applicable. */
-	if (map_deny_write_exec(&vma_flags, &vma_flags))
+	if (mmap_exec_denied(file, &vma_flags, &vma_flags))
 		return -EACCES;
 
 	/* Allow architectures to sanity-check the vm_flags. */
