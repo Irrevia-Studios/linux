@@ -25,9 +25,6 @@ handlers apply. The Irrevia x86_64 defconfig selects this option.
    * - ``kernel.unprivileged_bpf_disabled``
      - 2
      - Start with unprivileged BPF disabled and allow later administrative changes.
-   * - ``kernel.yama.ptrace_scope``
-     - 2
-     - Require ``CAP_SYS_PTRACE`` for ptrace under Yama.
    * - ``fs.protected_hardlinks``, ``fs.protected_symlinks``
      - 1
      - Restrict hardlink creation and symlink following.
