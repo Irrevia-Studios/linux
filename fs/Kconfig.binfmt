@@ -183,12 +183,13 @@ config BINFMT_MISC_BPF
 	  If you don't know what to answer at this point, say N.
 
 config COREDUMP
-	bool "Enable core dump support" if EXPERT
+	bool "Enable process core dump support"
 	default y
 	help
-	  This option enables support for performing core dumps. You almost
-	  certainly want to say Y here. Not necessary on systems that never
-	  need debugging or only ever run flawless code.
+	  Generate core dumps for userspace processes terminated by a
+	  core-dumping signal. Enable this to collect process state for
+	  debugging. Disable it if the kernel should never generate those
+	  dumps.
 
 config EXEC_KUNIT_TEST
 	bool "Build execve tests" if !KUNIT_ALL_TESTS
