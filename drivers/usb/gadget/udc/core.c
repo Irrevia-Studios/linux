@@ -38,6 +38,8 @@ static const struct bus_type gadget_bus_type;
  * @vbus: for udcs who care about vbus status, this value is real vbus status;
  * for udcs who do not care about vbus status, this value is always true
  * @started: the UDC's started state. True if the UDC had started.
+ * @pullup_active: Set after the core successfully enables the pull-up.
+ * @pullup_generation: Session generation for that assertion.
  * @allow_connect: Indicates whether UDC is allowed to be pulled up.
  * Set/cleared by gadget_(un)bind_driver() after gadget driver is bound or
  * unbound.
@@ -59,6 +61,8 @@ struct usb_udc {
 	struct list_head		list;
 	bool				vbus;
 	bool				started;
+	bool				pullup_active;
+	unsigned int			pullup_generation;
 	bool				allow_connect;
 	struct work_struct		vbus_work;
 	struct mutex			connect_lock;
@@ -614,6 +618,37 @@ out:
 EXPORT_SYMBOL_GPL(usb_gadget_clear_selfpowered);
 
 /**
+ * usb_gadget_end_session - invalidate a gadget's current attachment
+ * @gadget: Gadget whose hardware attachment ended or never completed
+ *
+ * Controllers that complete a pull-up request asynchronously can use
+ * this to invalidate the request if hardware attachment is denied.
+ */
+void usb_gadget_end_session(struct usb_gadget *gadget)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&gadget->state_lock, flags);
+	WRITE_ONCE(gadget->session_generation, gadget->session_generation + 1);
+	spin_unlock_irqrestore(&gadget->state_lock, flags);
+}
+EXPORT_SYMBOL_GPL(usb_gadget_end_session);
+
+static unsigned int usb_udc_session(struct usb_udc *udc, bool *vbus)
+{
+	struct usb_gadget *gadget = udc->gadget;
+	unsigned int generation;
+	unsigned long flags;
+
+	spin_lock_irqsave(&gadget->state_lock, flags);
+	generation = gadget->session_generation;
+	*vbus = udc->vbus;
+	spin_unlock_irqrestore(&gadget->state_lock, flags);
+
+	return generation;
+}
+
+/**
  * usb_gadget_vbus_connect - Notify controller that VBUS is powered
  * @gadget:The device which now has VBUS power.
  * Context: can sleep
@@ -635,7 +670,12 @@ int usb_gadget_vbus_connect(struct usb_gadget *gadget)
 		goto out;
 	}
 
+	if (!usb_device_admission_begin()) {
+		ret = -EACCES;
+		goto out;
+	}
 	ret = gadget->ops->vbus_session(gadget, 1);
+	usb_device_admission_end();
 
 out:
 	trace_usb_gadget_vbus_connect(gadget, ret);
@@ -696,6 +736,8 @@ int usb_gadget_vbus_disconnect(struct usb_gadget *gadget)
 		goto out;
 	}
 
+	if (gadget->udc)
+		usb_gadget_end_session(gadget);
 	ret = gadget->ops->vbus_session(gadget, 0);
 
 out:
@@ -705,9 +747,15 @@ out:
 }
 EXPORT_SYMBOL_GPL(usb_gadget_vbus_disconnect);
 
+static int usb_gadget_disconnect_locked(struct usb_gadget *gadget)
+	__must_hold(&gadget->udc->connect_lock);
+
 static int usb_gadget_connect_locked(struct usb_gadget *gadget)
 	__must_hold(&gadget->udc->connect_lock)
 {
+	struct usb_udc *udc = gadget->udc;
+	unsigned int generation;
+	bool vbus;
 	int ret = 0;
 
 	if (!gadget->ops->pullup) {
@@ -715,10 +763,20 @@ static int usb_gadget_connect_locked(struct usb_gadget *gadget)
 		goto out;
 	}
 
-	if (gadget->connected)
+	generation = usb_udc_session(udc, &vbus);
+	if (udc->pullup_active && vbus &&
+	    udc->pullup_generation == generation)
 		goto out;
 
-	if (gadget->deactivated || !gadget->udc->allow_connect || !gadget->udc->started) {
+	if (udc->pullup_active) {
+		ret = usb_gadget_disconnect_locked(gadget);
+		if (ret)
+			goto out;
+		generation = usb_udc_session(udc, &vbus);
+	}
+
+	if (gadget->deactivated || !udc->allow_connect || !udc->started ||
+	    !vbus) {
 		/*
 		 * If the gadget isn't usable (because it is deactivated,
 		 * unbound, or not yet started), we only save the new state.
@@ -729,9 +787,17 @@ static int usb_gadget_connect_locked(struct usb_gadget *gadget)
 		goto out;
 	}
 
+	if (!usb_device_admission_begin()) {
+		ret = -EACCES;
+		goto out;
+	}
 	ret = gadget->ops->pullup(gadget, 1);
-	if (!ret)
+	if (!ret) {
 		gadget->connected = 1;
+		udc->pullup_generation = generation;
+		udc->pullup_active = true;
+	}
+	usb_device_admission_end();
 
 out:
 	trace_usb_gadget_connect(gadget, ret);
@@ -771,7 +837,7 @@ static int usb_gadget_disconnect_locked(struct usb_gadget *gadget)
 		goto out;
 	}
 
-	if (!gadget->connected)
+	if (!gadget->connected && !gadget->udc->pullup_active)
 		goto out;
 
 	if (gadget->deactivated || !gadget->udc->started) {
@@ -784,8 +850,10 @@ static int usb_gadget_disconnect_locked(struct usb_gadget *gadget)
 	}
 
 	ret = gadget->ops->pullup(gadget, 0);
-	if (!ret)
+	if (!ret) {
 		gadget->connected = 0;
+		gadget->udc->pullup_active = false;
+	}
 
 	mutex_lock(&udc_lock);
 	if (gadget->udc->driver)
@@ -1137,6 +1205,8 @@ void usb_gadget_set_state(struct usb_gadget *gadget,
 	unsigned long flags;
 
 	spin_lock_irqsave(&gadget->state_lock, flags);
+	if (state == USB_STATE_NOTATTACHED && gadget->state != USB_STATE_NOTATTACHED)
+		WRITE_ONCE(gadget->session_generation, gadget->session_generation + 1);
 	gadget->state = state;
 	if (!gadget->teardown)
 		schedule_work(&gadget->work);
@@ -1150,7 +1220,7 @@ EXPORT_SYMBOL_GPL(usb_gadget_set_state);
 /* Acquire connect_lock before calling this function. */
 static int usb_udc_connect_control_locked(struct usb_udc *udc) __must_hold(&udc->connect_lock)
 {
-	if (udc->vbus)
+	if (READ_ONCE(udc->vbus))
 		return usb_gadget_connect_locked(udc->gadget);
 	else
 		return usb_gadget_disconnect_locked(udc->gadget);
@@ -1185,10 +1255,20 @@ static void vbus_event_work(struct work_struct *work)
 void usb_udc_vbus_handler(struct usb_gadget *gadget, bool status)
 {
 	struct usb_udc *udc = gadget->udc;
+	unsigned long flags;
 
 	if (udc) {
-		udc->vbus = status;
-		schedule_work(&udc->vbus_work);
+		/*
+		 * Publish VBUS loss and its new generation together. A rise
+		 * may otherwise make queued work accept the old session.
+		 */
+		spin_lock_irqsave(&gadget->state_lock, flags);
+		if (!status)
+			WRITE_ONCE(gadget->session_generation, gadget->session_generation + 1);
+		WRITE_ONCE(udc->vbus, status);
+		if (!gadget->teardown)
+			schedule_work(&udc->vbus_work);
+		spin_unlock_irqrestore(&gadget->state_lock, flags);
 	}
 }
 EXPORT_SYMBOL_GPL(usb_udc_vbus_handler);
@@ -1235,7 +1315,10 @@ static inline int usb_gadget_udc_start_locked(struct usb_udc *udc)
 		return -EBUSY;
 	}
 
+	if (!usb_device_admission_begin())
+		return -EACCES;
 	ret = udc->gadget->ops->udc_start(udc->gadget, udc->driver);
+	usb_device_admission_end();
 	if (!ret) {
 		udc->started = true;
 		/*
@@ -1272,6 +1355,7 @@ static inline void usb_gadget_udc_stop_locked(struct usb_udc *udc)
 	}
 
 	udc->gadget->ops->udc_stop(udc->gadget);
+	udc->pullup_active = false;
 	udc->started = false;
 }
 
@@ -1395,6 +1479,7 @@ void usb_initialize_gadget(struct device *parent, struct usb_gadget *gadget,
 		void (*release)(struct device *dev))
 {
 	spin_lock_init(&gadget->state_lock);
+	gadget->session_generation = 0;
 	gadget->teardown = false;
 	INIT_WORK(&gadget->work, usb_gadget_state_work);
 	gadget->dev.parent = parent;
@@ -1436,8 +1521,10 @@ int usb_add_gadget(struct usb_gadget *gadget)
 		goto err_put_udc;
 
 	udc->gadget = gadget;
-	gadget->udc = udc;
+	udc->vbus = true;
 	mutex_init(&udc->connect_lock);
+	INIT_WORK(&udc->vbus_work, vbus_event_work);
+	gadget->udc = udc;
 
 	udc->started = false;
 	/*
@@ -1452,14 +1539,12 @@ int usb_add_gadget(struct usb_gadget *gadget)
 	mutex_lock(&udc_lock);
 	list_add_tail(&udc->list, &udc_list);
 	mutex_unlock(&udc_lock);
-	INIT_WORK(&udc->vbus_work, vbus_event_work);
 
 	ret = device_add(&udc->dev);
 	if (ret)
 		goto err_unlist_udc;
 
 	usb_gadget_set_state(gadget, USB_STATE_NOTATTACHED);
-	udc->vbus = true;
 
 	ret = ida_alloc(&gadget_id_numbers, GFP_KERNEL);
 	if (ret < 0)
@@ -1813,7 +1898,7 @@ static ssize_t soft_connect_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t n)
 {
 	struct usb_udc		*udc = container_of(dev, struct usb_udc, dev);
-	ssize_t			ret;
+	ssize_t			ret = 0;
 
 	device_lock(&udc->gadget->dev);
 	if (!udc->driver) {
@@ -1824,12 +1909,14 @@ static ssize_t soft_connect_store(struct device *dev,
 
 	if (sysfs_streq(buf, "connect")) {
 		mutex_lock(&udc->connect_lock);
-		usb_gadget_udc_start_locked(udc);
-		usb_gadget_connect_locked(udc->gadget);
+		if (!udc->started)
+			ret = usb_gadget_udc_start_locked(udc);
+		if (!ret)
+			ret = usb_gadget_connect_locked(udc->gadget);
 		mutex_unlock(&udc->connect_lock);
 	} else if (sysfs_streq(buf, "disconnect")) {
 		mutex_lock(&udc->connect_lock);
-		usb_gadget_disconnect_locked(udc->gadget);
+		ret = usb_gadget_disconnect_locked(udc->gadget);
 		usb_gadget_udc_stop_locked(udc);
 		mutex_unlock(&udc->connect_lock);
 	} else {
@@ -1838,7 +1925,8 @@ static ssize_t soft_connect_store(struct device *dev,
 		goto out;
 	}
 
-	ret = n;
+	if (!ret)
+		ret = n;
 out:
 	device_unlock(&udc->gadget->dev);
 	return ret;

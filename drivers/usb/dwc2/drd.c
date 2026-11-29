@@ -139,6 +139,10 @@ static int dwc2_drd_role_sw_set(struct usb_role_switch *sw, enum usb_role role)
 	if (role == USB_ROLE_HOST) {
 		already = dwc2_ovr_avalid(hsotg, true);
 	} else if (role == USB_ROLE_DEVICE) {
+		/* A new B-session must stay disconnected until admitted. */
+		if (dwc2_is_device_mode(hsotg) &&
+		    !(dwc2_readl(hsotg, GOTGCTL) & GOTGCTL_BSESVLD))
+			dwc2_hsotg_core_disconnect(hsotg);
 		already = dwc2_ovr_bvalid(hsotg, true);
 		if (dwc2_is_device_enabled(hsotg)) {
 			/* This clear DCTL.SFTDISCON bit */

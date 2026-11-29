@@ -1242,9 +1242,12 @@ static int __init usb_init(void)
 	if (retval)
 		goto hub_init_failed;
 	retval = usb_register_device_driver(&usb_generic_driver);
-	if (!retval)
-		goto out;
+	if (retval)
+		goto generic_driver_failed;
 
+	return 0;
+
+generic_driver_failed:
 	usb_hub_cleanup();
 hub_init_failed:
 	usb_devio_cleanup();
@@ -1261,7 +1264,6 @@ bus_notifier_failed:
 bus_register_failed:
 	usb_acpi_unregister();
 	usb_debugfs_cleanup();
-out:
 	return retval;
 }
 

@@ -2736,18 +2736,35 @@ static void musb_restore_context(struct musb *musb)
 	int i;
 	void __iomem *musb_base = musb->mregs;
 	void __iomem *epio;
-	u8 power;
+	unsigned long flags;
+	bool attach;
+	u8 current_power, power;
 
 	musb_writew(musb_base, MUSB_FRAME, musb->context.frame);
 	musb_writeb(musb_base, MUSB_TESTMODE, musb->context.testmode);
 	musb_writeb(musb_base, MUSB_ULPI_BUSCONTROL, musb->context.busctl);
 
 	/* Don't affect SUSPENDM/RESUME bits in POWER reg */
-	power = musb_readb(musb_base, MUSB_POWER);
-	power &= MUSB_POWER_SUSPENDM | MUSB_POWER_RESUME;
+	spin_lock_irqsave(&musb->lock, flags);
+	current_power = musb_readb(musb_base, MUSB_POWER);
+	power = current_power & (MUSB_POWER_SUSPENDM | MUSB_POWER_RESUME);
 	musb->context.power &= ~(MUSB_POWER_SUSPENDM | MUSB_POWER_RESUME);
 	power |= musb->context.power;
+
+	/* A lost pull-up would make restoring POWER a new connection. */
+	attach = !IS_ENABLED(CONFIG_USB_MUSB_HOST) && musb->gadget_driver &&
+		 !is_host_active(musb) && (power & MUSB_POWER_SOFTCONN) &&
+		 !(current_power & MUSB_POWER_SOFTCONN);
+	if (attach && !usb_device_admission_begin()) {
+		power &= ~MUSB_POWER_SOFTCONN;
+		musb->softconnect = false;
+		usb_gadget_end_session(&musb->g);
+		attach = false;
+	}
 	musb_writeb(musb_base, MUSB_POWER, power);
+	if (attach)
+		usb_device_admission_end();
+	spin_unlock_irqrestore(&musb->lock, flags);
 
 	musb_writew(musb_base, MUSB_INTRTXE, musb->intrtxe);
 	musb_writew(musb_base, MUSB_INTRRXE, musb->intrrxe);

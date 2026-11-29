@@ -1381,6 +1381,10 @@ extern void usb_deregister_dev(struct usb_interface *intf,
 			       struct usb_class_driver *class_driver);
 
 extern int usb_disabled(void);
+bool usb_new_devices_denied(void);
+/* Bracket a new attachment with these calls, including in atomic context. */
+bool usb_device_admission_begin(void);
+void usb_device_admission_end(void);
 
 /* ----------------------------------------------------------------------- */
 

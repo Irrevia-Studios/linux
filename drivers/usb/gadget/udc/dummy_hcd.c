@@ -421,11 +421,17 @@ static void stop_activity(struct dummy *dum)
 static void set_link_state_by_speed(struct dummy_hcd *dum_hcd)
 {
 	struct dummy *dum = dum_hcd->dum;
+	bool connect = dum->pullup && !dum->udc_suspended;
+	bool new_session = connect && !(dum_hcd->port_status & USB_PORT_STAT_CONNECTION);
+	bool admitted = new_session && usb_device_admission_begin();
+
+	if (new_session)
+		connect = admitted;
 
 	if (dummy_hcd_to_hcd(dum_hcd)->speed == HCD_USB3) {
 		if ((dum_hcd->port_status & USB_SS_PORT_STAT_POWER) == 0) {
 			dum_hcd->port_status = 0;
-		} else if (!dum->pullup || dum->udc_suspended) {
+		} else if (!connect) {
 			/* UDC suspend must cause a disconnect */
 			dum_hcd->port_status &= ~(USB_PORT_STAT_CONNECTION |
 						USB_PORT_STAT_ENABLE);
@@ -450,7 +456,7 @@ static void set_link_state_by_speed(struct dummy_hcd *dum_hcd)
 	} else {
 		if ((dum_hcd->port_status & USB_PORT_STAT_POWER) == 0) {
 			dum_hcd->port_status = 0;
-		} else if (!dum->pullup || dum->udc_suspended) {
+		} else if (!connect) {
 			/* UDC suspend must cause a disconnect */
 			dum_hcd->port_status &= ~(USB_PORT_STAT_CONNECTION |
 						USB_PORT_STAT_ENABLE |
@@ -475,6 +481,9 @@ static void set_link_state_by_speed(struct dummy_hcd *dum_hcd)
 				dum_hcd->active = 1;
 		}
 	}
+
+	if (admitted)
+		usb_device_admission_end();
 }
 
 /* caller must hold lock */
@@ -483,6 +492,7 @@ static void set_link_state(struct dummy_hcd *dum_hcd)
 {
 	struct dummy *dum = dum_hcd->dum;
 	unsigned int power_bit;
+	bool detached;
 
 	dum_hcd->active = 0;
 	if (dum->pullup)
@@ -496,15 +506,22 @@ static void set_link_state(struct dummy_hcd *dum_hcd)
 	power_bit = (dummy_hcd_to_hcd(dum_hcd)->speed == HCD_USB3 ?
 			USB_SS_PORT_STAT_POWER : USB_PORT_STAT_POWER);
 
+	detached = (dum_hcd->old_status & USB_PORT_STAT_CONNECTION) &&
+		   !(dum_hcd->port_status & USB_PORT_STAT_CONNECTION);
+	if (detached) {
+		usb_gadget_end_session(&dum->gadget);
+		usb_gadget_set_state(&dum->gadget, USB_STATE_NOTATTACHED);
+	}
+
 	if ((dum_hcd->port_status & USB_PORT_STAT_ENABLE) == 0 ||
 	     dum_hcd->active)
 		dum_hcd->resuming = 0;
 
 	/* Currently !connected or in reset */
-	if ((dum_hcd->port_status & power_bit) == 0 ||
+	if (detached || (dum_hcd->port_status & power_bit) == 0 ||
 			(dum_hcd->port_status & USB_PORT_STAT_RESET) != 0) {
-		unsigned int disconnect = power_bit &
-				dum_hcd->old_status & (~dum_hcd->port_status);
+		bool disconnect = (detached && dum->pullup) ||
+				  (power_bit & dum_hcd->old_status & ~dum_hcd->port_status);
 		unsigned int reset = USB_PORT_STAT_RESET &
 				(~dum_hcd->old_status) & dum_hcd->port_status;
 
@@ -518,7 +535,7 @@ static void set_link_state(struct dummy_hcd *dum_hcd)
 			 */
 			stop_activity(dum);
 			spin_unlock(&dum->lock);
-			if (reset)
+			if (reset && !disconnect)
 				usb_gadget_udc_reset(&dum->gadget, dum->driver);
 			else
 				dum->driver->disconnect(&dum->gadget);

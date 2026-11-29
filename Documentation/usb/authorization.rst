@@ -13,6 +13,19 @@ its interfaces are immediately made available to the users.  With this
 modification, only if root authorizes the device to be configured will
 then it be possible to use it.
 
+New device admission
+====================
+
+``dev.usb.deny_new_devices`` defaults to 0. A caller with ``CAP_SYS_ADMIN``
+can set it to 1 to reject new connections before port reset and descriptor
+reads. The kernel logs the denied hub port with rate limiting. Root hubs
+and unchanged connections to registered devices retain normal operation.
+
+The same setting gates new USB gadget attachments, including software and
+VBUS-driven reconnects. An attached gadget can continue its current session
+until disconnect. Setting the switch back to 0 allows subsequent host
+enumeration and gadget attachment.
+
 Usage
 =====
 

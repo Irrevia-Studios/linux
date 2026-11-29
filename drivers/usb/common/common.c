@@ -8,6 +8,7 @@
  * compiled as module, this file is compiled as module as well.
  */
 
+#include <linux/atomic.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -17,7 +18,81 @@
 #include <linux/usb/otg.h>
 #include <linux/of_platform.h>
 #include <linux/debugfs.h>
+#include <linux/sysctl.h>
+#include <linux/usb.h>
+#include <linux/wait.h>
 #include "common.h"
+
+/* The sign bit closes admission. The remaining bits count in-flight attaches. */
+#define USB_ADMISSION_CLOSED INT_MIN
+static atomic_t usb_admission = ATOMIC_INIT(0);
+static DECLARE_WAIT_QUEUE_HEAD(usb_admission_wait);
+
+bool usb_device_admission_begin(void)
+{
+	int state = atomic_read(&usb_admission);
+
+	do {
+		if (state < 0 || unlikely(state == INT_MAX))
+			return false;
+	} while (!atomic_try_cmpxchg_acquire(&usb_admission, &state, state + 1));
+
+	return true;
+}
+EXPORT_SYMBOL_GPL(usb_device_admission_begin);
+
+void usb_device_admission_end(void)
+{
+	if (atomic_dec_return_release(&usb_admission) == USB_ADMISSION_CLOSED)
+		wake_up(&usb_admission_wait);
+}
+EXPORT_SYMBOL_GPL(usb_device_admission_end);
+
+#ifdef CONFIG_SYSCTL
+static struct ctl_table_header *usb_sysctl_header;
+static DEFINE_MUTEX(usb_admission_update_lock);
+
+static int usb_admission_sysctl(const struct ctl_table *table, int write,
+				void *buf, size_t *lenp, loff_t *ppos)
+{
+	struct ctl_table ctl = *table;
+	int value, ret;
+
+	if (write)
+		mutex_lock(&usb_admission_update_lock);
+	value = usb_new_devices_denied();
+	ctl.data = &value;
+	ret = proc_dointvec_minmax_admin(&ctl, write, buf, lenp, ppos);
+	if (write) {
+		if (!ret && value) {
+			atomic_or(USB_ADMISSION_CLOSED, &usb_admission);
+			wait_event(usb_admission_wait,
+				   atomic_read_acquire(&usb_admission) == USB_ADMISSION_CLOSED);
+		} else if (!ret) {
+			atomic_andnot(USB_ADMISSION_CLOSED, &usb_admission);
+		}
+		mutex_unlock(&usb_admission_update_lock);
+	}
+	return ret;
+}
+
+static const struct ctl_table usb_sysctl_table[] = {
+	{
+		.procname	= "deny_new_devices",
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= usb_admission_sysctl,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_ONE,
+	},
+};
+#endif
+
+bool usb_new_devices_denied(void)
+{
+	return atomic_read(&usb_admission) < 0;
+}
+EXPORT_SYMBOL_GPL(usb_new_devices_denied);
 
 static const char *const ep_type_names[] = {
 	[USB_ENDPOINT_XFER_CONTROL] = "ctrl",
@@ -434,6 +509,11 @@ EXPORT_SYMBOL_GPL(usb_dynids_lock);
 
 static int __init usb_common_init(void)
 {
+#ifdef CONFIG_SYSCTL
+	usb_sysctl_header = register_sysctl("dev/usb", usb_sysctl_table);
+	if (!usb_sysctl_header)
+		return -ENOMEM;
+#endif
 	usb_debug_root = debugfs_create_dir("usb", NULL);
 	ledtrig_usb_init();
 	return 0;
@@ -441,6 +521,9 @@ static int __init usb_common_init(void)
 
 static void __exit usb_common_exit(void)
 {
+#ifdef CONFIG_SYSCTL
+	unregister_sysctl_table(usb_sysctl_header);
+#endif
 	ledtrig_usb_exit();
 	debugfs_remove_recursive(usb_debug_root);
 }

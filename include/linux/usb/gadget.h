@@ -376,7 +376,8 @@ struct usb_gadget_ops {
  *	can handle. The UDC must support this and all slower speeds and lower
  *	number of lanes.
  * @state: the state we are now (attached, suspended, configured, etc)
- * @state_lock: Spinlock protecting the `state` and `teardown` members.
+ * @state_lock: Spinlock protecting state, session generation and teardown.
+ * @session_generation: Incremented when the controller reports a detach.
  * @teardown: True if the device is undergoing teardown, used to prevent
  *	new work from being scheduled during cleanup.
  * @name: Identifies the controller hardware type.  Used in diagnostics
@@ -413,7 +414,7 @@ struct usb_gadget_ops {
  * @is_selfpowered: if the gadget is self-powered.
  * @deactivated: True if gadget is deactivated - in deactivated state it cannot
  *	be connected.
- * @connected: True if gadget is connected.
+ * @connected: True if a connection is requested or the pull-up is active.
  * @lpm_capable: If the gadget max_speed is FULL or HIGH, this flag
  *	indicates that it supports LPM as per the LPM ECN & errata.
  * @wakeup_capable: True if gadget is capable of sending remote wakeup.
@@ -455,6 +456,7 @@ struct usb_gadget {
 
 	enum usb_device_state		state;
 	spinlock_t			state_lock;
+	unsigned int			session_generation;
 	bool				teardown;
 	const char			*name;
 	struct device			dev;
@@ -947,6 +949,7 @@ static inline void usb_gadget_unmap_request(struct usb_gadget *gadget,
 
 extern void usb_gadget_set_state(struct usb_gadget *gadget,
 		enum usb_device_state state);
+void usb_gadget_end_session(struct usb_gadget *gadget);
 
 /*-------------------------------------------------------------------------*/
 

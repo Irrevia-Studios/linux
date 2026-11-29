@@ -23,6 +23,7 @@
 #include <linux/io.h>
 #include <linux/slab.h>
 
+#include <linux/usb.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/gadget.h>
 #include <linux/usb/phy.h>
@@ -3676,11 +3677,21 @@ void dwc2_hsotg_core_disconnect(struct dwc2_hsotg *hsotg)
 	dwc2_set_bit(hsotg, DCTL, DCTL_SFTDISCON);
 }
 
-void dwc2_hsotg_core_connect(struct dwc2_hsotg *hsotg)
+int dwc2_hsotg_core_connect(struct dwc2_hsotg *hsotg)
 {
-	/* remove the soft-disconnect and let's go */
-	if (!hsotg->role_sw || (dwc2_readl(hsotg, GOTGCTL) & GOTGCTL_BSESVLD))
-		dwc2_clear_bit(hsotg, DCTL, DCTL_SFTDISCON);
+	if (hsotg->role_sw && !(dwc2_readl(hsotg, GOTGCTL) & GOTGCTL_BSESVLD))
+		return 0;
+	if (!(dwc2_readl(hsotg, DCTL) & DCTL_SFTDISCON))
+		return 0;
+	if (!usb_device_admission_begin()) {
+		if (hsotg->gadget.udc)
+			usb_gadget_end_session(&hsotg->gadget);
+		return -EACCES;
+	}
+
+	dwc2_clear_bit(hsotg, DCTL, DCTL_SFTDISCON);
+	usb_device_admission_end();
+	return 0;
 }
 
 /**
@@ -4783,7 +4794,7 @@ static int dwc2_hsotg_pullup(struct usb_gadget *gadget, int is_on)
 		dwc2_hsotg_core_init_disconnected(hsotg, false);
 		/* Enable ACG feature in device mode,if supported */
 		dwc2_enable_acg(hsotg);
-		dwc2_hsotg_core_connect(hsotg);
+		ret = dwc2_hsotg_core_connect(hsotg);
 	} else {
 		dwc2_hsotg_core_disconnect(hsotg);
 		dwc2_hsotg_disconnect(hsotg);
@@ -4801,6 +4812,7 @@ static int dwc2_hsotg_vbus_session(struct usb_gadget *gadget, int is_active)
 {
 	struct dwc2_hsotg *hsotg = to_hsotg(gadget);
 	unsigned long flags;
+	int ret = 0;
 
 	dev_dbg(hsotg->dev, "%s: is_active: %d\n", __func__, is_active);
 	spin_lock_irqsave(&hsotg->lock, flags);
@@ -4823,7 +4835,7 @@ static int dwc2_hsotg_vbus_session(struct usb_gadget *gadget, int is_active)
 		if (hsotg->enabled) {
 			/* Enable ACG feature in device mode,if supported */
 			dwc2_enable_acg(hsotg);
-			dwc2_hsotg_core_connect(hsotg);
+			ret = dwc2_hsotg_core_connect(hsotg);
 		}
 	} else {
 		dwc2_hsotg_core_disconnect(hsotg);
@@ -4831,7 +4843,7 @@ static int dwc2_hsotg_vbus_session(struct usb_gadget *gadget, int is_active)
 	}
 
 	spin_unlock_irqrestore(&hsotg->lock, flags);
-	return 0;
+	return ret;
 }
 
 /**
