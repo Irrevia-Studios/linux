@@ -9,6 +9,7 @@
  */
 
 #include <linux/lsm_hooks.h>
+#include <linux/mutex.h>
 #include <linux/sysctl.h>
 #include <linux/ptrace.h>
 #include <linux/prctl.h>
@@ -25,8 +26,7 @@
 #define YAMA_SCOPE_CAPABILITY	2
 #define YAMA_SCOPE_NO_ATTACH	3
 
-static int ptrace_scope = IS_ENABLED(CONFIG_HARDENED_SYSCTL_DEFAULTS) ?
-	YAMA_SCOPE_CAPABILITY : YAMA_SCOPE_RELATIONAL;
+static int ptrace_scope = YAMA_SCOPE_CAPABILITY;
 
 /* describe a ptrace relationship for potential exception */
 struct ptrace_relation {
@@ -354,7 +354,7 @@ static int yama_ptrace_access_check(struct task_struct *child,
 
 	/* require ptrace target be a child of ptracer on attach */
 	if (mode & PTRACE_MODE_ATTACH) {
-		switch (ptrace_scope) {
+		switch (READ_ONCE(ptrace_scope)) {
 		case YAMA_SCOPE_DISABLED:
 			/* No additional restrictions. */
 			break;
@@ -398,7 +398,7 @@ static int yama_ptrace_traceme(struct task_struct *parent)
 	int rc = 0;
 
 	/* Only disallow PTRACE_TRACEME on more aggressive settings. */
-	switch (ptrace_scope) {
+	switch (READ_ONCE(ptrace_scope)) {
 	case YAMA_SCOPE_CAPABILITY:
 		if (!has_ns_capability(parent, current_user_ns(), CAP_SYS_PTRACE))
 			rc = -EPERM;
@@ -430,23 +430,26 @@ static struct security_hook_list yama_hooks[] __ro_after_init = {
 };
 
 #ifdef CONFIG_SYSCTL
-static int yama_dointvec_minmax(const struct ctl_table *table, int write,
+static int yama_dointvec_minmax(const struct ctl_table *table, int dir,
 				void *buffer, size_t *lenp, loff_t *ppos)
 {
+	static DEFINE_MUTEX(ptrace_scope_mutex);
 	struct ctl_table table_copy;
 
-	if (write && !capable(CAP_SYS_PTRACE))
+	if (SYSCTL_KERN_TO_USER(dir))
+		return proc_dointvec_minmax(table, dir, buffer, lenp, ppos);
+
+	if (!capable(CAP_SYS_PTRACE))
 		return -EPERM;
 
-	/* Lock the max value if it ever gets set. */
+	/* Serialize the mode 3 check with all writes to ptrace_scope. */
+	guard(mutex)(&ptrace_scope_mutex);
 	table_copy = *table;
-	if (*(int *)table_copy.data == *(int *)table_copy.extra2)
+	if (ptrace_scope == YAMA_SCOPE_NO_ATTACH)
 		table_copy.extra1 = table_copy.extra2;
 
-	return proc_dointvec_minmax(&table_copy, write, buffer, lenp, ppos);
+	return proc_dointvec_minmax(&table_copy, dir, buffer, lenp, ppos);
 }
-
-static int max_scope = YAMA_SCOPE_NO_ATTACH;
 
 static const struct ctl_table yama_sysctl_table[] = {
 	{
@@ -455,8 +458,9 @@ static const struct ctl_table yama_sysctl_table[] = {
 		.maxlen         = sizeof(int),
 		.mode           = 0644,
 		.proc_handler   = yama_dointvec_minmax,
-		.extra1         = SYSCTL_ZERO,
-		.extra2         = &max_scope,
+		.extra1         = IS_ENABLED(CONFIG_SECURITY_YAMA_RESTRICT_SCOPE) ?
+				  SYSCTL_TWO : SYSCTL_ZERO,
+		.extra2         = SYSCTL_THREE,
 	},
 };
 static void __init yama_init_sysctl(void)

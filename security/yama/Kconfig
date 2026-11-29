@@ -12,3 +12,12 @@ config SECURITY_YAMA
 	  Documentation/admin-guide/LSM/Yama.rst.
 
 	  If you are unsure how to answer this question, answer N.
+
+config SECURITY_YAMA_RESTRICT_SCOPE
+	bool "Restrict Yama ptrace scope to modes 2 and 3"
+	depends on SECURITY_YAMA
+	help
+	  Allow writes of mode 2 (admin-only attach) or mode 3 (no attach)
+	  to kernel.yama.ptrace_scope. Yama starts in mode 2.
+	  An administrator can raise the scope to mode 3, which remains
+	  in effect until reboot.

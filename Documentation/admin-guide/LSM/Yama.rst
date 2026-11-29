@@ -46,7 +46,9 @@ restrictions, it can call ``prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, ...)``
 so that any otherwise allowed process (even those in external pid namespaces)
 may attach.
 
-The sysctl settings (writable only with ``CAP_SYS_PTRACE``) are:
+Yama starts in mode 2. With ``CONFIG_SECURITY_YAMA_RESTRICT_SCOPE=y``, the
+sysctl accepts modes 2 and 3. Changing the mode requires ``CAP_SYS_PTRACE``.
+The Irrevia x86-64 defconfig enables this option.
 
 0 - classic ptrace permissions:
     a process can ``PTRACE_ATTACH`` to any other
