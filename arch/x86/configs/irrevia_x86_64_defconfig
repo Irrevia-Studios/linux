@@ -82,7 +82,7 @@ CONFIG_EFI_MIXED=y
 CONFIG_HZ_1000=y
 CONFIG_PHYSICAL_ALIGN=0x1000000
 CONFIG_CMDLINE_BOOL=y
-CONFIG_CMDLINE="mitigations=auto cfi=auto pti=on spectre_v2=on spectre_v2_user=on spectre_bhi=on spec_store_bypass_disable=on retbleed=auto spec_rstack_overflow=ibpb tsx=off tsx_async_abort=full mds=full mmio_stale_data=full l1tf=full,force gather_data_sampling=force reg_file_data_sampling=on indirect_target_selection=force tsa=on l1d_flush=on vmscape=force kvm-intel.vmentry_l1d_flush=always kvm.nx_huge_pages=force mem_encrypt=on efi=disable_early_pci_dma intel_iommu=on amd_iommu=force_isolation intremap=on,no_x2apic_optout iommu.passthrough=0 iommu.strict=1 page_alloc.shuffle=1 hash_pointers=always slab_debug=FZ kfence.fault=panic panic_on_taint=0xda5ae,nousertaint dm_verity.require_signatures=1 lockdown=confidentiality sysctl.kernel.kptr_restrict=2 sysctl.fs.protected_symlinks=1 sysctl.fs.protected_hardlinks=1 sysctl.fs.protected_fifos=2 sysctl.fs.protected_regular=2 sysctl.kernel.io_uring_disabled=1 sysctl.net.core.bpf_jit_harden=2"
+CONFIG_CMDLINE="mitigations=auto cfi=auto pti=on spectre_v2=on spectre_v2_user=on spectre_bhi=on spec_store_bypass_disable=on retbleed=auto spec_rstack_overflow=ibpb tsx=off tsx_async_abort=full mds=full mmio_stale_data=full l1tf=full,force gather_data_sampling=force reg_file_data_sampling=on indirect_target_selection=force tsa=on l1d_flush=on vmscape=force kvm-intel.vmentry_l1d_flush=always kvm.nx_huge_pages=force mem_encrypt=on efi=disable_early_pci_dma intel_iommu=on amd_iommu=force_isolation intremap=on,no_x2apic_optout iommu.passthrough=0 iommu.strict=1 page_alloc.shuffle=1 hash_pointers=always slab_debug=FZ kfence.fault=panic panic_on_taint=0xda5ae,nousertaint dm_verity.require_signatures=1 lockdown=confidentiality"
 CONFIG_STRICT_SIGALTSTACK_SIZE=y
 CONFIG_MITIGATION_SLS=y
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
@@ -5466,6 +5466,7 @@ CONFIG_INTEGRITY_SIGNATURE=y
 CONFIG_INTEGRITY_ASYMMETRIC_KEYS=y
 CONFIG_DEFAULT_SECURITY_DAC=y
 CONFIG_LSM="landlock,lockdown,yama,integrity,bpf"
+CONFIG_HARDENED_SYSCTL_DEFAULTS=y
 CONFIG_KSTACK_ERASE=y
 CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y
 CONFIG_INIT_ON_FREE_DEFAULT_ON=y
