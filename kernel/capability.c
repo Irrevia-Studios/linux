@@ -20,7 +20,7 @@
 #include <linux/user_namespace.h>
 #include <linux/uaccess.h>
 
-int file_caps_enabled = 1;
+int file_caps_enabled __ro_after_init = 1;
 
 static int __init file_caps_disable(char *str)
 {
