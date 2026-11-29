@@ -1690,6 +1690,27 @@ entry will default to 2 instead of 0.
 = =============================================================
 
 
+unprivileged_userns_clone
+=========================
+
+With ``CONFIG_RESTRICT_UNPRIVILEGED_USERNS``, the default value of 0
+requires ``CAP_SYS_ADMIN`` in the initial user namespace to create a user
+namespace. ``clone()``, ``clone3()`` and ``unshare()`` use the same check.
+An administrator in the initial user namespace can write 1 to apply the
+ordinary user namespace creation policy.
+
+The builder can specify an immutable, space-separated list of canonical
+absolute paths in ``CONFIG_USERNS_VERIFIED_EXEC_PATHS``. The default list
+is empty. An invalid entry disables the list. The kernel checks the actual
+executed file against the configured path in the caller's view and the
+initial userspace root. Both must identify the same read-only installation
+on a signed dm-verity device. An inherited or propagated view of the host
+mount qualifies. A separate bind of the same file has a different origin.
+For a caller already in a noninitial user namespace, the exception also
+requires its existing ``CAP_SYS_ADMIN`` in that namespace. The normal
+namespace and LSM checks apply to every accepted caller.
+
+
 warn_limit
 ==========
 

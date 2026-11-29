@@ -22,9 +22,43 @@
 #include <linux/bsearch.h>
 #include <linux/sort.h>
 #include <linux/nstree.h>
+#include <linux/binfmts.h>
+#include <linux/sysctl.h>
 
 static struct kmem_cache *user_ns_cachep __ro_after_init;
 static DEFINE_MUTEX(userns_state_mutex);
+
+#ifdef CONFIG_RESTRICT_UNPRIVILEGED_USERNS
+static int unprivileged_userns_clone __read_mostly;
+
+static bool userns_creation_allowed(struct user_namespace *parent)
+{
+	if (READ_ONCE(unprivileged_userns_clone) || capable(CAP_SYS_ADMIN))
+		return true;
+	if (parent != &init_user_ns && !ns_capable(parent, CAP_SYS_ADMIN))
+		return false;
+	return current_is_userns_verified_exec();
+}
+
+#ifdef CONFIG_SYSCTL
+static const struct ctl_table userns_creation_sysctls[] = {
+	{
+		.procname	= "unprivileged_userns_clone",
+		.data		= &unprivileged_userns_clone,
+		.maxlen		= sizeof(unprivileged_userns_clone),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax_admin,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_ONE,
+	},
+};
+#endif
+#else
+static inline bool userns_creation_allowed(struct user_namespace *parent)
+{
+	return true;
+}
+#endif
 
 static bool new_idmap_permitted(const struct file *file,
 				struct user_namespace *ns, int cap_setid,
@@ -90,6 +124,9 @@ int create_user_ns(struct cred *new)
 	kgid_t group = new->egid;
 	struct ucounts *ucounts;
 	int ret, i;
+
+	if (!userns_creation_allowed(parent_ns))
+		return -EPERM;
 
 	ret = -ENOSPC;
 	if (parent_ns->level > 32)
@@ -1422,6 +1459,9 @@ static __init int user_namespaces_init(void)
 {
 	user_ns_cachep = KMEM_CACHE(user_namespace, SLAB_PANIC | SLAB_ACCOUNT);
 	ns_tree_add(&init_user_ns);
+#if defined(CONFIG_RESTRICT_UNPRIVILEGED_USERNS) && defined(CONFIG_SYSCTL)
+	register_sysctl_init("kernel", userns_creation_sysctls);
+#endif
 	return 0;
 }
 subsys_initcall(user_namespaces_init);

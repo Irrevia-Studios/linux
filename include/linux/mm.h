@@ -576,12 +576,6 @@ enum {
 /* Temporary until VMA flags conversion complete. */
 #define VM_STACK_FLAGS vma_flags_to_legacy(VMA_STACK_FLAGS)
 
-#ifdef CONFIG_MSEAL_SYSTEM_MAPPINGS
-#define VM_SEALED_SYSMAP	VM_SEALED
-#else
-#define VM_SEALED_SYSMAP	VM_NONE
-#endif
-
 /* VMA basic access permission flags */
 #define VM_ACCESS_FLAGS (VM_READ | VM_WRITE | VM_EXEC)
 #define VMA_ACCESS_FLAGS mk_vma_flags(VMA_READ_BIT, VMA_WRITE_BIT, VMA_EXEC_BIT)
@@ -959,6 +953,16 @@ static inline void assert_fault_locked(const struct vm_fault *vmf)
 static inline bool mm_flags_test(int flag, const struct mm_struct *mm)
 {
 	return test_bit(flag, ACCESS_PRIVATE(&mm->flags, __mm_flags));
+}
+
+static inline vm_flags_t vm_system_mapping_seal_flags(const struct mm_struct *mm)
+{
+	if (!IS_ENABLED(CONFIG_MSEAL_SYSTEM_MAPPINGS))
+		return VM_NONE;
+	if (IS_ENABLED(CONFIG_MSEAL_RUNSC_EXCEPTION) &&
+	    mm_flags_test(MMF_NO_SYSTEM_MAPPING_SEAL, mm))
+		return VM_NONE;
+	return VM_SEALED;
 }
 
 static inline bool mm_flags_test_and_set(int flag, struct mm_struct *mm)

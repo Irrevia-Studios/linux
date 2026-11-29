@@ -101,6 +101,10 @@ struct mount {
 	int mnt_t_flags;		/* namespace_sem-protected flags */
 	int mnt_id;			/* mount identifier, reused */
 	u64 mnt_id_unique;		/* mount ID unique until reboot */
+#ifdef CONFIG_HOST_EXEC_PROVENANCE
+	u64 mnt_origin_id;		/* identity shared by inherited mounts */
+	bool mnt_origin_is_bind;
+#endif
 	int mnt_group_id;		/* peer group identifier */
 	int mnt_expiry_mark;		/* true if marked for expiry */
 	struct hlist_head mnt_pins;

@@ -13,6 +13,9 @@
  * access behavior.
  */
 
+#include <linux/dm-verity.h>
+
+#include "dm-core.h"
 #include "dm-verity.h"
 #include "dm-verity-fec.h"
 #include "dm-verity-verify-sig.h"
@@ -1722,6 +1725,43 @@ int dm_verity_get_root_digest(struct dm_target *ti, u8 **root_digest, unsigned i
 
 	return 0;
 }
+
+#ifdef CONFIG_HOST_EXEC_PROVENANCE
+bool dm_verity_bdev_is_verified(struct block_device *bdev)
+{
+	struct mapped_device *md;
+	struct dm_table *table;
+	struct dm_target *ti;
+	struct dm_verity *v;
+	bool verified = false;
+	int idx;
+
+	if (!bdev || bdev_is_partition(bdev))
+		return false;
+
+	md = dm_get_md(bdev->bd_dev);
+	if (!md)
+		return false;
+
+	table = dm_get_live_table(md, &idx);
+	if (!table || table->num_targets != 1)
+		goto out;
+	ti = dm_table_get_target(table, 0);
+	if (!dm_is_verity_target(ti) || ti->begin ||
+	    ti->len != bdev_nr_sectors(bdev))
+		goto out;
+
+	v = ti->private;
+	verified = v->root_digest_sig && v->sig_size && !v->validated_blocks &&
+		   (v->mode == DM_VERITY_MODE_EIO ||
+		    v->mode == DM_VERITY_MODE_RESTART ||
+		    v->mode == DM_VERITY_MODE_PANIC);
+out:
+	dm_put_live_table(md, idx);
+	dm_put(md);
+	return verified;
+}
+#endif
 
 #ifdef CONFIG_SECURITY
 

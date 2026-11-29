@@ -10,6 +10,15 @@
 struct filename;
 struct coredump_params;
 
+#if defined(CONFIG_HOST_EXEC_PROVENANCE) && defined(CONFIG_USERNS_VERIFIED_EXEC_PATHS)
+bool current_is_userns_verified_exec(void);
+#else
+static inline bool current_is_userns_verified_exec(void)
+{
+	return false;
+}
+#endif
+
 #define CORENAME_MAX_SIZE 128
 
 /* Interpreter selection staged by a bpf binfmt_misc handler. */

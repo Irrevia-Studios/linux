@@ -71,6 +71,21 @@ config MSEAL_SYSTEM_MAPPINGS
 	  For complete descriptions of memory sealing, please see
 	  Documentation/userspace-api/mseal.rst
 
+config MSEAL_RUNSC_EXCEPTION
+	bool "Allow verified system runsc to relocate automatic mappings"
+	depends on MSEAL_SYSTEM_MAPPINGS
+	depends on DM_VERITY=y && DM_VERITY_VERIFY_ROOTHASH_SIG && SECURITY
+	help
+	  Omit automatic system mapping seals for the verified system
+	  installation of runsc. Require initial-root ownership, no group
+	  or other write permission, and the approved mount provenance.
+	  Explicit mseal() calls continue to seal their ranges.
+
+config MSEAL_RUNSC_PATH
+	string "Canonical system runsc executable path"
+	depends on MSEAL_RUNSC_EXCEPTION
+	default "/usr/bin/runsc"
+
 config SECURITY
 	bool "Enable different security models"
 	depends on SYSFS

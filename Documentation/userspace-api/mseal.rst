@@ -149,6 +149,16 @@ Use cases
   of writing includes CHECKPOINT_RESTORE, UML, gVisor, rr. Therefore
   this config can't be enabled universally.
 
+  ``CONFIG_MSEAL_RUNSC_EXCEPTION`` allows the system runsc executable at
+  ``CONFIG_MSEAL_RUNSC_PATH`` to run with automatic system mapping seals
+  omitted. The actual executed file must match the canonical path in the
+  caller's view and in the initial userspace root. It must belong to an
+  original read-only filesystem mount on signed dm-verity, with initial-root
+  ownership and no group or other write permission. An inherited view of
+  that mount can qualify. Bind mounts and idmapped views are ineligible.
+  Fork preserves the address space's decision and exec evaluates the new
+  executable afresh. Explicit ``mseal()`` remains available.
+
 When not to use mseal
 =====================
 Applications can apply sealing to any virtual memory region from userspace,
