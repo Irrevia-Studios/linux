@@ -29,3 +29,24 @@ different mechanisms such as ``CONFIG_MODULE_SIG`` and
 still using LoadPin to protect the integrity of other files the kernel
 loads. The full list of valid file types can be found in
 ``kernel_read_file_str`` defined in ``include/linux/kernel_read_file.h``.
+
+Built-in verity volumes
+=======================
+
+``CONFIG_SECURITY_LOADPIN_VERITY_BUILTIN`` supplies the additional trusted
+volumes through ``CONFIG_SECURITY_LOADPIN_VERITY_BUILTIN_ROOTS``. Each
+record has this form::
+
+    algorithm:version:data_block_bytes:hash_block_bytes:data_blocks:digest:salt
+
+Separate records with spaces and use the decimal values from the dm-verity
+table. Write the root digest and salt in hex or use ``-`` for an absent
+salt. The kernel compares the complete record with the live verity target.
+The target must verify the whole volume and enforce verification on every
+read. An empty string leaves the first pinned filesystem as the only
+source of files covered by LoadPin.
+
+In built-in mode, the digest-setting ioctl on
+``/sys/kernel/security/loadpin/dm-verity`` returns ``EPERM``. The first
+filesystem pin and the normal enforcement and exclusion policies still
+apply.
