@@ -2659,6 +2659,13 @@ int usb_new_device(struct usb_device *udev)
 	int err;
 
 	if (udev->parent) {
+		if (READ_ONCE(usb_deny_new_devices)) {
+			dev_warn_ratelimited(&udev->parent->dev,
+					     "new USB device on port %d denied\n",
+					     udev->portnum);
+			return -ENODEV;
+		}
+
 		/* Initialize non-root-hub device wakeup to disabled;
 		 * device (un)configuration controls wakeup capable
 		 * sysfs power/wakeup controls wakeup enabled/disabled
@@ -5405,8 +5412,16 @@ static int descriptors_changed(struct usb_device *udev,
 	return changed;
 }
 
+static bool hub_port_denies_new_device(const struct usb_device *udev,
+				      u16 portchange)
+{
+	return READ_ONCE(usb_deny_new_devices) &&
+		(!udev || udev->state == USB_STATE_NOTATTACHED ||
+		 (portchange & USB_PORT_STAT_C_CONNECTION));
+}
+
 static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
-		u16 portchange)
+		u16 portchange, bool deny)
 {
 	int status = -ENODEV;
 	int i;
@@ -5423,6 +5438,12 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 		if (hcd->usb_phy && !hdev->parent)
 			usb_phy_notify_disconnect(hcd->usb_phy, udev->speed);
 		usb_disconnect(&port_dev->child);
+	}
+
+	if (deny || READ_ONCE(usb_deny_new_devices)) {
+		if (portstatus & USB_PORT_STAT_CONNECTION)
+			dev_warn_ratelimited(&port_dev->dev, "new USB device denied\n");
+		return;
 	}
 
 	/* We can forget about a "removed" device when there's a physical
@@ -5474,6 +5495,10 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 	status = 0;
 
 	for (i = 0; i < PORT_INIT_TRIES; i++) {
+		if (READ_ONCE(usb_deny_new_devices)) {
+			dev_warn_ratelimited(&port_dev->dev, "new USB device denied\n");
+			return;
+		}
 		if (hub_port_stop_enumerate(hub, port1, i)) {
 			status = -ENODEV;
 			break;
@@ -5659,7 +5684,11 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 	struct usb_port *port_dev = hub->ports[port1 - 1];
 	struct usb_device *udev = port_dev->child;
 	struct usb_device_descriptor *descr;
+	bool deny = hub_port_denies_new_device(udev, portchange);
 	int status = -ENODEV;
+
+	if (deny)
+		goto connect;
 
 	dev_dbg(&port_dev->dev, "status %04x, change %04x, %s\n", portstatus,
 			portchange, portspeed(hub, portstatus));
@@ -5715,6 +5744,7 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 			/* Don't resuscitate */;
 		}
 	}
+connect:
 	clear_bit(port1, hub->change_bits);
 
 	/* successfully revalidated the connection */
@@ -5722,7 +5752,7 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 		return;
 
 	usb_unlock_port(port_dev);
-	hub_port_connect(hub, port1, portstatus, portchange);
+	hub_port_connect(hub, port1, portstatus, portchange, deny);
 	usb_lock_port(port_dev);
 }
 
@@ -5769,6 +5799,7 @@ static void port_event(struct usb_hub *hub, int port1)
 	struct usb_device *udev = port_dev->child;
 	struct usb_device *hdev = hub->hdev;
 	u16 portstatus, portchange;
+	bool deny;
 	int i = 0;
 	int err;
 
@@ -5778,6 +5809,8 @@ static void port_event(struct usb_hub *hub, int port1)
 
 	if (usb_hub_port_status(hub, port1, &portstatus, &portchange) < 0)
 		return;
+
+	deny = hub_port_denies_new_device(udev, portchange);
 
 	if (portchange & USB_PORT_STAT_C_CONNECTION) {
 		usb_clear_port_feature(hdev, port1, USB_PORT_FEAT_C_CONNECTION);
@@ -5811,11 +5844,13 @@ static void port_event(struct usb_hub *hub, int port1)
 			port_dev->over_current_count);
 		usb_clear_port_feature(hdev, port1,
 				USB_PORT_FEAT_C_OVER_CURRENT);
-		msleep(100);	/* Cool down */
-		hub_power_on(hub, true);
-		usb_hub_port_status(hub, port1, &status, &unused);
-		if (status & USB_PORT_STAT_OVERCURRENT)
-			dev_err(&port_dev->dev, "over-current condition\n");
+		if (!deny) {
+			msleep(100);	/* Cool down */
+			hub_power_on(hub, true);
+			usb_hub_port_status(hub, port1, &status, &unused);
+			if (status & USB_PORT_STAT_OVERCURRENT)
+				dev_err(&port_dev->dev, "over-current condition\n");
+		}
 	}
 
 	if (portchange & USB_PORT_STAT_C_RESET) {
@@ -5846,6 +5881,14 @@ static void port_event(struct usb_hub *hub, int port1)
 	/* skip port actions if ignore_event and early_stop are true */
 	if (port_dev->ignore_event && port_dev->early_stop)
 		return;
+
+	if (deny || hub_port_denies_new_device(udev, portchange)) {
+		clear_bit(port1, hub->change_bits);
+		usb_unlock_port(port_dev);
+		hub_port_connect(hub, port1, portstatus, portchange, true);
+		usb_lock_port(port_dev);
+		return;
+	}
 
 	if (hub_handle_remote_wakeup(hub, port1, portstatus, portchange))
 		connect_change = 1;

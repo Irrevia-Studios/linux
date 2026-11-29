@@ -38,6 +38,7 @@
 #include <linux/mutex.h>
 #include <linux/workqueue.h>
 #include <linux/debugfs.h>
+#include <linux/sysctl.h>
 #include <linux/usb/of.h>
 
 #include <asm/io.h>
@@ -49,6 +50,23 @@
 #include "trace.h"
 
 const char *usbcore_name = "usbcore";
+int usb_deny_new_devices __read_mostly;
+
+#ifdef CONFIG_SYSCTL
+static struct ctl_table_header *usb_sysctl_header;
+
+static const struct ctl_table usb_sysctl_table[] = {
+	{
+		.procname	= "deny_new_devices",
+		.data		= &usb_deny_new_devices,
+		.maxlen		= sizeof(usb_deny_new_devices),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax_admin,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_ONE,
+	},
+};
+#endif
 
 static bool nousb;	/* Disable USB when built into kernel image */
 
@@ -1242,9 +1260,20 @@ static int __init usb_init(void)
 	if (retval)
 		goto hub_init_failed;
 	retval = usb_register_device_driver(&usb_generic_driver, THIS_MODULE);
-	if (!retval)
-		goto out;
+	if (retval)
+		goto generic_driver_failed;
 
+#ifdef CONFIG_SYSCTL
+	usb_sysctl_header = register_sysctl("dev/usb", usb_sysctl_table);
+	if (!usb_sysctl_header) {
+		retval = -ENOMEM;
+		usb_deregister_device_driver(&usb_generic_driver);
+		goto generic_driver_failed;
+	}
+#endif
+	return 0;
+
+generic_driver_failed:
 	usb_hub_cleanup();
 hub_init_failed:
 	usb_devio_cleanup();
@@ -1261,7 +1290,6 @@ bus_notifier_failed:
 bus_register_failed:
 	usb_acpi_unregister();
 	usb_debugfs_cleanup();
-out:
 	return retval;
 }
 
@@ -1274,6 +1302,9 @@ static void __exit usb_exit(void)
 	if (usb_disabled())
 		return;
 
+#ifdef CONFIG_SYSCTL
+	unregister_sysctl_table(usb_sysctl_header);
+#endif
 	usb_release_quirk_list();
 	usb_deregister_device_driver(&usb_generic_driver);
 	usb_major_cleanup();
