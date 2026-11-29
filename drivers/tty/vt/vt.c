@@ -3582,7 +3582,8 @@ int tioclinux(struct tty_struct *tty, unsigned long arg)
 	case TIOCL_SETSEL:
 		return set_selection_user(param, tty);
 	case TIOCL_PASTESEL:
-		if (!capable(CAP_SYS_ADMIN))
+		if (!capable(CAP_SYS_ADMIN) ||
+		    !tty_input_injection_allowed(tty))
 			return -EPERM;
 		return paste_selection(tty);
 	case TIOCL_UNBLANKSCREEN:
