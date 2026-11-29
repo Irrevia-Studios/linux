@@ -21,6 +21,9 @@ struct subprocess_info {
 	struct work_struct work;
 	struct completion *complete;
 	const char *path;
+#ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
+	char *requested_path;
+#endif
 	char **argv;
 	char **envp;
 	int wait;

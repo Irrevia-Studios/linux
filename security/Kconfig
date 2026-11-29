@@ -219,6 +219,24 @@ config STATIC_USERMODEHELPER_PATH
 	  If you wish for all usermode helper programs to be disabled,
 	  specify an empty string here (i.e. "").
 
+config STATIC_USERMODEHELPER_RESTRICT_PATHS
+	bool "Restrict requests to the static usermode helper"
+	depends on STATIC_USERMODEHELPER
+	help
+	  Check the requested helper against the built-in list before
+	  dispatch. The dispatcher receives the checked path as argv[0].
+	  Require the initial mount namespace and the trusted root used
+	  to start ordinary usermode helper processes.
+
+config STATIC_USERMODEHELPER_ALLOWED_PATHS
+	string "Allowed original usermode helper paths"
+	depends on STATIC_USERMODEHELPER_RESTRICT_PATHS
+	default "/sbin/request-key /sbin/poweroff /sbin/reboot"
+	help
+	  Space-separated exact absolute paths the static dispatcher may
+	  receive. The configured module loader path is also allowed.
+	  Supply the paths used by the selected kernel configuration.
+
 source "security/selinux/Kconfig"
 source "security/smack/Kconfig"
 source "security/tomoyo/Kconfig"

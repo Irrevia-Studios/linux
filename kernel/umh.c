@@ -14,6 +14,7 @@
 #include <linux/cred.h>
 #include <linux/file.h>
 #include <linux/fs_struct.h>
+#include <linux/nsproxy.h>
 #include <linux/workqueue.h>
 #include <linux/security.h>
 #include <linux/mount.h>
@@ -34,12 +35,82 @@
 static kernel_cap_t usermodehelper_bset = CAP_FULL_SET;
 static kernel_cap_t usermodehelper_inheritable = CAP_FULL_SET;
 static DEFINE_SPINLOCK(umh_sysctl_lock);
+
+#ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
+static bool umh_path_allowed(const char *path)
+{
+	const char *entry = CONFIG_STATIC_USERMODEHELPER_ALLOWED_PATHS;
+	size_t len;
+
+	if (!path || path[0] != '/' || !path[1])
+		return false;
+	len = strlen(path);
+	if (len >= PATH_MAX || path[len - 1] == '/' ||
+	    strstr(path, "//") || strstr(path, "/./") ||
+	    strstr(path, "/../") || strends(path, "/.") ||
+	    strends(path, "/.."))
+		return false;
+
+#ifdef CONFIG_MODULES
+	if (!strcmp(path, CONFIG_MODPROBE_PATH))
+		return true;
+#endif
+
+	for (entry = skip_spaces(entry); *entry; entry = skip_spaces(entry)) {
+		const char *end = strpbrk(entry, " \t\n") ?: strchrnul(entry, '\0');
+
+		if (end - entry == len && !memcmp(path, entry, len))
+			return true;
+		entry = end;
+	}
+	return false;
+}
+
+static int umh_exec_restricted(struct subprocess_info *info)
+{
+	char **argv __free(kfree) = NULL;
+	struct path root, trusted_root;
+	size_t argc;
+	bool same_root;
+
+	if (current->nsproxy->mnt_ns != init_nsproxy.mnt_ns ||
+	    !userspace_init_fs)
+		return -EACCES;
+
+	get_fs_root(current->fs, &root);
+	get_fs_root(userspace_init_fs, &trusted_root);
+	same_root = path_equal(&root, &trusted_root);
+	path_put(&trusted_root);
+	path_put(&root);
+	if (!same_root)
+		return -EACCES;
+
+	if (!info->argv || !info->argv[0])
+		return -EINVAL;
+	for (argc = 0; argc < MAX_ARG_STRINGS && info->argv[argc]; argc++)
+		;
+	if (argc == MAX_ARG_STRINGS)
+		return -E2BIG;
+
+	argv = kmemdup_array(info->argv, argc + 1, sizeof(*argv), GFP_KERNEL);
+	if (!argv)
+		return -ENOMEM;
+
+	argv[0] = info->requested_path;
+	return kernel_execve(CONFIG_STATIC_USERMODEHELPER_PATH,
+			     (const char *const *)argv,
+			     (const char *const *)info->envp);
+}
+#endif
 static DECLARE_RWSEM(umhelper_sem);
 
 static void call_usermodehelper_freeinfo(struct subprocess_info *info)
 {
 	if (info->cleanup)
 		(*info->cleanup)(info);
+#ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
+	kfree(info->requested_path);
+#endif
 	kfree(info);
 }
 
@@ -104,9 +175,13 @@ static int call_usermodehelper_exec_async(void *data)
 	commit_creds(new);
 
 	wait_for_initramfs();
+#ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
+	retval = umh_exec_restricted(sub_info);
+#else
 	retval = kernel_execve(sub_info->path,
 			       (const char *const *)sub_info->argv,
 			       (const char *const *)sub_info->envp);
+#endif
 out:
 	sub_info->retval = retval;
 	/*
@@ -365,6 +440,15 @@ struct subprocess_info *call_usermodehelper_setup(const char *path, char **argv,
 
 #ifdef CONFIG_STATIC_USERMODEHELPER
 	sub_info->path = CONFIG_STATIC_USERMODEHELPER_PATH;
+#ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
+	if (path && sub_info->path[0]) {
+		sub_info->requested_path = kstrndup(path, PATH_MAX, gfp_mask);
+		if (!sub_info->requested_path) {
+			kfree(sub_info);
+			return NULL;
+		}
+	}
+#endif
 #else
 	sub_info->path = path;
 #endif
@@ -406,6 +490,12 @@ int call_usermodehelper_exec(struct subprocess_info *sub_info, int wait)
 		call_usermodehelper_freeinfo(sub_info);
 		return -EINVAL;
 	}
+#ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
+	if (sub_info->path[0] && !umh_path_allowed(sub_info->requested_path)) {
+		call_usermodehelper_freeinfo(sub_info);
+		return -EACCES;
+	}
+#endif
 	helper_lock();
 	if (usermodehelper_disabled) {
 		retval = -EBUSY;
