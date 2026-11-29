@@ -142,12 +142,6 @@ static inline void enforcing_set(bool value)
 }
 #endif
 
-static inline bool checkreqprot_get(void)
-{
-	/* non-zero/true checkreqprot values are no longer supported */
-	return 0;
-}
-
 static inline bool selinux_policycap_netpeer(void)
 {
 	return READ_ONCE(selinux_state.policycap[POLICYDB_CAP_NETPEER]);

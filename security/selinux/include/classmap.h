@@ -46,10 +46,11 @@
  *	 and doesn't contain more than one substr of "socket".
  */
 const struct security_class_mapping secclass_map[] = {
+	/* Empty permissions reserve the bit positions of retired permissions. */
 	{ "security",
 	  { "compute_av", "compute_create", "compute_member", "check_context",
-	    "load_policy", "compute_relabel", "compute_user", "setenforce",
-	    "setbool", "setsecparam", "setcheckreqprot", "read_policy",
+	    "load_policy", "compute_relabel", "", "setenforce",
+	    "setbool", "setsecparam", "", "read_policy",
 	    "validate_trans", NULL } },
 	{ "process",
 	  { "fork",	    "transition",    "sigchld",	    "sigkill",

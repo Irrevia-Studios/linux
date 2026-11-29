@@ -134,6 +134,9 @@ int main(int argc, char *argv[])
 					map->name, map->perms[j]);
 				exit(5);
 			}
+			if (!*map->perms[j])
+				continue;
+
 			permname = stoupperx(map->perms[j]);
 			fprintf(fout, "#define %s__%-*s 0x%08xU\n", name,
 				39-len, permname, 1U<<j);
