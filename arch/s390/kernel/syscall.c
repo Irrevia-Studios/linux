@@ -73,16 +73,14 @@ SYSCALL_DEFINE5(s390_ipc, uint, call, int, first, unsigned long, second,
 
 SYSCALL_DEFINE1(s390_personality, unsigned int, personality)
 {
-	unsigned int ret = current->personality;
+	long ret;
 
 	if (personality(current->personality) == PER_LINUX32 &&
 	    personality(personality) == PER_LINUX)
 		personality |= PER_LINUX32;
 
-	if (personality != 0xffffffff)
-		set_personality(personality);
-
-	if (personality(ret) == PER_LINUX32)
+	ret = ksys_personality(personality);
+	if (ret >= 0 && personality(ret) == PER_LINUX32)
 		ret &= ~PER_LINUX32;
 
 	return ret;

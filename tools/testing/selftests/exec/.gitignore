@@ -10,6 +10,7 @@ execveat.denatured
 non-regular
 null-argv
 /check-exec
+/personality
 /false
 /inc
 /load_address.*

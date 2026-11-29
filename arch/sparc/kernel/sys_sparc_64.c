@@ -442,8 +442,8 @@ SYSCALL_DEFINE1(sparc64_personality, unsigned long, personality)
 	if (personality(current->personality) == PER_LINUX32 &&
 	    personality(personality) == PER_LINUX)
 		personality |= PER_LINUX32;
-	ret = sys_personality(personality);
-	if (personality(ret) == PER_LINUX32)
+	ret = ksys_personality(personality);
+	if (ret >= 0 && personality(ret) == PER_LINUX32)
 		ret &= ~PER_LINUX32;
 
 	return ret;

@@ -301,8 +301,8 @@ asmlinkage long parisc_personality(unsigned long personality)
 	    && personality(personality) == PER_LINUX)
 		personality = (personality & ~PER_MASK) | PER_LINUX32;
 
-	err = sys_personality(personality);
-	if (personality(err) == PER_LINUX32)
+	err = ksys_personality(personality);
+	if (err >= 0 && personality(err) == PER_LINUX32)
 		err = (err & ~PER_MASK) | PER_LINUX;
 
 	return err;

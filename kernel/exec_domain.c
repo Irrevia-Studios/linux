@@ -35,12 +35,20 @@ static int __init proc_execdomains_init(void)
 module_init(proc_execdomains_init);
 #endif
 
-SYSCALL_DEFINE1(personality, unsigned int, personality)
+long ksys_personality(unsigned int personality)
 {
 	unsigned int old = current->personality;
 
-	if (personality != 0xffffffff)
-		set_personality(personality);
+	if (personality == 0xffffffffU)
+		return old;
+	if (personality & PER_CLEAR_ON_SETID)
+		return -EINVAL;
 
+	set_personality(personality);
 	return old;
+}
+
+SYSCALL_DEFINE1(personality, unsigned int, personality)
+{
+	return ksys_personality(personality);
 }
