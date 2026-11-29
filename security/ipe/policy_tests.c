@@ -7,7 +7,9 @@
 #include <linux/types.h>
 #include <linux/list.h>
 #include <kunit/test.h>
+#include "eval.h"
 #include "policy.h"
+
 struct policy_case {
 	const char *const policy;
 	int errno;
@@ -294,4 +296,79 @@ static struct kunit_suite ipe_parser_test_suite = {
 	.test_cases = ipe_parser_test_cases,
 };
 
-kunit_test_suite(ipe_parser_test_suite);
+static void ipe_boot_verified_execution_test(struct kunit *test)
+{
+	const char policy[] =
+		"policy_name=Test policy_version=0.0.0\n"
+		"DEFAULT action=ALLOW\n"
+		"op=EXECUTE boot_verified=TRUE action=ALLOW\n"
+		"op=EXECUTE boot_verified=FALSE action=DENY\n"
+		"op=KMODULE boot_verified=TRUE action=ALLOW\n";
+	struct ipe_eval_ctx ctx = { .op = IPE_OP_EXEC, .initramfs = true };
+	struct ipe_decision before, after;
+	struct ipe_policy *p;
+
+	p = ipe_new_policy(policy, strlen(policy), NULL, 0);
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, p);
+
+	before = ipe_evaluate_policy(&ctx, p->parsed, false);
+	after = ipe_evaluate_policy(&ctx, p->parsed, true);
+	KUNIT_EXPECT_EQ(test, before.action, IPE_ACTION_ALLOW);
+	KUNIT_EXPECT_EQ(test, after.action, IPE_ACTION_DENY);
+	KUNIT_EXPECT_EQ(test, after.match_type, IPE_MATCH_RULE);
+	KUNIT_EXPECT_PTR_EQ(test, before.rule, after.rule);
+
+	ctx.initramfs = false;
+	before = ipe_evaluate_policy(&ctx, p->parsed, false);
+	after = ipe_evaluate_policy(&ctx, p->parsed, true);
+	KUNIT_EXPECT_EQ(test, before.action, IPE_ACTION_DENY);
+	KUNIT_EXPECT_EQ(test, after.action, IPE_ACTION_DENY);
+	KUNIT_EXPECT_PTR_EQ(test, before.rule, after.rule);
+
+	ctx.op = IPE_OP_KERNEL_MODULE;
+	ctx.initramfs = true;
+	after = ipe_evaluate_policy(&ctx, p->parsed, true);
+	KUNIT_EXPECT_EQ(test, after.action, IPE_ACTION_ALLOW);
+	KUNIT_EXPECT_EQ(test, after.match_type, IPE_MATCH_RULE);
+
+	ipe_free_policy(p);
+}
+
+static void ipe_boot_verified_false_grant_test(struct kunit *test)
+{
+	const char policy[] =
+		"policy_name=Test policy_version=0.0.0\n"
+		"DEFAULT action=DENY\n"
+		"DEFAULT op=EXECUTE action=ALLOW\n"
+		"op=EXECUTE boot_verified=FALSE action=ALLOW\n";
+	struct ipe_eval_ctx ctx = { .op = IPE_OP_EXEC };
+	struct ipe_decision decision;
+	struct ipe_policy *p;
+
+	p = ipe_new_policy(policy, strlen(policy), NULL, 0);
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, p);
+
+	decision = ipe_evaluate_policy(&ctx, p->parsed, true);
+	KUNIT_EXPECT_EQ(test, decision.action, IPE_ACTION_DENY);
+	KUNIT_EXPECT_EQ(test, decision.match_type, IPE_MATCH_RULE);
+
+	ctx.initramfs = true;
+	decision = ipe_evaluate_policy(&ctx, p->parsed, true);
+	KUNIT_EXPECT_EQ(test, decision.action, IPE_ACTION_ALLOW);
+	KUNIT_EXPECT_EQ(test, decision.match_type, IPE_MATCH_TABLE);
+
+	ipe_free_policy(p);
+}
+
+static struct kunit_case ipe_eval_test_cases[] = {
+	KUNIT_CASE(ipe_boot_verified_execution_test),
+	KUNIT_CASE(ipe_boot_verified_false_grant_test),
+	{ }
+};
+
+static struct kunit_suite ipe_eval_test_suite = {
+	.name = "ipe-eval",
+	.test_cases = ipe_eval_test_cases,
+};
+
+kunit_test_suites(&ipe_parser_test_suite, &ipe_eval_test_suite);

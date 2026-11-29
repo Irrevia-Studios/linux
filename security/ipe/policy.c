@@ -13,8 +13,9 @@
 #include "policy_parser.h"
 #include "audit.h"
 
-/* lock for synchronizing writers across ipe policy */
+/* Serializes runtime policy publication and one-way securityfs writes. */
 DEFINE_MUTEX(ipe_policy_lock);
+bool ipe_policy_locked;
 
 /**
  * ver_to_u64() - Convert an internal ipe_policy_version to a u64.
@@ -89,11 +90,13 @@ static int set_pkcs7_data(void *ctx, const void *data, size_t len,
  * * %-ENOENT	- Policy was deleted while updating
  * * %-EINVAL	- Policy name mismatch
  * * %-ESTALE	- Policy version too old
+ * * %-EPERM	- Policy updates are locked
  */
 int ipe_update_policy(struct inode *root, const char *text, size_t textlen,
 		      const char *pkcs7, size_t pkcs7len)
 {
 	struct ipe_policy *old, *ap, *new = NULL;
+	bool active;
 	int rc = 0;
 
 	old = (struct ipe_policy *)root->i_private;
@@ -114,20 +117,24 @@ int ipe_update_policy(struct inode *root, const char *text, size_t textlen,
 		goto err;
 	}
 
-	root->i_private = new;
-	swap(new->policyfs, old->policyfs);
-	ipe_audit_policy_load(new);
+	scoped_guard(mutex, &ipe_policy_lock) {
+		if (ipe_policy_locked) {
+			rc = -EPERM;
+			goto err;
+		}
 
-	mutex_lock(&ipe_policy_lock);
-	ap = rcu_dereference_protected(ipe_active_policy,
-				       lockdep_is_held(&ipe_policy_lock));
-	if (old == ap) {
-		rcu_assign_pointer(ipe_active_policy, new);
-		mutex_unlock(&ipe_policy_lock);
-		ipe_audit_policy_activation(old, new);
-	} else {
-		mutex_unlock(&ipe_policy_lock);
+		root->i_private = new;
+		swap(new->policyfs, old->policyfs);
+		ipe_audit_policy_load(new);
+
+		ap = rcu_dereference_protected(ipe_active_policy,
+					       lockdep_is_held(&ipe_policy_lock));
+		active = old == ap;
+		if (active)
+			rcu_assign_pointer(ipe_active_policy, new);
 	}
+	if (active)
+		ipe_audit_policy_activation(old, new);
 	synchronize_rcu();
 	ipe_free_policy(old);
 
@@ -218,27 +225,25 @@ err:
  * Return:
  * * %0	- Success
  * * %-EINVAL	- New active policy version is invalid
+ * * %-EPERM	- Policy activation is locked
  */
 int ipe_set_active_pol(const struct ipe_policy *p)
 {
 	struct ipe_policy *ap = NULL;
 
-	mutex_lock(&ipe_policy_lock);
+	guard(mutex)(&ipe_policy_lock);
+	if (ipe_policy_locked)
+		return -EPERM;
 
 	ap = rcu_dereference_protected(ipe_active_policy,
 				       lockdep_is_held(&ipe_policy_lock));
-	if (ap == p) {
-		mutex_unlock(&ipe_policy_lock);
+	if (ap == p)
 		return 0;
-	}
-	if (ap && ver_to_u64(ap) > ver_to_u64(p)) {
-		mutex_unlock(&ipe_policy_lock);
+	if (ap && ver_to_u64(ap) > ver_to_u64(p))
 		return -EINVAL;
-	}
 
 	rcu_assign_pointer(ipe_active_policy, p);
 	ipe_audit_policy_activation(ap, p);
-	mutex_unlock(&ipe_policy_lock);
 
 	return 0;
 }

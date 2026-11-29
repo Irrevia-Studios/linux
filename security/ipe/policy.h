@@ -94,5 +94,6 @@ int ipe_update_policy(struct inode *root, const char *text, size_t textlen,
 		      const char *pkcs7, size_t pkcs7len);
 int ipe_set_active_pol(const struct ipe_policy *p);
 extern struct mutex ipe_policy_lock;
+extern bool ipe_policy_locked;
 
 #endif /* _IPE_POLICY_H */

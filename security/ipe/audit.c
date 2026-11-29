@@ -90,8 +90,10 @@ static void audit_fsv_digest(struct audit_buffer *ab, const void *d)
  * audit_rule() - audit an IPE policy rule.
  * @ab: Supplies a pointer to the audit_buffer to append to.
  * @r: Supplies a pointer to the ipe_rule to approximate a string form for.
+ * @act: Effective decision for the rule.
  */
-static void audit_rule(struct audit_buffer *ab, const struct ipe_rule *r)
+static void audit_rule(struct audit_buffer *ab, const struct ipe_rule *r,
+		       enum ipe_action_type act)
 {
 	const struct ipe_prop *ptr;
 
@@ -113,7 +115,9 @@ static void audit_rule(struct audit_buffer *ab, const struct ipe_rule *r)
 		audit_log_format(ab, " ");
 	}
 
-	audit_log_format(ab, "action=%s\"", ACTSTR(r->action));
+	audit_log_format(ab, "action=%s\"", ACTSTR(act));
+	if (act != r->action)
+		audit_log_format(ab, " boot_verified_disabled=1");
 }
 
 /**
@@ -162,7 +166,7 @@ void ipe_audit_match(const struct ipe_eval_ctx *const ctx,
 	}
 
 	if (match_type == IPE_MATCH_RULE)
-		audit_rule(ab, r);
+		audit_rule(ab, r, act);
 	else if (match_type == IPE_MATCH_TABLE)
 		audit_log_format(ab, " rule=\"DEFAULT op=%s action=%s\"", op,
 				 ACTSTR(act));
