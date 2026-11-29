@@ -45,7 +45,10 @@ menuconfig ACPI
 if ACPI
 
 config ACPI_LEGACY_TABLES_LOOKUP
-	bool
+	bool "Look up ACPI tables in legacy BIOS memory" if X86
+	help
+	  Search the legacy BIOS memory areas when firmware has not supplied
+	  the ACPI root table pointer.
 
 config ARCH_MIGHT_HAVE_ACPI_PDC
 	bool

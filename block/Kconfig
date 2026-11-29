@@ -214,9 +214,13 @@ source "block/partitions/Kconfig"
 config BLK_PM
 	def_bool PM
 
-# do not use in new code
 config BLOCK_HOLDER_DEPRECATED
-	bool
+	bool "Legacy block device holder links"
+	depends on SYSFS
+	default y if BLK_DEV_MD || BLK_DEV_DM || BCACHE
+	help
+	  Expose legacy sysfs links between stacked block devices, such as
+	  device-mapper, RAID and bcache devices, and their backing disks.
 
 config BLK_MQ_STACKING
 	bool

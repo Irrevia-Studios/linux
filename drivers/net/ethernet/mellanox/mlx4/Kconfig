@@ -33,7 +33,7 @@ config MLX4_CORE
 	default n
 
 config MLX4_DEBUG
-	bool "Verbose debugging output" if (MLX4_CORE && EXPERT)
+	bool "Verbose debugging output"
 	depends on MLX4_CORE
 	default y
 	help

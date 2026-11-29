@@ -32,6 +32,7 @@ LD="$1"
 KBUILD_LDFLAGS="$2"
 LDFLAGS_vmlinux="$3"
 VMLINUX="$4"
+strip_debug_final="$5"
 
 is_enabled() {
 	grep -q "^$1=y" include/config/auto.conf
@@ -91,7 +92,7 @@ vmlinux_link()
 
 	ldflags="${ldflags} ${wl}--script=${objtree}/${KBUILD_LDS}"
 
-	# The kallsyms linking does not need debug symbols included.
+	# Kallsyms and BTF-only final links can omit DWARF.
 	if [ -n "${strip_debug}" ] ; then
 		ldflags="${ldflags} ${wl}--strip-debug"
 	fi
@@ -285,8 +286,7 @@ if is_enabled CONFIG_KALLSYMS; then
 	fi
 fi
 
-strip_debug=
-
+strip_debug="${strip_debug_final}"
 if is_enabled CONFIG_VMLINUX_MAP; then
 	generate_map=1
 fi

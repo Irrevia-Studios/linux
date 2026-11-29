@@ -2,7 +2,6 @@
 
 config BCACHE
 	tristate "Block device as cache"
-	select BLOCK_HOLDER_DEPRECATED if SYSFS
 	select CRC64
 	select CLOSURES
 	help

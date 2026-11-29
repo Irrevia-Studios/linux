@@ -247,17 +247,34 @@ int main(int argc, char **argv)
 	ERR(!bm, "%s", module_name);
 
 	if (!raw_sig) {
+		bool pure_mldsa = strcmp(hash_algo, "none") == 0;
+		bool mldsa_noattr = OpenSSL_version_num() >= 0x40000000L;
+		bool mldsa = false;
+
+		ERR(pure_mldsa && !mldsa_noattr,
+		    "ML-DSA internal hashing requires OpenSSL 4.0 or newer");
+
 		/* Read the private key and the X.509 cert the PKCS#7 message
 		 * will point to.
 		 */
 		private_key = read_private_key(private_key_name);
 		x509 = read_x509(x509_name);
 
-		/* Digest the module data. */
-		OpenSSL_add_all_digests();
-		drain_openssl_errors(__LINE__, 0);
-		digest_algo = EVP_get_digestbyname(hash_algo);
-		ERR(!digest_algo, "EVP_get_digestbyname");
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+		mldsa = EVP_PKEY_is_a(private_key, "ML-DSA-44") ||
+			EVP_PKEY_is_a(private_key, "ML-DSA-65") ||
+			EVP_PKEY_is_a(private_key, "ML-DSA-87");
+#endif
+
+		if (pure_mldsa) {
+			ERR(!mldsa, "Internal hashing requires an ML-DSA key");
+			digest_algo = NULL;
+		} else {
+			OpenSSL_add_all_digests();
+			drain_openssl_errors(__LINE__, 0);
+			digest_algo = EVP_get_digestbyname(hash_algo);
+			ERR(!digest_algo, "EVP_get_digestbyname");
+		}
 
 		unsigned int flags =
 			CMS_NOCERTS |
@@ -272,18 +289,11 @@ int main(int argc, char **argv)
 #endif
 			use_keyid;
 
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L && OPENSSL_VERSION_NUMBER < 0x40000000L
-		if (EVP_PKEY_is_a(private_key, "ML-DSA-44") ||
-		    EVP_PKEY_is_a(private_key, "ML-DSA-65") ||
-		    EVP_PKEY_is_a(private_key, "ML-DSA-87")) {
-			 /* ML-DSA + CMS_NOATTR is not supported in openssl-3.5
-			  * and before.
-			  */
+		/* OpenSSL earlier than 4.0 needs CMS attributes with ML-DSA. */
+		if (mldsa && !mldsa_noattr)
 			flags &= ~CMS_NOATTR;
-		}
-#endif
 
-		/* Load the signature message from the digest buffer. */
+		/* Build the detached CMS signature. */
 		cms = CMS_sign(NULL, NULL, NULL, NULL, flags);
 		ERR(!cms, "CMS_sign");
 

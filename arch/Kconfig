@@ -1231,7 +1231,7 @@ config ARCH_MMAP_RND_BITS_MAX
 	int
 
 config ARCH_MMAP_RND_BITS
-	int "Number of bits to use for ASLR of mmap base address" if EXPERT
+	int "Number of bits to use for ASLR of mmap base address"
 	range ARCH_MMAP_RND_BITS_MIN ARCH_MMAP_RND_BITS_MAX
 	default ARCH_MMAP_RND_BITS_MIN
 	depends on HAVE_ARCH_MMAP_RND_BITS
@@ -1261,7 +1261,7 @@ config ARCH_MMAP_RND_COMPAT_BITS_MAX
 	int
 
 config ARCH_MMAP_RND_COMPAT_BITS
-	int "Number of bits to use for ASLR of mmap base address for compatible applications" if EXPERT
+	int "Number of bits to use for ASLR of mmap base address for compatible applications"
 	range ARCH_MMAP_RND_COMPAT_BITS_MIN ARCH_MMAP_RND_COMPAT_BITS_MAX
 	default ARCH_MMAP_RND_COMPAT_BITS_MIN
 	depends on HAVE_ARCH_MMAP_RND_COMPAT_BITS
