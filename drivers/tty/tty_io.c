@@ -2242,6 +2242,8 @@ bool tty_input_injection_allowed(const struct tty_struct *tty)
 #endif
 
 static bool tty_legacy_tiocsti __read_mostly = IS_ENABLED(CONFIG_LEGACY_TIOCSTI);
+static int tty_tiocsti_enabled __read_mostly = 1;
+
 /**
  * tiocsti - fake input character
  * @tty: tty to fake input into
@@ -2259,6 +2261,9 @@ static int tiocsti(struct tty_struct *tty, u8 __user *p)
 {
 	struct tty_ldisc *ld;
 	u8 ch;
+
+	if (!READ_ONCE(tty_tiocsti_enabled))
+		return -EIO;
 
 	if (!READ_ONCE(tty_legacy_tiocsti) && !capable(CAP_SYS_ADMIN))
 		return -EIO;
@@ -3640,6 +3645,15 @@ static const struct ctl_table tty_table[] = {
 		.maxlen		= sizeof(tty_legacy_tiocsti),
 		.mode		= 0644,
 		.proc_handler	= proc_dobool,
+	},
+	{
+		.procname	= "tiocsti_enabled",
+		.data		= &tty_tiocsti_enabled,
+		.maxlen		= sizeof(tty_tiocsti_enabled),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax_admin,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_ONE,
 	},
 	{
 		.procname	= "ldisc_autoload",
