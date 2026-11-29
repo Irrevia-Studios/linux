@@ -4,10 +4,10 @@ menu "Kernel hardening options"
 config HARDENED_SYSCTL_DEFAULTS
 	bool "Enable hardened sysctl defaults"
 	help
-	  Initialize kernel.kptr_restrict and net.core.bpf_jit_harden to 2.
-	  Set fs.protected_symlinks and fs.protected_hardlinks to 1, and
-	  fs.protected_fifos and fs.protected_regular to 2. Set
-	  kernel.io_uring_disabled to 1.
+	  Use stricter startup values for selected kernel, filesystem,
+	  memory, TTY and networking sysctls. Administrators can change
+	  these settings through their normal sysctl interfaces.
+	  See Documentation/admin-guide/sysctl/hardened-defaults.rst.
 
 menu "Memory initialization"
 

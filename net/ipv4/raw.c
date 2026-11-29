@@ -1117,7 +1117,7 @@ void __init raw_proc_exit(void)
 static void raw_sysctl_init_net(struct net *net)
 {
 #ifdef CONFIG_NET_L3_MASTER_DEV
-	net->ipv4.sysctl_raw_l3mdev_accept = 1;
+	net->ipv4.sysctl_raw_l3mdev_accept = !IS_ENABLED(CONFIG_HARDENED_SYSCTL_DEFAULTS);
 #endif
 }
 
