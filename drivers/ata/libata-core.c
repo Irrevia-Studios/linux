@@ -5061,13 +5061,19 @@ void ata_qc_free(struct ata_queued_cmd *qc)
 
 void __ata_qc_complete(struct ata_queued_cmd *qc)
 {
-	struct ata_port *ap;
+	struct ata_port *ap = qc->ap;
 	struct ata_link *link;
+
+	if (IS_ENABLED(CONFIG_HARDENED_KERNEL_INVARIANTS) &&
+	    unlikely(!(qc->flags & ATA_QCFLAG_ACTIVE) ||
+		     !ata_tag_valid(qc->tag) ||
+		     !(ap->qc_active & BIT_ULL(qc->tag)) ||
+		     !qc->complete_fn))
+		panic("ATA: inconsistent queued command completion");
 
 	if (WARN_ON_ONCE(!(qc->flags & ATA_QCFLAG_ACTIVE)))
 		return;
 
-	ap = qc->ap;
 	link = qc->dev->link;
 
 	if (likely(qc->flags & ATA_QCFLAG_DMAMAP))

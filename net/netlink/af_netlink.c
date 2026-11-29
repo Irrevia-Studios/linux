@@ -1984,6 +1984,10 @@ static int netlink_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 		copied = len;
 	}
 
+	if (IS_ENABLED(CONFIG_HARDENED_KERNEL_INVARIANTS) &&
+	    unlikely(data_skb->data_len > data_skb->len || copied > INT_MAX))
+		panic("netlink: invalid receive buffer");
+
 	err = skb_copy_datagram_msg(data_skb, 0, msg, copied);
 
 	if (msg->msg_name) {
