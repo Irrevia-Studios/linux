@@ -183,7 +183,7 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.hop_limit		= IPV6_DEFAULT_HOPLIMIT,
 	.mtu6			= IPV6_MIN_MTU,
 	.accept_ra		= 1,
-	.accept_redirects	= 1,
+	.accept_redirects	= !IS_ENABLED(CONFIG_HARDENED_SYSCTL_DEFAULTS),
 	.autoconf		= 1,
 	.force_mld_version	= 0,
 	.mldv1_unsolicited_report_interval = 10 * HZ,
@@ -215,7 +215,7 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 #endif
 #endif
 	.proxy_ndp		= 0,
-	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
+	.accept_source_route	= IS_ENABLED(CONFIG_HARDENED_SYSCTL_DEFAULTS) ? -1 : 0,
 	.disable_ipv6		= 0,
 	.accept_dad		= 0,
 	.suppress_frag_ndisc	= 1,
@@ -248,7 +248,7 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.hop_limit		= IPV6_DEFAULT_HOPLIMIT,
 	.mtu6			= IPV6_MIN_MTU,
 	.accept_ra		= 1,
-	.accept_redirects	= 1,
+	.accept_redirects	= !IS_ENABLED(CONFIG_HARDENED_SYSCTL_DEFAULTS),
 	.autoconf		= 1,
 	.force_mld_version	= 0,
 	.mldv1_unsolicited_report_interval = 10 * HZ,
@@ -280,7 +280,7 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 #endif
 #endif
 	.proxy_ndp		= 0,
-	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
+	.accept_source_route	= IS_ENABLED(CONFIG_HARDENED_SYSCTL_DEFAULTS) ? -1 : 0,
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
 	.suppress_frag_ndisc	= 1,

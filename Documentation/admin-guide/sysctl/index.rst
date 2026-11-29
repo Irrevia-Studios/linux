@@ -99,6 +99,7 @@ it :-)
    crypto
    debug
    fs
+   hardened-defaults
    kernel
    net
    sunrpc

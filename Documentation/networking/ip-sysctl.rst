@@ -844,16 +844,15 @@ tcp_retries2 - INTEGER
 	which corresponds to a value of at least 8.
 
 tcp_rfc1337 - BOOLEAN
-	If enabled, the TCP stack behaves conforming to RFC1337. If unset,
-	we are not conforming to RFC, but prevent TCP TIME_WAIT
-	assassination.
+	When enabled, TCP follows RFC 1337 by keeping a TIME-WAIT socket
+	on receipt of a reset that would otherwise remove it.
 
 	Possible values:
 
 	- 0 (disabled)
 	- 1 (enabled)
 
-	Default: 0 (disabled)
+	The default is 0. With ``CONFIG_HARDENED_SYSCTL_DEFAULTS``, it is 1.
 
 tcp_rmem - vector of 3 INTEGERs: min, default, max
 	min: Minimal size of receive buffer used by TCP sockets.
