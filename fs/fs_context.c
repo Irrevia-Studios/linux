@@ -29,6 +29,7 @@ static const struct constant_table common_set_sb_flag[] = {
 	{ "lazytime",	SB_LAZYTIME },
 	{ "mand",	SB_MANDLOCK },
 	{ "ro",		SB_RDONLY },
+	{ "ro_noflush",	SB_RO_NOFLUSH },
 	{ "sync",	SB_SYNCHRONOUS },
 	{ },
 };
@@ -37,6 +38,7 @@ static const struct constant_table common_clear_sb_flag[] = {
 	{ "async",	SB_SYNCHRONOUS },
 	{ "nolazytime",	SB_LAZYTIME },
 	{ "nomand",	SB_MANDLOCK },
+	{ "ro_flush",	SB_RO_NOFLUSH },
 	{ "rw",		SB_RDONLY },
 	{ },
 };

@@ -1041,8 +1041,11 @@ int reconfigure_super(struct fs_context *fc)
 	bool remount_rw = false;
 	bool force = fc->sb_flags & SB_FORCE;
 
-	if (fc->sb_flags_mask & ~MS_RMT_MASK)
+	if (fc->sb_flags_mask & ~(MS_RMT_MASK | SB_RO_NOFLUSH))
 		return -EINVAL;
+	if ((fc->sb_flags & SB_RO_NOFLUSH) &&
+	    !(sb->s_flags & SB_RO_NOFLUSH))
+		return invalf(fc, "ro_noflush must be requested at initial mount");
 	if (sb->s_writers.frozen != SB_UNFROZEN)
 		return -EBUSY;
 
@@ -1058,6 +1061,11 @@ int reconfigure_super(struct fs_context *fc)
 #endif
 		remount_rw = !(fc->sb_flags & SB_RDONLY) && sb_rdonly(sb);
 		remount_ro = (fc->sb_flags & SB_RDONLY) && !sb_rdonly(sb);
+	}
+	if (remount_rw) {
+		if (fc->sb_flags & SB_RO_NOFLUSH)
+			return invalf(fc, "ro_noflush requires a read-only filesystem");
+		fc->sb_flags_mask |= SB_RO_NOFLUSH;
 	}
 
 	if (remount_ro) {
@@ -1859,6 +1867,26 @@ void kill_block_super(struct super_block *sb)
 EXPORT_SYMBOL(kill_block_super);
 #endif
 
+static int vfs_apply_ro_flush_option(struct fs_context *fc,
+				     struct super_block *sb)
+{
+	bool noflush = fc->sb_flags & SB_RO_NOFLUSH;
+
+	if (!(fc->sb_flags_mask & SB_RO_NOFLUSH))
+		return 0;
+	if (noflush && !sb_rdonly(sb))
+		return invalf(fc, "ro_noflush requires a read-only filesystem");
+	if (sb->s_flags & SB_BORN) {
+		if (noflush != !!(sb->s_flags & SB_RO_NOFLUSH))
+			return -EBUSY;
+		return 0;
+	}
+
+	if (noflush)
+		sb->s_flags |= SB_RO_NOFLUSH;
+	return 0;
+}
+
 /**
  * vfs_get_tree - Get the mountable root
  * @fc: The superblock configuration context.
@@ -1874,6 +1902,8 @@ int vfs_get_tree(struct fs_context *fc)
 
 	if (fc->root)
 		return -EBUSY;
+	if ((fc->sb_flags & SB_RO_NOFLUSH) && !(fc->sb_flags & SB_RDONLY))
+		return invalf(fc, "ro_noflush requires a read-only filesystem");
 
 	/* Get the mountable root in fc->root, with a ref on the root and a ref
 	 * on the superblock.
@@ -1893,6 +1923,11 @@ int vfs_get_tree(struct fs_context *fc)
 
 	sb = fc->root->d_sb;
 	WARN_ON(!sb->s_bdi);
+	error = vfs_apply_ro_flush_option(fc, sb);
+	if (error) {
+		fc_drop_locked(fc);
+		return error;
+	}
 
 	/*
 	 * super_wake() contains a memory barrier which also care of

@@ -187,6 +187,14 @@ static inline bool sb_rdonly(const struct super_block *sb)
 	return sb->s_flags & SB_RDONLY;
 }
 
+static inline bool sb_rdonly_noflush(const struct super_block *sb)
+{
+	unsigned int flags = READ_ONCE(sb->s_flags);
+
+	return (flags & (SB_RDONLY | SB_RO_NOFLUSH)) ==
+		       (SB_RDONLY | SB_RO_NOFLUSH);
+}
+
 static inline bool sb_is_blkdev_sb(struct super_block *sb)
 {
 	return IS_ENABLED(CONFIG_BLOCK) && sb == blockdev_superblock;

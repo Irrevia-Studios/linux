@@ -177,12 +177,15 @@ SYSCALL_DEFINE1(syncfs, int, fd)
  */
 int vfs_fsync_range(struct file *file, loff_t start, loff_t end, int datasync)
 {
-	struct inode *inode = file->f_mapping->host;
+	struct inode *inode = file_inode(file);
 
 	if (!file->f_op->fsync)
 		return -EINVAL;
+	if ((S_ISREG(inode->i_mode) || S_ISDIR(inode->i_mode)) &&
+	    sb_rdonly_noflush(inode->i_sb))
+		return file_check_and_advance_wb_err(file);
 	if (!datasync)
-		sync_lazytime(inode);
+		sync_lazytime(file->f_mapping->host);
 	return file->f_op->fsync(file, start, end, datasync);
 }
 EXPORT_SYMBOL(vfs_fsync_range);
