@@ -2748,6 +2748,21 @@ struct rcu_delayed_free {
 };
 #endif
 
+static __always_inline void slab_clear_on_free(struct kmem_cache *s, void *x)
+{
+	unsigned int info_end = get_info_end(s);
+	unsigned int redzone = (s->flags & SLAB_RED_ZONE) ? s->red_left_pad : 0;
+	unsigned long orig_size = get_orig_size(s, x);
+	void *object = kasan_reset_tag(x);
+
+	/* Clear the payload and metadata while preserving redzones and freepointer. */
+	if (!kasan_has_integrated_init())
+		memset(object, 0, slub_debug_orig_size(s) ? orig_size : s->object_size);
+	memset(object + info_end, 0, s->size - info_end - redzone);
+	/* Keep the requested size for kmalloc redzone checks. */
+	set_orig_size(s, x, orig_size);
+}
+
 /*
  * Hooks for other subsystems that check memory allocations. In a typical
  * production configuration these hooks all should produce no code at all.
@@ -2826,37 +2841,9 @@ bool slab_free_hook(struct kmem_cache *s, void *x, bool init,
 	}
 #endif /* CONFIG_SLUB_RCU_DEBUG */
 
-	/*
-	 * As memory initialization might be integrated into KASAN,
-	 * kasan_slab_free and initialization memset's must be
-	 * kept together to avoid discrepancies in behavior.
-	 *
-	 * The initialization memset's clear the object and the metadata,
-	 * but don't touch the SLAB redzone.
-	 *
-	 * The object's freepointer is also avoided if stored outside the
-	 * object.
-	 */
-	if (unlikely(init)) {
-		int rsize;
-		unsigned int inuse;
-		unsigned long orig_size;
-
-		inuse = get_info_end(s);
-		orig_size = get_orig_size(s, x);
-		if (!kasan_has_integrated_init())
-			memset(kasan_reset_tag(x), 0,
-			       slub_debug_orig_size(s) ? orig_size : s->object_size);
-		rsize = (s->flags & SLAB_RED_ZONE) ? s->red_left_pad : 0;
-		memset((char *)kasan_reset_tag(x) + inuse, 0,
-		       s->size - inuse - rsize);
-		/*
-		 * Restore orig_size, otherwise kmalloc redzone overwritten
-		 * would be reported
-		 */
-		set_orig_size(s, x, orig_size);
-
-	}
+	/* KASAN may clear the payload as part of poisoning it. */
+	if (unlikely(init))
+		slab_clear_on_free(s, x);
 	/* KASAN might put x into memory quarantine, delaying its reuse. */
 	return !kasan_slab_free(s, x, init, still_accessible, false);
 }
@@ -7117,6 +7104,7 @@ void kfree_nolock(const void *object)
 	struct slab *slab;
 	struct kmem_cache *s;
 	void *x = (void *)object;
+	bool init;
 
 	if (unlikely(ZERO_OR_NULL_PTR(object)))
 		return;
@@ -7156,12 +7144,14 @@ void kfree_nolock(const void *object)
 	 */
 	if (kasan_slab_pre_free(s, x, false))
 		return;
+	init = slab_want_init_on_free(s);
+	if (unlikely(init))
+		slab_clear_on_free(s, x);
 	/*
-	 * memcg, kasan_slab_pre_free are done for 'x'.
-	 * The only thing left is kasan_poison without quarantine,
-	 * since kasan quarantine takes locks and not supported from NMI.
+	 * Poison and, when integrated with KASAN, clear the payload. The
+	 * quarantine takes locks and is unsafe from NMI context.
 	 */
-	kasan_slab_free(s, x, false, false, /* skip quarantine */true);
+	kasan_slab_free(s, x, init, false, /* skip quarantine */true);
 
 	if (likely(can_free_to_pcs(slab)) && likely(free_to_pcs(s, x, false)))
 		return;
