@@ -30,7 +30,7 @@ static DEFINE_SPINLOCK(ucounts_lock);
 
 #ifdef CONFIG_SYSCTL
 static struct ctl_table_set *
-set_lookup(struct ctl_table_root *root)
+set_lookup(const struct ctl_table_root *root)
 {
 	return &current_user_ns()->set;
 }
@@ -56,13 +56,12 @@ static int set_permissions(struct ctl_table_header *head,
 	return (mode << 6) | (mode << 3) | mode;
 }
 
-static struct ctl_table_root set_root = {
+static const struct ctl_table_root set_root = {
 	.lookup = set_lookup,
 	.permissions = set_permissions,
 };
 
-static long ue_zero = 0;
-static long ue_int_max = INT_MAX;
+static const unsigned long ue_int_max = INT_MAX;
 
 #define UCOUNT_ENTRY(name)					\
 	{							\
@@ -70,8 +69,8 @@ static long ue_int_max = INT_MAX;
 		.maxlen		= sizeof(long),			\
 		.mode		= 0644,				\
 		.proc_handler	= proc_doulongvec_minmax,	\
-		.extra1		= &ue_zero,			\
-		.extra2		= &ue_int_max,			\
+		.extra1		= SYSCTL_LONG_ZERO,		\
+		.extra2		= (void *)&ue_int_max,		\
 	}
 static const struct ctl_table user_table[] = {
 	UCOUNT_ENTRY("max_user_namespaces"),

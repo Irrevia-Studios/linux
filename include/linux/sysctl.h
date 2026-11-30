@@ -223,7 +223,10 @@ static inline void *proc_sys_poll_event(struct ctl_table_poll *poll)
 /* A sysctl table is an array of struct ctl_table: */
 struct ctl_table {
 	const char *procname;		/* Text ID for /proc/sys */
-	void *data;
+	union {
+		void *data;
+		const struct ctl_table_root *link_root; /* Internal namespace link */
+	};
 	int maxlen;
 	umode_t mode;
 	proc_handler *proc_handler;	/* Callback for text formatting */
@@ -265,7 +268,7 @@ struct ctl_table_header {
 	};
 	struct completion *unregistering;
 	const struct ctl_table *ctl_table_arg;
-	struct ctl_table_root *root;
+	const struct ctl_table_root *root;
 	struct ctl_table_set *set;
 	struct ctl_dir *parent;
 	struct ctl_node *node;
@@ -288,8 +291,8 @@ struct ctl_table_set {
 };
 
 struct ctl_table_root {
-	struct ctl_table_set default_set;
-	struct ctl_table_set *(*lookup)(struct ctl_table_root *root);
+	struct ctl_table_set *default_set;
+	struct ctl_table_set *(*lookup)(const struct ctl_table_root *root);
 	void (*set_ownership)(struct ctl_table_header *head,
 			      kuid_t *uid, kgid_t *gid);
 	int (*permissions)(struct ctl_table_header *head, const struct ctl_table *table);
@@ -303,7 +306,7 @@ struct ctl_table_root {
 void proc_sys_poll_notify(struct ctl_table_poll *poll);
 
 extern void setup_sysctl_set(struct ctl_table_set *p,
-	struct ctl_table_root *root,
+	const struct ctl_table_root *root,
 	int (*is_seen)(struct ctl_table_set *));
 extern void retire_sysctl_set(struct ctl_table_set *set);
 
@@ -350,7 +353,7 @@ static inline void unregister_sysctl_table(struct ctl_table_header * table)
 }
 
 static inline void setup_sysctl_set(struct ctl_table_set *p,
-	struct ctl_table_root *root,
+	const struct ctl_table_root *root,
 	int (*is_seen)(struct ctl_table_set *))
 {
 }

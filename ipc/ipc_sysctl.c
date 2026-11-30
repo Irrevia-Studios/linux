@@ -180,7 +180,7 @@ static const struct ctl_table ipc_sysctls[] = {
 #endif
 };
 
-static struct ctl_table_set *set_lookup(struct ctl_table_root *root)
+static struct ctl_table_set *set_lookup(const struct ctl_table_root *root)
 {
 	return &current->nsproxy->ipc_ns->ipc_set;
 }
@@ -236,7 +236,7 @@ static int ipc_permissions(struct ctl_table_header *head, const struct ctl_table
 	return (mode << 6) | (mode << 3) | mode;
 }
 
-static struct ctl_table_root set_root = {
+static const struct ctl_table_root set_root = {
 	.lookup = set_lookup,
 	.permissions = ipc_permissions,
 	.set_ownership = ipc_set_ownership,

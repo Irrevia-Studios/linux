@@ -28,7 +28,7 @@
 #endif
 
 static struct ctl_table_set *
-net_ctl_header_lookup(struct ctl_table_root *root)
+net_ctl_header_lookup(const struct ctl_table_root *root)
 {
 	return &current->nsproxy->net_ns->sysctls;
 }
@@ -69,7 +69,7 @@ static void net_ctl_set_ownership(struct ctl_table_header *head,
 		*gid = ns_root_gid;
 }
 
-static struct ctl_table_root net_sysctl_root = {
+static const struct ctl_table_root net_sysctl_root = {
 	.lookup = net_ctl_header_lookup,
 	.permissions = net_ctl_permissions,
 	.set_ownership = net_ctl_set_ownership,

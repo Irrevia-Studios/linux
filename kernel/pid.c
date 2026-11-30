@@ -60,8 +60,8 @@ struct pid init_struct_pid = {
 	}, }
 };
 
-static int pid_max_min = RESERVED_PIDS + 1;
-static int pid_max_max = PID_MAX_LIMIT;
+static int pid_max_min __ro_after_init = RESERVED_PIDS + 1;
+static const int pid_max_max = PID_MAX_LIMIT;
 
 /*
  * PID-map pages start out as NULL, they get allocated upon
@@ -717,7 +717,8 @@ SYSCALL_DEFINE2(pidfd_open, pid_t, pid, unsigned int, flags)
 }
 
 #ifdef CONFIG_SYSCTL
-static struct ctl_table_set *pid_table_root_lookup(struct ctl_table_root *root)
+static struct ctl_table_set *
+pid_table_root_lookup(const struct ctl_table_root *root)
 {
 	return &task_active_pid_ns(current)->set;
 }
@@ -761,7 +762,7 @@ static void pid_table_root_set_ownership(struct ctl_table_header *head,
 		*gid = ns_root_gid;
 }
 
-static struct ctl_table_root pid_table_root = {
+static const struct ctl_table_root pid_table_root = {
 	.lookup		= pid_table_root_lookup,
 	.permissions	= pid_table_root_permissions,
 	.set_ownership	= pid_table_root_set_ownership,
@@ -775,7 +776,7 @@ static const struct ctl_table pid_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
 		.extra1		= &pid_max_min,
-		.extra2		= &pid_max_max,
+		.extra2		= (void *)&pid_max_max,
 	},
 };
 #endif
