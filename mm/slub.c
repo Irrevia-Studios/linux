@@ -6466,6 +6466,49 @@ static __always_inline bool slab_free_valid_cache(struct kmem_cache *s,
 	return false;
 }
 
+static __always_inline bool slab_object_is_start(struct kmem_cache *s,
+						  const struct slab *slab,
+						  const void *object)
+{
+	unsigned long offset;
+	void *base;
+
+	if (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED))
+		return true;
+
+	object = kasan_reset_tag(object);
+	if (unlikely(is_kfence_address(object)))
+		return object == kfence_object_start(object);
+
+	base = fixup_red_left(s, slab_address(slab));
+	offset = (unsigned long)object - (unsigned long)base;
+	if (unlikely(offset >= (unsigned long)slab->objects * s->size))
+		return false;
+
+	return offset == (unsigned long)reciprocal_divide(offset, s->reciprocal_size) *
+			s->size;
+}
+
+static noinline void warn_free_bad_object(struct kmem_cache *s, void *object)
+{
+	if (kasan_slab_pre_free(s, object, false))
+		return;
+
+	WARN_ONCE(1, "SLUB: %s: invalid object start on free: %p\n",
+		  s->name, object);
+}
+
+static __always_inline bool slab_free_valid_object(struct kmem_cache *s,
+						    struct slab *slab,
+						    void *object)
+{
+	if (likely(slab_object_is_start(s, slab, object)))
+		return true;
+
+	warn_free_bad_object(s, object);
+	return false;
+}
+
 /*
  * Bulk free objects to the percpu sheaves.
  * Unlike free_to_pcs() this includes the calls to all necessary hooks
@@ -6488,7 +6531,8 @@ static void free_to_pcs_bulk(struct kmem_cache *s, size_t size, void **p)
 	for (unsigned int i = 0; i < size;) {
 		struct slab *slab = virt_to_slab(p[i]);
 
-		if (unlikely(!slab_free_valid_cache(s, slab, p[i]))) {
+		if (unlikely(!slab_free_valid_cache(s, slab, p[i]) ||
+			     !slab_free_valid_object(s, slab, p[i]))) {
 			p[i] = p[--size];
 			continue;
 		}
@@ -6626,6 +6670,9 @@ static __fastpath_inline
 void slab_free(struct kmem_cache *s, struct slab *slab, void *object,
 	       unsigned long addr)
 {
+	if (unlikely(!slab_free_valid_object(s, slab, object)))
+		return;
+
 	memcg_slab_free_hook(s, slab, &object, 1);
 	alloc_tagging_slab_free_hook(s, slab, &object, 1);
 
@@ -6826,8 +6873,13 @@ static void free_large_kmalloc(struct page *page, void *object)
 		return;
 	}
 
-	if (WARN_ON_ONCE(kasan_reset_tag(object) != page_address(page)))
+	if (unlikely(kasan_reset_tag(object) != page_address(page))) {
+		if (kasan_enabled())
+			kasan_kfree_large(object);
+		else
+			WARN_ONCE(1, "SLUB: invalid large kmalloc base: %p\n", object);
 		return;
+	}
 
 	order = compound_order(page);
 	if (WARN_ON_ONCE(!order))
@@ -6922,6 +6974,9 @@ void kfree_nolock(const void *object)
 	}
 
 	s = slab->slab_cache;
+
+	if (unlikely(!slab_free_valid_object(s, slab, x)))
+		return;
 
 	memcg_slab_free_hook(s, slab, &x, 1);
 	alloc_tagging_slab_free_hook(s, slab, &x, 1);
@@ -7282,6 +7337,11 @@ int build_detached_freelist(struct kmem_cache *s, size_t size,
 		df->s = s;
 	}
 
+	if (unlikely(!slab_free_valid_object(df->s, df->slab, object))) {
+		df->slab = NULL;
+		return size;
+	}
+
 	/* Start new detached freelist */
 	df->tail = object;
 	df->freelist = object;
@@ -7296,7 +7356,8 @@ int build_detached_freelist(struct kmem_cache *s, size_t size,
 	while (size) {
 		object = p[--size];
 		/* df->slab is always set at this point */
-		if (df->slab == virt_to_slab(object)) {
+		if (df->slab == virt_to_slab(object) &&
+		    slab_object_is_start(df->s, df->slab, object)) {
 			/* Opportunity build freelist */
 			set_freepointer(df->s, object, df->freelist);
 			df->freelist = object;
