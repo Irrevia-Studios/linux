@@ -227,7 +227,7 @@ config SLAB_KMALLOC_BOUNDS
 
 config SLAB_CANARIES
 	bool "Check canaries on slab allocation and free"
-	depends on !SLUB_TINY && !KASAN && HARDENED_USERCOPY
+	depends on !SLUB_TINY && !KASAN_GENERIC && !KASAN_HW_TAGS && HARDENED_USERCOPY
 	help
 	  Place an address-bound word after each slab object and its right
 	  redzone. Check the word before reuse, free, resize and hardened
@@ -236,10 +236,12 @@ config SLAB_CANARIES
 	  Live and free slots have different values. Changing the slot
 	  state requires one atomic compare-and-exchange. KFENCE uses
 	  its own guarded layout. This option prevents cache merging.
+	  Software tag-based KASAN keeps the word outside the payload's
+	  tag granule and validates the pointer's tag before free changes it.
 
 config SLAB_QUARANTINE
 	bool "Delay reuse of small kmalloc objects"
-	depends on SLAB_CANARIES
+	depends on SLAB_CANARIES && !KASAN
 	help
 	  Hold small objects from normal kmalloc caches after regular free
 	  and bulk free. The shared queue accounts for the full slab slot
