@@ -876,6 +876,7 @@ void __init random_init_early(const char *command_line)
 		arch_bits -= sizeof(*entropy) * 8;
 		++i;
 	}
+	memzero_explicit(entropy, sizeof(entropy));
 
 	_mix_pool_bytes(init_utsname(), sizeof(*(init_utsname())));
 	_mix_pool_bytes(command_line, strlen(command_line));
