@@ -28,7 +28,7 @@
 #include "pid_sysctl.h"
 
 static DEFINE_MUTEX(pid_caches_mutex);
-static struct kmem_cache *pid_ns_cachep;
+static struct kmem_cache *pid_ns_cachep __ro_after_init;
 /* Write once array, filled from the beginning. */
 static struct kmem_cache *pid_cache[MAX_PID_NS_LEVEL];
 

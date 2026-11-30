@@ -7883,7 +7883,7 @@ static int init_percpu_sheaves(struct kmem_cache *s)
 	return 0;
 }
 
-static struct kmem_cache *kmem_cache_node;
+static struct kmem_cache *kmem_cache_node __ro_after_init;
 
 /*
  * No kmalloc_node yet so do it by hand. We know that this is the first

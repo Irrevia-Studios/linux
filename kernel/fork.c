@@ -181,7 +181,7 @@ void __weak arch_release_task_struct(struct task_struct *tsk)
 {
 }
 
-static struct kmem_cache *task_struct_cachep;
+static struct kmem_cache *task_struct_cachep __ro_after_init;
 
 static inline struct task_struct *alloc_task_struct_node(int node)
 {
@@ -427,7 +427,7 @@ static void free_thread_stack(struct task_struct *tsk)
 
 #else /* !(THREAD_SIZE >= PAGE_SIZE) */
 
-static struct kmem_cache *thread_stack_cache;
+static struct kmem_cache *thread_stack_cache __ro_after_init;
 
 static void thread_stack_free_rcu(struct rcu_head *rh)
 {
@@ -456,7 +456,7 @@ static void free_thread_stack(struct task_struct *tsk)
 	tsk->stack = NULL;
 }
 
-void thread_stack_cache_init(void)
+void __init thread_stack_cache_init(void)
 {
 	thread_stack_cache = kmem_cache_create_usercopy("thread_stack",
 					THREAD_SIZE, THREAD_SIZE, 0, 0,
@@ -468,19 +468,19 @@ void thread_stack_cache_init(void)
 #endif /* CONFIG_VMAP_STACK */
 
 /* SLAB cache for signal_struct structures (tsk->signal) */
-static struct kmem_cache *signal_cachep;
+static struct kmem_cache *signal_cachep __ro_after_init;
 
 /* SLAB cache for sighand_struct structures (tsk->sighand) */
-struct kmem_cache *sighand_cachep;
+struct kmem_cache *sighand_cachep __ro_after_init;
 
 /* SLAB cache for files_struct structures (tsk->files) */
-struct kmem_cache *files_cachep;
+struct kmem_cache *files_cachep __ro_after_init;
 
 /* SLAB cache for fs_struct structures (tsk->fs) */
-struct kmem_cache *fs_cachep;
+struct kmem_cache *fs_cachep __ro_after_init;
 
 /* SLAB cache for mm_struct structures (tsk->mm) */
-static struct kmem_cache *mm_cachep;
+static struct kmem_cache *mm_cachep __ro_after_init;
 
 static void account_kernel_stack(struct task_struct *tsk, int account)
 {
