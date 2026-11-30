@@ -104,6 +104,7 @@ __copy_from_user_inatomic(void *to, const void __user *from, unsigned long n)
 	check_object_size(to, n, false);
 	res = raw_copy_from_user(to, from, n);
 	instrument_copy_from_user_after(to, from, n, res);
+	check_object_size_after_usercopy(to, n - res);
 	return res;
 }
 
@@ -119,6 +120,7 @@ __copy_from_user(void *to, const void __user *from, unsigned long n)
 	check_object_size(to, n, false);
 	res = raw_copy_from_user(to, from, n);
 	instrument_copy_from_user_after(to, from, n, res);
+	check_object_size_after_usercopy(to, n - res);
 	return res;
 }
 
@@ -217,9 +219,15 @@ _copy_to_user(void __user *, const void *, unsigned long);
 static __always_inline unsigned long __must_check
 copy_from_user(void *to, const void __user *from, unsigned long n)
 {
+	unsigned long res;
+
 	if (!check_copy_size(to, n, false))
 		return n;
-	return _copy_from_user(to, from, n);
+
+	res = _copy_from_user(to, from, n);
+	/* The zero padding on a short copy also writes the destination. */
+	check_object_size_after_usercopy(to, n);
+	return res;
 }
 
 static __always_inline unsigned long __must_check
