@@ -11,7 +11,8 @@
 
 #include <linux/page_ext.h>
 
-extern struct page_ext_operations page_alloc_tagging_ops;
+extern const struct page_ext_operations page_alloc_tagging_ops;
+extern size_t page_alloc_tagging_offset;
 extern unsigned long alloc_tag_ref_mask;
 extern int alloc_tag_ref_offs;
 extern struct alloc_tag_kernel_section kernel_tags;
@@ -119,7 +120,7 @@ static inline bool get_page_tag_ref(struct page *page, union codetag_ref *ref,
 		if (!page_ext)
 			return false;
 
-		tmp = (union codetag_ref *)page_ext_data(page_ext, &page_alloc_tagging_ops);
+		tmp = page_ext_data(page_ext, page_alloc_tagging_offset);
 		ref->ct = tmp->ct;
 		handle->ref = tmp;
 	}
@@ -133,7 +134,7 @@ static inline void put_page_tag_ref(union pgtag_ref_handle handle)
 		return;
 
 	if (!static_key_enabled(&mem_profiling_compressed))
-		page_ext_put((void *)handle.ref - page_alloc_tagging_ops.offset);
+		page_ext_put((void *)handle.ref - page_alloc_tagging_offset);
 }
 
 static inline void update_page_tag_ref(union pgtag_ref_handle handle, union codetag_ref *ref)

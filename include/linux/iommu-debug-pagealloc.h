@@ -11,7 +11,7 @@
 #ifdef CONFIG_IOMMU_DEBUG_PAGEALLOC
 DECLARE_STATIC_KEY_FALSE(iommu_debug_initialized);
 
-extern struct page_ext_operations page_iommu_debug_ops;
+extern const struct page_ext_operations page_iommu_debug_ops;
 
 void __iommu_debug_check_unmapped(const struct page *page, int numpages);
 

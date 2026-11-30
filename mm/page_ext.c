@@ -50,7 +50,7 @@
  * When need callback returns true, page_ext checks if there is a request for
  * extra memory through size in struct page_ext_operations. If it is non-zero,
  * extra space is allocated for each page_ext entry and offset is returned to
- * user through offset in struct page_ext_operations.
+ * user through the location supplied in struct page_ext_operations.
  *
  * The init callback is used to do proper initialization after page extension
  * is completely initialized. In sparse memory system, extra memory is
@@ -67,17 +67,17 @@
 #endif
 
 #if defined(CONFIG_PAGE_IDLE_FLAG) && !defined(CONFIG_64BIT)
-static bool need_page_idle(void)
+static bool __init need_page_idle(void)
 {
 	return true;
 }
-static struct page_ext_operations page_idle_ops __initdata = {
+static const struct page_ext_operations page_idle_ops __initconst = {
 	.need = need_page_idle,
 	.need_shared_flags = true,
 };
 #endif
 
-static struct page_ext_operations *page_ext_ops[] __initdata = {
+static const struct page_ext_operations * const page_ext_ops[] __initconst = {
 #ifdef CONFIG_PAGE_OWNER
 	&page_owner_ops,
 #endif
@@ -95,7 +95,7 @@ static struct page_ext_operations *page_ext_ops[] __initdata = {
 #endif
 };
 
-unsigned long page_ext_size;
+unsigned long page_ext_size __ro_after_init;
 
 static unsigned long total_usage;
 
@@ -132,9 +132,12 @@ static bool __init invoke_need_callbacks(void)
 	}
 
 	for (i = 0; i < entries; i++) {
-		if (page_ext_ops[i]->need()) {
-			page_ext_ops[i]->offset = page_ext_size;
-			page_ext_size += page_ext_ops[i]->size;
+		const struct page_ext_operations *ops = page_ext_ops[i];
+
+		if (ops->need()) {
+			if (ops->offset)
+				*ops->offset = page_ext_size;
+			page_ext_size += ops->size;
 			need = true;
 		}
 	}

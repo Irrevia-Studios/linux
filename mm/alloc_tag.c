@@ -54,9 +54,9 @@ EXPORT_SYMBOL(mem_alloc_profiling_key);
 
 DEFINE_STATIC_KEY_FALSE(mem_profiling_compressed);
 
-struct alloc_tag_kernel_section kernel_tags = { NULL, 0 };
-unsigned long alloc_tag_ref_mask;
-int alloc_tag_ref_offs;
+struct alloc_tag_kernel_section kernel_tags __ro_after_init;
+unsigned long alloc_tag_ref_mask __ro_after_init;
+int alloc_tag_ref_offs __ro_after_init;
 
 struct allocinfo_private {
 	struct codetag_iterator iter;
@@ -1260,12 +1260,15 @@ static __init void init_page_alloc_tagging(void)
 	clear_early_alloc_pfn_tag_refs();
 }
 
-struct page_ext_operations page_alloc_tagging_ops = {
+size_t page_alloc_tagging_offset __ro_after_init;
+EXPORT_SYMBOL(page_alloc_tagging_offset);
+
+const struct page_ext_operations page_alloc_tagging_ops __initconst = {
+	.offset = &page_alloc_tagging_offset,
 	.size = sizeof(union codetag_ref),
 	.need = need_page_alloc_tagging,
 	.init = init_page_alloc_tagging,
 };
-EXPORT_SYMBOL(page_alloc_tagging_ops);
 
 #ifdef CONFIG_SYSCTL
 /*

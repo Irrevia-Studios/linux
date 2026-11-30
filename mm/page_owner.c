@@ -158,7 +158,10 @@ static __init void init_page_owner(void)
 	static_branch_enable(&page_owner_inited);
 }
 
-struct page_ext_operations page_owner_ops = {
+static size_t page_owner_offset __ro_after_init;
+
+const struct page_ext_operations page_owner_ops __initconst = {
+	.offset = &page_owner_offset,
 	.size = sizeof(struct page_owner),
 	.need = need_page_owner,
 	.init = init_page_owner,
@@ -167,7 +170,7 @@ struct page_ext_operations page_owner_ops = {
 
 static inline struct page_owner *get_page_owner(struct page_ext *page_ext)
 {
-	return page_ext_data(page_ext, &page_owner_ops);
+	return page_ext_data(page_ext, page_owner_offset);
 }
 
 static noinline depot_stack_handle_t save_stack(gfp_t flags)
