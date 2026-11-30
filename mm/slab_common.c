@@ -1015,6 +1015,13 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 	unsigned int aligned_size = kmalloc_info[idx].size;
 	int aligned_idx = idx;
 
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	/* Networking and drivers use only the pointer and pointer-free groups. */
+	if (normal && base >= KMALLOC_PARTITION_START + KMALLOC_SUBSYSTEM_LAYOUTS &&
+	    base <= KMALLOC_PARTITION_END)
+		return;
+#endif
+
 	if (!IS_ENABLED(CONFIG_SLUB_TINY) && base == KMALLOC_RECLAIM) {
 		flags |= SLAB_RECLAIM_ACCOUNT;
 	} else if (IS_ENABLED(CONFIG_MEMCG) && base == KMALLOC_CGROUP) {
@@ -1072,8 +1079,13 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 			.v = normal / NR_KMALLOC_CORE_TYPES * KMALLOC_DOMAIN_LAYOUTS,
 		};
 
-		if (base <= KMALLOC_PARTITION_END)
-			token.v += base - KMALLOC_PARTITION_START;
+		if (base <= KMALLOC_PARTITION_END) {
+			unsigned int layout = base - KMALLOC_PARTITION_START;
+
+			if (normal)
+				layout *= KMALLOC_DOMAIN_LAYOUTS / KMALLOC_SUBSYSTEM_LAYOUTS;
+			token.v += layout;
+		}
 		s->kmalloc_buckets = kmalloc_domain_owner(token);
 #endif
 		kmalloc_caches[type][aligned_idx] = s;

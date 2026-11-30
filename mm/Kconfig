@@ -348,9 +348,10 @@ config KMALLOC_PARTITION_DOMAINS
 	  their own domains by default. Shared helpers can name their owner
 	  explicitly. Cache aliases and resize stay within the owner domain.
 
-	  Each domain uses four bounded Clang layout groups for normal
-	  allocations and its own DMA, reclaim and accounting caches. The
-	  layout groups can contain several types. Caches created for a
+	  The core uses four bounded Clang layout groups for normal
+	  allocations. Networking and drivers each use two groups based
+	  on whether the type contains pointers. Each domain keeps its
+	  own DMA, reclaim and accounting caches. Caches created for a
 	  particular type or allocation family remain separate.
 
 endchoice

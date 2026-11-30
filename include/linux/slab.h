@@ -544,6 +544,7 @@ enum kmalloc_domain {
 };
 
 #define KMALLOC_DOMAIN_LAYOUTS	4
+#define KMALLOC_SUBSYSTEM_LAYOUTS 2
 #ifndef KMALLOC_DOMAIN
 #define KMALLOC_DOMAIN		KMALLOC_DOMAIN_CORE
 #endif
@@ -809,6 +810,12 @@ static __always_inline unsigned int kmalloc_domain_offset(kmalloc_token_t token)
 static __always_inline enum kmalloc_cache_type kmalloc_type(gfp_t flags, kmalloc_token_t token)
 {
 	unsigned int domain = kmalloc_domain_offset(token);
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	unsigned int layout = token.v % KMALLOC_DOMAIN_LAYOUTS;
+
+	if (domain)
+		layout /= KMALLOC_DOMAIN_LAYOUTS / KMALLOC_SUBSYSTEM_LAYOUTS;
+#endif
 
 	/*
 	 * The most common case is KMALLOC_NORMAL, so test for it
@@ -822,7 +829,7 @@ static __always_inline enum kmalloc_cache_type kmalloc_type(gfp_t flags, kmalloc
 #elif defined(CONFIG_KMALLOC_PARTITION_TYPED)
 		return KMALLOC_PARTITION_START + token.v;
 #elif defined(CONFIG_KMALLOC_PARTITION_DOMAINS)
-		return domain + KMALLOC_PARTITION_START + token.v % KMALLOC_DOMAIN_LAYOUTS;
+		return domain + KMALLOC_PARTITION_START + layout;
 #else
 		return KMALLOC_NORMAL;
 #endif
