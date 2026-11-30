@@ -66,6 +66,9 @@ enum _slab_flag_bits {
 #endif
 #endif
 	_SLAB_NO_SHEAVES,
+#ifdef CONFIG_SLAB_KMALLOC_BOUNDS
+	_SLAB_STORE_REQUEST_SIZE,
+#endif
 	_SLAB_FLAGS_LAST_BIT
 };
 
@@ -190,6 +193,13 @@ enum _slab_flag_bits {
  *   maintainers, and not used together with CONFIG_SLUB_TINY
  */
 #define SLAB_NO_MERGE		__SLAB_FLAG_BIT(_SLAB_NO_MERGE)
+
+/* Save and check the requested extent for a private kmalloc bucket. */
+#ifdef CONFIG_SLAB_KMALLOC_BOUNDS
+#define SLAB_STORE_REQUEST_SIZE	__SLAB_FLAG_BIT(_SLAB_STORE_REQUEST_SIZE)
+#else
+#define SLAB_STORE_REQUEST_SIZE	__SLAB_FLAG_UNUSED
+#endif
 
 /* Fault injection mark */
 #ifdef CONFIG_FAILSLAB
@@ -522,7 +532,28 @@ extern unsigned long random_kmalloc_seed;
 #else /* !__CHECKER__ */
 #define __kmalloc_token(...) ((kmalloc_token_t){ .v = __builtin_infer_alloc_token(__VA_ARGS__) })
 #endif /* __CHECKER__ */
-#endif /* CONFIG_KMALLOC_PARTITION_TYPED */
+#elif defined(CONFIG_KMALLOC_PARTITION_DOMAINS)
+enum kmalloc_domain {
+	KMALLOC_DOMAIN_CORE,
+	KMALLOC_DOMAIN_NET,
+	KMALLOC_DOMAIN_DRIVER,
+	NR_KMALLOC_DOMAINS,
+};
+
+#define KMALLOC_DOMAIN_LAYOUTS	4
+#ifndef KMALLOC_DOMAIN
+#define KMALLOC_DOMAIN		KMALLOC_DOMAIN_CORE
+#endif
+#ifdef __CHECKER__
+#define __kmalloc_layout(...)	0
+#else
+#define __kmalloc_layout(...)	__builtin_infer_alloc_token(__VA_ARGS__)
+#endif
+#define __kmalloc_domain_token(domain, ...) \
+	((kmalloc_token_t){ .v = (domain) * KMALLOC_DOMAIN_LAYOUTS + \
+				__kmalloc_layout(__VA_ARGS__) })
+#define __kmalloc_token(...) __kmalloc_domain_token(KMALLOC_DOMAIN, __VA_ARGS__)
+#endif
 #define DECL_TOKEN_PARAM(_token)	, kmalloc_token_t (_token)
 #define _PASS_TOKEN_PARAM(_token)	, (_token)
 #define PASS_TOKEN_PARAM(_token)	(_token)
@@ -694,7 +725,9 @@ static inline unsigned int arch_slab_minalign(void)
 #define SLAB_OBJ_MIN_SIZE      (KMALLOC_MIN_SIZE < 16 ? \
                                (KMALLOC_MIN_SIZE) : 16)
 
-#ifdef CONFIG_KMALLOC_PARTITION_CACHES
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+#define KMALLOC_PARTITION_CACHES_NR	3
+#elif defined(CONFIG_KMALLOC_PARTITION_CACHES)
 #define KMALLOC_PARTITION_CACHES_NR	15 // # of cache copies
 #else
 #define KMALLOC_PARTITION_CACHES_NR	0
@@ -735,11 +768,20 @@ enum kmalloc_cache_type {
 #ifdef CONFIG_SLAB_OBJ_EXT
 	KMALLOC_NO_OBJ_EXT,
 #endif
-	NR_KMALLOC_TYPES
+	NR_KMALLOC_CORE_TYPES,
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	NR_KMALLOC_TYPES = NR_KMALLOC_CORE_TYPES * NR_KMALLOC_DOMAINS,
+#else
+	NR_KMALLOC_TYPES = NR_KMALLOC_CORE_TYPES,
+#endif
 };
 
 typedef struct kmem_buckets {
 	struct kmem_cache *caches[KMALLOC_SHIFT_HIGH + 1];
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	kmalloc_token_t domain_token;
+	bool use_domain;
+#endif
 } kmem_buckets;
 
 extern struct kmem_cache *kmalloc_caches[NR_KMALLOC_TYPES][KMALLOC_SHIFT_HIGH + 1];
@@ -752,8 +794,19 @@ extern struct kmem_cache *kmalloc_caches[NR_KMALLOC_TYPES][KMALLOC_SHIFT_HIGH + 
 	(IS_ENABLED(CONFIG_ZONE_DMA)   ? __GFP_DMA : 0) |	\
 	(IS_ENABLED(CONFIG_MEMCG) ? __GFP_ACCOUNT : 0))
 
+static __always_inline unsigned int kmalloc_domain_offset(kmalloc_token_t token)
+{
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	return token.v / KMALLOC_DOMAIN_LAYOUTS * NR_KMALLOC_CORE_TYPES;
+#else
+	return 0;
+#endif
+}
+
 static __always_inline enum kmalloc_cache_type kmalloc_type(gfp_t flags, kmalloc_token_t token)
 {
+	unsigned int domain = kmalloc_domain_offset(token);
+
 	/*
 	 * The most common case is KMALLOC_NORMAL, so test for it
 	 * with a single branch for all the relevant flags.
@@ -765,6 +818,8 @@ static __always_inline enum kmalloc_cache_type kmalloc_type(gfp_t flags, kmalloc
 							 ilog2(KMALLOC_PARTITION_CACHES_NR + 1));
 #elif defined(CONFIG_KMALLOC_PARTITION_TYPED)
 		return KMALLOC_PARTITION_START + token.v;
+#elif defined(CONFIG_KMALLOC_PARTITION_DOMAINS)
+		return domain + KMALLOC_PARTITION_START + token.v % KMALLOC_DOMAIN_LAYOUTS;
 #else
 		return KMALLOC_NORMAL;
 #endif
@@ -777,11 +832,11 @@ static __always_inline enum kmalloc_cache_type kmalloc_type(gfp_t flags, kmalloc
 	 *  3) __GFP_ACCOUNT
 	 */
 	if (IS_ENABLED(CONFIG_ZONE_DMA) && (flags & __GFP_DMA))
-		return KMALLOC_DMA;
+		return domain + KMALLOC_DMA;
 	if (!IS_ENABLED(CONFIG_MEMCG) || (flags & __GFP_RECLAIMABLE))
-		return KMALLOC_RECLAIM;
+		return domain + KMALLOC_RECLAIM;
 	else
-		return KMALLOC_CGROUP;
+		return domain + KMALLOC_CGROUP;
 }
 
 /*
@@ -986,8 +1041,11 @@ static __always_inline __alloc_size(1) void *_kmalloc_noprof(size_t size, gfp_t 
 	if (__builtin_constant_p(size) && size) {
 		unsigned int index;
 
-		if (size > KMALLOC_MAX_CACHE_SIZE)
+		if (size > KMALLOC_MAX_CACHE_SIZE) {
+			if (IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS))
+				return __kmalloc_noprof(PASS_TOKEN_PARAMS(size, token), flags);
 			return __kmalloc_large_noprof(size, flags);
+		}
 
 		index = kmalloc_index(size);
 		return __kmalloc_cache_noprof(
@@ -997,6 +1055,15 @@ static __always_inline __alloc_size(1) void *_kmalloc_noprof(size_t size, gfp_t 
 	return __kmalloc_noprof(PASS_TOKEN_PARAMS(size, token), flags);
 }
 #define kmalloc_noprof(...)			_kmalloc_noprof(__VA_ARGS__, __kmalloc_token(__VA_ARGS__))
+
+/* Network-owned objects allocated by inline helpers or device drivers. */
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+#define kmalloc_net(size, flags) \
+	alloc_hooks(_kmalloc_noprof(size, flags, \
+			__kmalloc_domain_token(KMALLOC_DOMAIN_NET, size, flags)))
+#else
+#define kmalloc_net(size, flags) kmalloc(size, flags)
+#endif
 #if 0 /* kernel-doc */
 /**
  * kmalloc - allocate kernel memory
@@ -1191,8 +1258,12 @@ static __always_inline __alloc_size(1) void *_kmalloc_node_noprof(size_t size, g
 	if (__builtin_constant_p(size) && size) {
 		unsigned int index;
 
-		if (size > KMALLOC_MAX_CACHE_SIZE)
+		if (size > KMALLOC_MAX_CACHE_SIZE) {
+			if (IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS))
+				return __kmalloc_node_noprof(PASS_KMALLOC_PARAMS(size, NULL, token),
+							    flags, node);
 			return __kmalloc_large_node_noprof(size, flags, node);
+		}
 
 		index = kmalloc_index(size);
 		return __kmalloc_cache_node_noprof(

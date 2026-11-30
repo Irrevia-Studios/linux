@@ -49,7 +49,7 @@ struct kmem_cache *kmem_cache __ro_after_init;
  */
 #define SLAB_NEVER_MERGE (SLAB_DEBUG_FLAGS | SLAB_TYPESAFE_BY_RCU | \
 		SLAB_NOLEAKTRACE | SLAB_FAILSLAB | SLAB_NO_MERGE | \
-		SLAB_OBJ_EXT_IN_OBJ | \
+		SLAB_OBJ_EXT_IN_OBJ | SLAB_STORE_REQUEST_SIZE | \
 		(IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) ? SLAB_KMALLOC : 0))
 
 #define SLAB_MERGE_SAME (SLAB_RECLAIM_ACCOUNT | SLAB_CACHE_DMA | \
@@ -156,6 +156,7 @@ static unsigned int calculate_alignment(slab_flags_t flags,
 int slab_unmergeable(struct kmem_cache *s)
 {
 	if (slab_nomerge || IS_ENABLED(CONFIG_SLAB_CANARIES) ||
+	    IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS) ||
 	    (s->flags & SLAB_NEVER_MERGE))
 		return 1;
 
@@ -178,7 +179,8 @@ int slab_unmergeable(struct kmem_cache *s)
 
 bool slab_args_unmergeable(struct kmem_cache_args *args, slab_flags_t flags)
 {
-	if (slab_nomerge || IS_ENABLED(CONFIG_SLAB_CANARIES))
+	if (slab_nomerge || IS_ENABLED(CONFIG_SLAB_CANARIES) ||
+	    IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS))
 		return true;
 
 	if (args->ctor)
@@ -457,7 +459,7 @@ kmem_buckets *kmem_buckets_create(const char *name, slab_flags_t flags,
 	if (WARN_ON(!b))
 		return NULL;
 
-	flags |= SLAB_NO_MERGE;
+	flags |= SLAB_NO_MERGE | SLAB_STORE_REQUEST_SIZE;
 
 	for (idx = 0; idx < ARRAY_SIZE(kmalloc_caches[KMALLOC_NORMAL]); idx++) {
 		char *short_size, *cache_name;
@@ -763,6 +765,12 @@ struct kmem_cache *kmalloc_caches[NR_KMALLOC_TYPES][KMALLOC_SHIFT_HIGH + 1] __ro
 { /* initialization for https://llvm.org/pr42570 */ };
 EXPORT_SYMBOL(kmalloc_caches);
 
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+kmem_buckets kmalloc_domain_owners[NR_KMALLOC_DOMAINS * KMALLOC_DOMAIN_LAYOUTS] __ro_after_init;
+
+static_assert(KMALLOC_PARTITION_CACHES_NR + 1 == KMALLOC_DOMAIN_LAYOUTS);
+#endif
+
 #ifdef CONFIG_KMALLOC_PARTITION_RANDOM
 unsigned long random_kmalloc_seed __ro_after_init;
 EXPORT_SYMBOL(random_kmalloc_seed);
@@ -828,61 +836,85 @@ size_t kmalloc_size_roundup(size_t size)
 }
 EXPORT_SYMBOL(kmalloc_size_roundup);
 
+#define KMALLOC_NAME(base, type, prefix, sz) .name[(base) + (type)] = prefix #sz,
+
 #ifdef CONFIG_ZONE_DMA
-#define KMALLOC_DMA_NAME(sz)	.name[KMALLOC_DMA] = "dma-kmalloc-" #sz,
+#define KMALLOC_DMA_NAME(base, p, sz) KMALLOC_NAME(base, KMALLOC_DMA, p "dma-kmalloc-", sz)
 #else
-#define KMALLOC_DMA_NAME(sz)
+#define KMALLOC_DMA_NAME(base, p, sz)
 #endif
 
 #ifdef CONFIG_MEMCG
-#define KMALLOC_CGROUP_NAME(sz)	.name[KMALLOC_CGROUP] = "kmalloc-cg-" #sz,
+#define KMALLOC_CGROUP_NAME(base, p, sz) KMALLOC_NAME(base, KMALLOC_CGROUP, p "kmalloc-cg-", sz)
 #else
-#define KMALLOC_CGROUP_NAME(sz)
+#define KMALLOC_CGROUP_NAME(base, p, sz)
 #endif
 
 #ifndef CONFIG_SLUB_TINY
-#define KMALLOC_RCL_NAME(sz)	.name[KMALLOC_RECLAIM] = "kmalloc-rcl-" #sz,
+#define KMALLOC_RCL_NAME(base, p, sz) KMALLOC_NAME(base, KMALLOC_RECLAIM, p "kmalloc-rcl-", sz)
 #else
-#define KMALLOC_RCL_NAME(sz)
-#endif
-
-#ifdef CONFIG_KMALLOC_PARTITION_CACHES
-#define __KMALLOC_PARTITION_CONCAT(a, b) a ## b
-#define KMALLOC_PARTITION_NAME(N, sz) __KMALLOC_PARTITION_CONCAT(KMA_PART_, N)(sz)
-#define KMA_PART_1(sz)                  .name[KMALLOC_PARTITION_START +  1] = "kmalloc-part-01-" #sz,
-#define KMA_PART_2(sz)  KMA_PART_1(sz)  .name[KMALLOC_PARTITION_START +  2] = "kmalloc-part-02-" #sz,
-#define KMA_PART_3(sz)  KMA_PART_2(sz)  .name[KMALLOC_PARTITION_START +  3] = "kmalloc-part-03-" #sz,
-#define KMA_PART_4(sz)  KMA_PART_3(sz)  .name[KMALLOC_PARTITION_START +  4] = "kmalloc-part-04-" #sz,
-#define KMA_PART_5(sz)  KMA_PART_4(sz)  .name[KMALLOC_PARTITION_START +  5] = "kmalloc-part-05-" #sz,
-#define KMA_PART_6(sz)  KMA_PART_5(sz)  .name[KMALLOC_PARTITION_START +  6] = "kmalloc-part-06-" #sz,
-#define KMA_PART_7(sz)  KMA_PART_6(sz)  .name[KMALLOC_PARTITION_START +  7] = "kmalloc-part-07-" #sz,
-#define KMA_PART_8(sz)  KMA_PART_7(sz)  .name[KMALLOC_PARTITION_START +  8] = "kmalloc-part-08-" #sz,
-#define KMA_PART_9(sz)  KMA_PART_8(sz)  .name[KMALLOC_PARTITION_START +  9] = "kmalloc-part-09-" #sz,
-#define KMA_PART_10(sz) KMA_PART_9(sz)  .name[KMALLOC_PARTITION_START + 10] = "kmalloc-part-10-" #sz,
-#define KMA_PART_11(sz) KMA_PART_10(sz) .name[KMALLOC_PARTITION_START + 11] = "kmalloc-part-11-" #sz,
-#define KMA_PART_12(sz) KMA_PART_11(sz) .name[KMALLOC_PARTITION_START + 12] = "kmalloc-part-12-" #sz,
-#define KMA_PART_13(sz) KMA_PART_12(sz) .name[KMALLOC_PARTITION_START + 13] = "kmalloc-part-13-" #sz,
-#define KMA_PART_14(sz) KMA_PART_13(sz) .name[KMALLOC_PARTITION_START + 14] = "kmalloc-part-14-" #sz,
-#define KMA_PART_15(sz) KMA_PART_14(sz) .name[KMALLOC_PARTITION_START + 15] = "kmalloc-part-15-" #sz,
-#else // CONFIG_KMALLOC_PARTITION_CACHES
-#define KMALLOC_PARTITION_NAME(N, sz)
+#define KMALLOC_RCL_NAME(base, p, sz)
 #endif
 
 #ifdef CONFIG_SLAB_OBJ_EXT
-#define KMALLOC_NO_OBJ_EXT_NAME(sz) .name[KMALLOC_NO_OBJ_EXT] = "kmalloc-no-objext-" #sz,
+#define KMALLOC_NO_OBJ_EXT_NAME(base, p, sz) \
+	KMALLOC_NAME(base, KMALLOC_NO_OBJ_EXT, p "kmalloc-no-objext-", sz)
 #else
-#define KMALLOC_NO_OBJ_EXT_NAME(sz)
+#define KMALLOC_NO_OBJ_EXT_NAME(base, p, sz)
 #endif
 
-#define INIT_KMALLOC_INFO(__size, __short_size)			\
-{								\
-	.name[KMALLOC_NORMAL]  = "kmalloc-" #__short_size,	\
-	KMALLOC_RCL_NAME(__short_size)				\
-	KMALLOC_CGROUP_NAME(__short_size)			\
-	KMALLOC_DMA_NAME(__short_size)				\
-	KMALLOC_PARTITION_NAME(KMALLOC_PARTITION_CACHES_NR, __short_size)	\
-	KMALLOC_NO_OBJ_EXT_NAME(__short_size)			\
-	.size = __size,						\
+#define KMALLOC_PART_NAME(base, n, p, label, sz) \
+	KMALLOC_NAME(base, KMALLOC_PARTITION_START + (n), p "kmalloc-part-" label "-", sz)
+
+#ifdef CONFIG_KMALLOC_PARTITION_CACHES
+#define KMALLOC_PART_NAMES(base, p, sz)			\
+	KMALLOC_PART_NAME(base, 1, p, "01", sz)		\
+	KMALLOC_PART_NAME(base, 2, p, "02", sz)		\
+	KMALLOC_PART_NAME(base, 3, p, "03", sz)
+#else
+#define KMALLOC_PART_NAMES(base, p, sz)
+#endif
+
+#if KMALLOC_PARTITION_CACHES_NR == 15
+#define KMALLOC_EXTRA_PART_NAMES(sz)			\
+	KMALLOC_PART_NAME(0, 4, "", "04", sz)		\
+	KMALLOC_PART_NAME(0, 5, "", "05", sz)		\
+	KMALLOC_PART_NAME(0, 6, "", "06", sz)		\
+	KMALLOC_PART_NAME(0, 7, "", "07", sz)		\
+	KMALLOC_PART_NAME(0, 8, "", "08", sz)		\
+	KMALLOC_PART_NAME(0, 9, "", "09", sz)		\
+	KMALLOC_PART_NAME(0, 10, "", "10", sz)		\
+	KMALLOC_PART_NAME(0, 11, "", "11", sz)		\
+	KMALLOC_PART_NAME(0, 12, "", "12", sz)		\
+	KMALLOC_PART_NAME(0, 13, "", "13", sz)		\
+	KMALLOC_PART_NAME(0, 14, "", "14", sz)		\
+	KMALLOC_PART_NAME(0, 15, "", "15", sz)
+#else
+#define KMALLOC_EXTRA_PART_NAMES(sz)
+#endif
+
+#define KMALLOC_DOMAIN_NAMES(base, p, sz)		\
+	KMALLOC_NAME(base, KMALLOC_NORMAL, p "kmalloc-", sz) \
+	KMALLOC_RCL_NAME(base, p, sz)			\
+	KMALLOC_CGROUP_NAME(base, p, sz)			\
+	KMALLOC_DMA_NAME(base, p, sz)			\
+	KMALLOC_PART_NAMES(base, p, sz)			\
+	KMALLOC_NO_OBJ_EXT_NAME(base, p, sz)
+
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+#define KMALLOC_SUBSYSTEM_NAMES(sz)						\
+	KMALLOC_DOMAIN_NAMES(KMALLOC_DOMAIN_NET * NR_KMALLOC_CORE_TYPES, "net-", sz)	\
+	KMALLOC_DOMAIN_NAMES(KMALLOC_DOMAIN_DRIVER * NR_KMALLOC_CORE_TYPES, "driver-", sz)
+#else
+#define KMALLOC_SUBSYSTEM_NAMES(sz)
+#endif
+
+#define INIT_KMALLOC_INFO(__size, __short_size)		\
+{							\
+	KMALLOC_DOMAIN_NAMES(0, "", __short_size)		\
+	KMALLOC_EXTRA_PART_NAMES(__short_size)		\
+	KMALLOC_SUBSYSTEM_NAMES(__short_size)		\
+	.size = __size,					\
 }
 
 /*
@@ -976,31 +1008,33 @@ static unsigned int __kmalloc_minalign(void)
 static void __init
 new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 {
+	enum kmalloc_cache_type base = type % NR_KMALLOC_CORE_TYPES;
+	enum kmalloc_cache_type normal = type - base;
 	slab_flags_t flags = 0;
 	unsigned int minalign = __kmalloc_minalign();
 	unsigned int aligned_size = kmalloc_info[idx].size;
 	int aligned_idx = idx;
 
-	if ((KMALLOC_RECLAIM != KMALLOC_NORMAL) && (type == KMALLOC_RECLAIM)) {
+	if (!IS_ENABLED(CONFIG_SLUB_TINY) && base == KMALLOC_RECLAIM) {
 		flags |= SLAB_RECLAIM_ACCOUNT;
-	} else if (IS_ENABLED(CONFIG_MEMCG) && (type == KMALLOC_CGROUP)) {
+	} else if (IS_ENABLED(CONFIG_MEMCG) && base == KMALLOC_CGROUP) {
 		if (mem_cgroup_kmem_disabled()) {
-			kmalloc_caches[type][idx] = kmalloc_caches[KMALLOC_NORMAL][idx];
+			kmalloc_caches[type][idx] = kmalloc_caches[normal][idx];
 			return;
 		}
 		flags |= SLAB_ACCOUNT;
-	} else if (IS_ENABLED(CONFIG_SLAB_OBJ_EXT) && type == KMALLOC_NO_OBJ_EXT) {
+	} else if (IS_ENABLED(CONFIG_SLAB_OBJ_EXT) && base == KMALLOC_NO_OBJ_EXT) {
 		if (!need_kmalloc_no_objext()) {
-			kmalloc_caches[type][idx] = kmalloc_caches[KMALLOC_NORMAL][idx];
+			kmalloc_caches[type][idx] = kmalloc_caches[normal][idx];
 			return;
 		}
 		flags |= SLAB_NO_OBJ_EXT | SLAB_NO_MERGE;
-	} else if (IS_ENABLED(CONFIG_ZONE_DMA) && (type == KMALLOC_DMA)) {
+	} else if (IS_ENABLED(CONFIG_ZONE_DMA) && base == KMALLOC_DMA) {
 		flags |= SLAB_CACHE_DMA;
 	}
 
 #ifdef CONFIG_KMALLOC_PARTITION_CACHES
-	if (type >= KMALLOC_PARTITION_START && type <= KMALLOC_PARTITION_END)
+	if (base >= KMALLOC_PARTITION_START && base <= KMALLOC_PARTITION_END)
 		flags |= SLAB_NO_MERGE;
 #endif
 
@@ -1014,7 +1048,7 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 	 * KMALLOC_NO_OBJ_EXT cache.
 	 */
 	if (!mem_cgroup_kmem_disabled()) {
-		if (type == KMALLOC_NORMAL && KMALLOC_RECLAIM != KMALLOC_NORMAL)
+		if (base == KMALLOC_NORMAL && KMALLOC_RECLAIM != KMALLOC_NORMAL)
 			flags |= SLAB_NO_MERGE;
 		else if (!(flags & SLAB_NO_OBJ_EXT))
 			flags |= SLAB_MAY_ACCOUNT;
@@ -1025,10 +1059,21 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 		aligned_idx = __kmalloc_index(aligned_size, false);
 	}
 
-	if (!kmalloc_caches[type][aligned_idx])
-		kmalloc_caches[type][aligned_idx] = create_kmalloc_cache(
-					kmalloc_info[aligned_idx].name[type],
-					aligned_size, flags);
+	if (!kmalloc_caches[type][aligned_idx]) {
+		struct kmem_cache *s = create_kmalloc_cache(kmalloc_info[aligned_idx].name[type],
+							  aligned_size, flags);
+
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+		kmalloc_token_t token = {
+			.v = normal / NR_KMALLOC_CORE_TYPES * KMALLOC_DOMAIN_LAYOUTS,
+		};
+
+		if (base <= KMALLOC_PARTITION_END)
+			token.v += base - KMALLOC_PARTITION_START;
+		s->kmalloc_buckets = kmalloc_domain_owner(token);
+#endif
+		kmalloc_caches[type][aligned_idx] = s;
+	}
 	if (idx != aligned_idx)
 		kmalloc_caches[type][idx] = kmalloc_caches[type][aligned_idx];
 }
@@ -1042,6 +1087,13 @@ void __init create_kmalloc_caches(void)
 {
 	int i;
 	enum kmalloc_cache_type type;
+
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	for (i = 0; i < ARRAY_SIZE(kmalloc_domain_owners); i++) {
+		kmalloc_domain_owners[i].domain_token.v = i;
+		kmalloc_domain_owners[i].use_domain = true;
+	}
+#endif
 
 	/*
 	 * Including KMALLOC_CGROUP if CONFIG_MEMCG defined

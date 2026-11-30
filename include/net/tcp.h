@@ -2790,7 +2790,7 @@ static inline struct ip_options_rcu *tcp_v4_save_options(struct net *net,
 	if (opt->optlen) {
 		int opt_size = sizeof(*dopt) + opt->optlen;
 
-		dopt = kmalloc(opt_size, GFP_ATOMIC);
+		dopt = kmalloc_net(opt_size, GFP_ATOMIC);
 		if (dopt && __ip_options_echo(net, &dopt->opt, skb, opt)) {
 			kfree(dopt);
 			dopt = NULL;

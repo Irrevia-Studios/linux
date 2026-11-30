@@ -405,6 +405,19 @@ void create_kmalloc_caches(void);
 
 extern u8 kmalloc_size_index[24];
 
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+extern kmem_buckets kmalloc_domain_owners[NR_KMALLOC_DOMAINS * KMALLOC_DOMAIN_LAYOUTS];
+#endif
+
+static inline kmem_buckets *kmalloc_domain_owner(kmalloc_token_t token)
+{
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	return &kmalloc_domain_owners[token.v];
+#else
+	return NULL;
+#endif
+}
+
 static inline unsigned int size_index_elem(unsigned int bytes)
 {
 	return (bytes - 1) / 8;
@@ -421,11 +434,18 @@ static inline struct kmem_cache *
 kmalloc_slab(size_t size, kmem_buckets *b, gfp_t flags, kmalloc_token_t token,
 	     unsigned int alloc_flags)
 {
+	enum kmalloc_cache_type type;
 	unsigned int index;
-	enum kmalloc_cache_type type = kmalloc_type(flags, token);
 
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	if (b && b->use_domain) {
+		token = b->domain_token;
+		b = NULL;
+	}
+#endif
+	type = kmalloc_type(flags, token);
 	if (alloc_flags & SLAB_ALLOC_NO_OBJ_EXT)
-		type = KMALLOC_NO_OBJ_EXT;
+		type = kmalloc_domain_offset(token) + KMALLOC_NO_OBJ_EXT;
 
 	if (size <= 192)
 		index = kmalloc_size_index[size_index_elem(size)];
@@ -474,7 +494,8 @@ void flush_rcu_sheaves_on_cache(struct kmem_cache *s);
 			 SLAB_TYPESAFE_BY_RCU | SLAB_DEBUG_OBJECTS | \
 			 SLAB_NOLEAKTRACE | SLAB_RECLAIM_ACCOUNT | \
 			 SLAB_TEMPORARY | SLAB_ACCOUNT | \
-			 SLAB_NO_USER_FLAGS | SLAB_KMALLOC | SLAB_NO_MERGE)
+			 SLAB_NO_USER_FLAGS | SLAB_KMALLOC | SLAB_NO_MERGE | \
+			 SLAB_STORE_REQUEST_SIZE)
 
 #define SLAB_DEBUG_FLAGS (SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER | \
 			  SLAB_TRACE | SLAB_CONSISTENCY_CHECKS)

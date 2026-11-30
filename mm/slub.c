@@ -855,11 +855,17 @@ static inline bool slab_update_freelist(struct kmem_cache *s, struct slab *slab,
 	return false;
 }
 
+static inline bool slab_checks_request_size(struct kmem_cache *s)
+{
+	return IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) &&
+	       (s->flags & (SLAB_KMALLOC | SLAB_STORE_REQUEST_SIZE));
+}
+
 static inline bool slab_tracks_orig_size(struct kmem_cache *s)
 {
-	return (s->flags & SLAB_KMALLOC) &&
-	       (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) ||
-		(IS_ENABLED(CONFIG_SLUB_DEBUG) && (s->flags & SLAB_STORE_USER)));
+	return slab_checks_request_size(s) ||
+	       (IS_ENABLED(CONFIG_SLUB_DEBUG) &&
+		(s->flags & SLAB_KMALLOC) && (s->flags & SLAB_STORE_USER));
 }
 
 static inline unsigned int orig_size_offset(struct kmem_cache *s)
@@ -4759,8 +4765,7 @@ bool slab_post_alloc_hook(struct kmem_cache *s, gfp_t flags, size_t size,
 			  void **p, const struct slab_alloc_context *ac)
 {
 	bool init = slab_want_init_on_alloc(flags, s);
-	bool track_size = IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) &&
-			  (s->flags & SLAB_KMALLOC) && !slub_debug_orig_size(s);
+	bool track_size = slab_checks_request_size(s) && !slub_debug_orig_size(s);
 	unsigned int zero_size = s->object_size;
 	gfp_t init_flags = flags & gfp_allowed_mask;
 	bool kasan_init = false;
@@ -5604,6 +5609,8 @@ void *__do_kmalloc_node(kmem_buckets *b, gfp_t flags, int node,
 	void *ret;
 
 	if (unlikely(size > KMALLOC_MAX_CACHE_SIZE)) {
+		if (!b)
+			b = kmalloc_domain_owner(token);
 		if (b)
 			ret = ___kmalloc_large_node(size, flags, node, b);
 		else
@@ -7395,6 +7402,9 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 		return NULL;
 	}
 
+	if (!buckets)
+		buckets = kmalloc_domain_owner(PASS_TOKEN_PARAM(token));
+
 	/* NOMMU vmalloc retries kmalloc with these flags. Preserve its owner. */
 	if (!IS_ENABLED(CONFIG_MMU) && buckets)
 		return __do_kmalloc_node(buckets, (flags | __GFP_COMP) & ~__GFP_HIGHMEM,
@@ -8734,8 +8744,7 @@ void __check_heap_object(const void *ptr, unsigned long n,
 
 	/* Find object and usable object size. */
 	s = slab->slab_cache;
-	check_requested = IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) &&
-			  (s->flags & SLAB_KMALLOC);
+	check_requested = slab_checks_request_size(s);
 
 	/* Reject impossible pointers. */
 	if (ptr < slab_address(slab))

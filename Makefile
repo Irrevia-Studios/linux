@@ -1014,6 +1014,11 @@ ifdef CONFIG_KMALLOC_PARTITION_TYPED
 KBUILD_CFLAGS	+= -falloc-token-max=16
 endif
 
+ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+# KMALLOC_DOMAIN_LAYOUTS in include/linux/slab.h
+KBUILD_CFLAGS	+= -falloc-token-max=4
+endif
+
 ifdef CONFIG_CC_IS_CLANG
 ifdef CONFIG_CC_HAS_COUNTED_BY_PTR
 KBUILD_CFLAGS	+= -fexperimental-late-parse-attributes
