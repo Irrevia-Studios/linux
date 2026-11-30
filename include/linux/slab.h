@@ -66,6 +66,9 @@ enum _slab_flag_bits {
 #endif
 #endif
 	_SLAB_NO_SHEAVES,
+#ifdef CONFIG_SLAB_KMALLOC_BOUNDS
+	_SLAB_STORE_REQUEST_SIZE,
+#endif
 	_SLAB_FLAGS_LAST_BIT
 };
 
@@ -190,6 +193,13 @@ enum _slab_flag_bits {
  *   maintainers, and not used together with CONFIG_SLUB_TINY
  */
 #define SLAB_NO_MERGE		__SLAB_FLAG_BIT(_SLAB_NO_MERGE)
+
+/* Save and check the requested extent for a private kmalloc bucket. */
+#ifdef CONFIG_SLAB_KMALLOC_BOUNDS
+#define SLAB_STORE_REQUEST_SIZE	__SLAB_FLAG_BIT(_SLAB_STORE_REQUEST_SIZE)
+#else
+#define SLAB_STORE_REQUEST_SIZE	__SLAB_FLAG_UNUSED
+#endif
 
 /* Fault injection mark */
 #ifdef CONFIG_FAILSLAB

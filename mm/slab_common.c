@@ -49,7 +49,7 @@ struct kmem_cache *kmem_cache __ro_after_init;
  */
 #define SLAB_NEVER_MERGE (SLAB_DEBUG_FLAGS | SLAB_TYPESAFE_BY_RCU | \
 		SLAB_NOLEAKTRACE | SLAB_FAILSLAB | SLAB_NO_MERGE | \
-		SLAB_OBJ_EXT_IN_OBJ | \
+		SLAB_OBJ_EXT_IN_OBJ | SLAB_STORE_REQUEST_SIZE | \
 		(IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) ? SLAB_KMALLOC : 0))
 
 #define SLAB_MERGE_SAME (SLAB_RECLAIM_ACCOUNT | SLAB_CACHE_DMA | \
@@ -459,7 +459,7 @@ kmem_buckets *kmem_buckets_create(const char *name, slab_flags_t flags,
 	if (WARN_ON(!b))
 		return NULL;
 
-	flags |= SLAB_NO_MERGE;
+	flags |= SLAB_NO_MERGE | SLAB_STORE_REQUEST_SIZE;
 
 	for (idx = 0; idx < ARRAY_SIZE(kmalloc_caches[KMALLOC_NORMAL]); idx++) {
 		char *short_size, *cache_name;
