@@ -6473,9 +6473,6 @@ static __always_inline bool slab_object_is_start(struct kmem_cache *s,
 	unsigned long offset;
 	void *base;
 
-	if (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED))
-		return true;
-
 	object = kasan_reset_tag(object);
 	if (unlikely(is_kfence_address(object)))
 		return object == kfence_object_start(object);
@@ -6502,7 +6499,8 @@ static __always_inline bool slab_free_valid_object(struct kmem_cache *s,
 						    struct slab *slab,
 						    void *object)
 {
-	if (likely(slab_object_is_start(s, slab, object)))
+	if (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) ||
+	    likely(slab_object_is_start(s, slab, object)))
 		return true;
 
 	warn_free_bad_object(s, object);
@@ -7020,38 +7018,76 @@ void kfree_nolock(const void *object)
 }
 EXPORT_SYMBOL_GPL(kfree_nolock);
 
-static __always_inline __realloc_size(2) void *
-__do_krealloc(const void *p, size_t new_size, unsigned long align, gfp_t flags, int nid, kmalloc_token_t token)
+struct kmalloc_resize_info {
+	struct kmem_cache *cache;
+	size_t capacity;
+	size_t requested;
+};
+
+static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *info)
 {
-	void *ret;
-	size_t ks = 0;
-	int orig_size = 0;
-	struct kmem_cache *s = NULL;
+	struct page *page;
+	struct slab *slab;
 
 	if (unlikely(ZERO_OR_NULL_PTR(p)))
-		goto alloc_new;
+		return true;
 
-	/* Check for double-free. */
 	if (!kasan_check_byte(p))
-		return NULL;
+		return false;
 
 	if (is_kfence_address(p)) {
-		ks = orig_size = kfence_ksize(p);
-	} else {
-		struct page *page = virt_to_page(p);
-		struct slab *slab = page_slab(page);
-
-		if (!slab) {
-			/* Big kmalloc object */
-			ks = page_size(page);
-			WARN_ON(ks <= KMALLOC_MAX_CACHE_SIZE);
-			WARN_ON(p != page_address(page));
-		} else {
-			s = slab->slab_cache;
-			orig_size = get_orig_size(s, (void *)p);
-			ks = s->object_size;
-		}
+		if (WARN_ON_ONCE(kfence_object_start(p) != p))
+			return false;
+		info->requested = info->capacity = kfence_ksize(p);
+		return info->capacity != 0;
 	}
+
+	if (WARN_ON_ONCE(!virt_addr_valid(kasan_reset_tag(p))))
+		return false;
+
+	page = virt_to_page(p);
+	slab = page_slab(page);
+	if (!slab) {
+		if (WARN_ON_ONCE(!PageLargeKmalloc(page) ||
+				 kasan_reset_tag(p) != page_address(page) ||
+				 !compound_order(page)))
+			return false;
+		info->requested = info->capacity = large_kmalloc_size(page);
+		return true;
+	}
+
+	info->cache = slab->slab_cache;
+	if (WARN_ON_ONCE(!slab_object_is_start(info->cache, slab, p)))
+		return false;
+
+	info->capacity = info->cache->object_size;
+	info->requested = get_orig_size(info->cache, (void *)p);
+	return !WARN_ON_ONCE(!info->requested ||
+			     info->requested > info->capacity);
+}
+
+static void copy_kmalloc_for_resize(void *dst, const void *src, size_t new_size,
+				    size_t old_size)
+{
+	if (!old_size)
+		return;
+
+	kasan_disable_current();
+	memcpy(dst, kasan_reset_tag(src), min(new_size, old_size));
+	kasan_enable_current();
+}
+
+static __always_inline __realloc_size(2) void *
+__do_krealloc(const void *p, size_t new_size, unsigned long align, gfp_t flags,
+	      int nid, kmalloc_token_t token, const struct kmalloc_resize_info *info)
+{
+	struct kmem_cache *s = info->cache;
+	size_t ks = info->capacity;
+	size_t orig_size = info->requested;
+	void *ret;
+
+	if (unlikely(!ks))
+		goto alloc_new;
 
 	/*
 	 * If reallocation is not necessary (e. g. the new size is less
@@ -7094,12 +7130,12 @@ __do_krealloc(const void *p, size_t new_size, unsigned long align, gfp_t flags, 
 
 alloc_new:
 	ret = __kmalloc_node_track_caller_noprof(PASS_KMALLOC_PARAMS(new_size, NULL, token), flags, nid, _RET_IP_);
-	if (ret && p) {
-		/* Disable KASAN checks as the object's redzone is accessed. */
-		kasan_disable_current();
-		memcpy(ret, kasan_reset_tag(p), min(new_size, (size_t)(orig_size ?: ks)));
-		kasan_enable_current();
+	if (ret && !IS_ALIGNED((unsigned long)ret, align)) {
+		kfree(ret);
+		return NULL;
 	}
+	if (ret)
+		copy_kmalloc_for_resize(ret, p, new_size, orig_size);
 
 	return ret;
 }
@@ -7107,14 +7143,18 @@ alloc_new:
 void *krealloc_node_align_noprof(const void *p, DECL_TOKEN_PARAMS(new_size, token), unsigned long align,
 				 gfp_t flags, int nid)
 {
+	struct kmalloc_resize_info info = {};
 	void *ret;
 
 	if (unlikely(!new_size)) {
 		kfree(p);
 		return ZERO_SIZE_PTR;
 	}
+	if (WARN_ON_ONCE(!is_power_of_2(align)) || !get_kmalloc_resize_info(p, &info))
+		return NULL;
 
-	ret = __do_krealloc(p, new_size, align, flags, nid, PASS_TOKEN_PARAM(token));
+	ret = __do_krealloc(p, new_size, align, flags, nid,
+			    PASS_TOKEN_PARAM(token), &info);
 	if (ret && kasan_reset_tag(p) != kasan_reset_tag(ret))
 		kfree(p);
 
@@ -7259,27 +7299,34 @@ EXPORT_SYMBOL(kvfree_sensitive);
 void *kvrealloc_node_align_noprof(const void *p, DECL_TOKEN_PARAMS(size, token), unsigned long align,
 				  gfp_t flags, int nid)
 {
+	struct kmalloc_resize_info info = {};
 	void *n;
 
 	if (is_vmalloc_addr(p))
 		return vrealloc_node_align_noprof(p, size, align, flags, nid);
 
-	n = krealloc_node_align_noprof(p, PASS_TOKEN_PARAMS(size, token), align, kmalloc_gfp_adjust(flags, size), nid);
+	if (unlikely(!size)) {
+		kfree(p);
+		return ZERO_SIZE_PTR;
+	}
+	if (WARN_ON_ONCE(!is_power_of_2(align)) || !get_kmalloc_resize_info(p, &info))
+		return NULL;
+
+	n = __do_krealloc(p, size, align, kmalloc_gfp_adjust(flags, size), nid,
+			  PASS_TOKEN_PARAM(token), &info);
 	if (!n) {
 		/* We failed to krealloc(), fall back to kvmalloc(). */
 		n = __kvmalloc_node_noprof(PASS_KMALLOC_PARAMS(size, NULL, token), align, flags, nid);
 		if (!n)
 			return NULL;
-
-		if (p) {
-			/* We already know that `p` is not a vmalloc address. */
-			kasan_disable_current();
-			memcpy(n, kasan_reset_tag(p), min(size, ksize(p)));
-			kasan_enable_current();
-
-			kfree(p);
+		if (!IS_ALIGNED((unsigned long)n, align)) {
+			kvfree(n);
+			return NULL;
 		}
+		copy_kmalloc_for_resize(n, p, size, info.requested);
 	}
+	if (kasan_reset_tag(p) != kasan_reset_tag(n))
+		kfree(p);
 
 	return n;
 }
@@ -7357,7 +7404,8 @@ int build_detached_freelist(struct kmem_cache *s, size_t size,
 		object = p[--size];
 		/* df->slab is always set at this point */
 		if (df->slab == virt_to_slab(object) &&
-		    slab_object_is_start(df->s, df->slab, object)) {
+		    (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) ||
+		     slab_object_is_start(df->s, df->slab, object))) {
 			/* Opportunity build freelist */
 			set_freepointer(df->s, object, df->freelist);
 			df->freelist = object;
