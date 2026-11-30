@@ -5515,7 +5515,8 @@ unsigned int kmem_cache_sheaf_size(struct slab_sheaf *sheaf)
  * directly to the page allocator. We use __GFP_COMP, because we will need to
  * know the allocation order to free the pages properly in kfree.
  */
-static void *___kmalloc_large_node(size_t size, gfp_t flags, int node)
+static void *___kmalloc_large_node(size_t size, gfp_t flags, int node,
+				    kmem_buckets *buckets)
 {
 	struct page *page;
 	void *ptr = NULL;
@@ -5538,6 +5539,8 @@ static void *___kmalloc_large_node(size_t size, gfp_t flags, int node)
 				      PAGE_SIZE << order);
 		if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
 			set_page_private(page, size);
+		if (IS_ENABLED(CONFIG_SLAB_BUCKETS))
+			page->kmalloc_buckets = buckets;
 		__SetPageLargeKmalloc(page);
 	}
 
@@ -5551,7 +5554,7 @@ static void *___kmalloc_large_node(size_t size, gfp_t flags, int node)
 
 void *__kmalloc_large_noprof(size_t size, gfp_t flags)
 {
-	void *ret = ___kmalloc_large_node(size, flags, NUMA_NO_NODE);
+	void *ret = ___kmalloc_large_node(size, flags, NUMA_NO_NODE, NULL);
 
 	trace_kmalloc(_RET_IP_, ret, size, PAGE_SIZE << get_order(size),
 		      flags, NUMA_NO_NODE);
@@ -5561,7 +5564,7 @@ EXPORT_SYMBOL(__kmalloc_large_noprof);
 
 void *__kmalloc_large_node_noprof(size_t size, gfp_t flags, int node)
 {
-	void *ret = ___kmalloc_large_node(size, flags, node);
+	void *ret = ___kmalloc_large_node(size, flags, node, NULL);
 
 	trace_kmalloc(_RET_IP_, ret, size, PAGE_SIZE << get_order(size),
 		      flags, node);
@@ -5578,7 +5581,10 @@ void *__do_kmalloc_node(kmem_buckets *b, gfp_t flags, int node,
 	void *ret;
 
 	if (unlikely(size > KMALLOC_MAX_CACHE_SIZE)) {
-		ret = __kmalloc_large_node_noprof(size, flags, node);
+		if (b)
+			ret = ___kmalloc_large_node(size, flags, node, b);
+		else
+			ret = __kmalloc_large_node_noprof(size, flags, node);
 		trace_kmalloc(ac->caller_addr, ret, size,
 			      PAGE_SIZE << get_order(size), flags, node);
 		return ret;
@@ -6997,6 +7003,8 @@ static void free_large_kmalloc(struct page *page, void *object)
 			      -(PAGE_SIZE << order));
 	if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
 		set_page_private(page, 0);
+	if (IS_ENABLED(CONFIG_SLAB_BUCKETS))
+		page->kmalloc_buckets = NULL;
 	__ClearPageLargeKmalloc(page);
 	free_frozen_pages(page, order);
 }
@@ -7130,6 +7138,7 @@ EXPORT_SYMBOL_GPL(kfree_nolock);
 struct kmalloc_resize_info {
 	struct kmem_cache *cache;
 	struct page *page;
+	kmem_buckets *buckets;
 	size_t capacity;
 	size_t requested;
 };
@@ -7149,6 +7158,11 @@ static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *i
 		if (WARN_ON_ONCE(kfence_object_start(p) != p))
 			return false;
 		info->requested = info->capacity = kfence_ksize(p);
+#ifdef CONFIG_SLAB_BUCKETS
+		slab = virt_to_slab(p);
+		if (slab && slab->slab_cache)
+			info->buckets = slab->slab_cache->kmalloc_buckets;
+#endif
 		return info->capacity != 0;
 	}
 
@@ -7164,6 +7178,8 @@ static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *i
 			return false;
 		info->capacity = large_kmalloc_size(page);
 		info->requested = large_kmalloc_requested_size(page, info->capacity);
+		if (IS_ENABLED(CONFIG_SLAB_BUCKETS))
+			info->buckets = page->kmalloc_buckets;
 		if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
 			info->page = page;
 		return true;
@@ -7174,6 +7190,9 @@ static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *i
 		return false;
 
 	slab_canary_check(info->cache, p, true);
+#ifdef CONFIG_SLAB_BUCKETS
+	info->buckets = info->cache->kmalloc_buckets;
+#endif
 	info->capacity = info->cache->object_size;
 	info->requested = get_orig_size(info->cache, (void *)p);
 	return !WARN_ON_ONCE(!info->requested ||
@@ -7252,7 +7271,8 @@ __do_krealloc(const void *p, size_t new_size, unsigned long align, gfp_t flags,
 	return (void *)p;
 
 alloc_new:
-	ret = __kmalloc_node_track_caller_noprof(PASS_KMALLOC_PARAMS(new_size, NULL, token), flags, nid, _RET_IP_);
+	ret = __kmalloc_node_track_caller_noprof(
+		PASS_KMALLOC_PARAMS(new_size, info->buckets, token), flags, nid, _RET_IP_);
 	if (ret && !IS_ALIGNED((unsigned long)ret, align)) {
 		kfree(ret);
 		return NULL;
@@ -7313,6 +7333,7 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 			     gfp_t flags, int node)
 {
 	unsigned long vm_flags = 0;
+	kmem_buckets *buckets = PASS_BUCKET_PARAM(b);
 	void *ret;
 	const struct slab_alloc_context ac = {
 		.caller_addr = _RET_IP_,
@@ -7324,7 +7345,7 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 	 * It doesn't really make sense to fallback to vmalloc for sub page
 	 * requests
 	 */
-	ret = __do_kmalloc_node(PASS_BUCKET_PARAM(b),
+	ret = __do_kmalloc_node(buckets,
 				kmalloc_gfp_adjust(flags, size),
 				node, PASS_TOKEN_PARAM(token), &ac);
 	if (ret || size <= PAGE_SIZE)
@@ -7343,6 +7364,11 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 		WARN_ON_ONCE(!(flags & __GFP_NOWARN));
 		return NULL;
 	}
+
+	/* NOMMU vmalloc retries kmalloc with these flags. Preserve its owner. */
+	if (!IS_ENABLED(CONFIG_MMU) && buckets)
+		return __do_kmalloc_node(buckets, (flags | __GFP_COMP) & ~__GFP_HIGHMEM,
+					 NUMA_NO_NODE, PASS_TOKEN_PARAM(token), &ac);
 
 	/*
 	 * For non-blocking the VM_ALLOW_HUGE_VMAP is not used
@@ -7363,9 +7389,21 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 	 * about the resulting pointer, and cannot play
 	 * protection games.
 	 */
-	return __vmalloc_node_range_noprof(size, align, VMALLOC_START, VMALLOC_END,
-			flags, PAGE_KERNEL, vm_flags,
-			node, __builtin_return_address(0));
+	ret = __vmalloc_node_range_noprof(size, align, VMALLOC_START, VMALLOC_END,
+					flags, PAGE_KERNEL, vm_flags,
+					node, __builtin_return_address(0));
+#if defined(CONFIG_SLAB_BUCKETS) && defined(CONFIG_MMU)
+	if (ret && buckets) {
+		struct vm_struct *vm = find_vm_area(ret);
+
+		if (WARN_ON_ONCE(!vm)) {
+			vfree(ret);
+			return NULL;
+		}
+		vm->kmalloc_buckets = buckets;
+	}
+#endif
+	return ret;
 }
 EXPORT_SYMBOL(__kvmalloc_node_noprof);
 
@@ -7442,7 +7480,8 @@ void *kvrealloc_node_align_noprof(const void *p, DECL_TOKEN_PARAMS(size, token),
 			  PASS_TOKEN_PARAM(token), &info);
 	if (!n) {
 		/* We failed to krealloc(), fall back to kvmalloc(). */
-		n = __kvmalloc_node_noprof(PASS_KMALLOC_PARAMS(size, NULL, token), align, flags, nid);
+		n = __kvmalloc_node_noprof(PASS_KMALLOC_PARAMS(size, info.buckets, token),
+					   align, flags, nid);
 		if (!n)
 			return NULL;
 		if (!IS_ALIGNED((unsigned long)n, align)) {

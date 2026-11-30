@@ -4460,6 +4460,17 @@ need_realloc:
 	if (!n)
 		return NULL;
 
+#ifdef CONFIG_SLAB_BUCKETS
+	if (vm && vm->kmalloc_buckets) {
+		struct vm_struct *replacement = find_vm_area(n);
+
+		if (WARN_ON_ONCE(!replacement)) {
+			vfree(n);
+			return NULL;
+		}
+		replacement->kmalloc_buckets = vm->kmalloc_buckets;
+	}
+#endif
 	if (p) {
 		memcpy(n, p, min(size, old_size));
 		vfree(p);

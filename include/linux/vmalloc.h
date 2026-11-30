@@ -67,6 +67,9 @@ struct vm_struct {
 	phys_addr_t		phys_addr;
 	const void		*caller;
 	unsigned long		requested_size;
+#ifdef CONFIG_SLAB_BUCKETS
+	struct kmem_buckets	*kmalloc_buckets;
+#endif
 };
 
 struct vmap_area {
