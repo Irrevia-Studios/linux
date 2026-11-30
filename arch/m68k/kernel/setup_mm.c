@@ -117,6 +117,11 @@ static void __init m68k_parse_bootinfo(const struct bi_record *record)
 		const void *data = record->data;
 		uint16_t size = be16_to_cpu(record->size);
 
+		if (size < sizeof(*record)) {
+			pr_warn("bootinfo: invalid record size %u\n", size);
+			break;
+		}
+
 		switch (tag) {
 		case BI_MACHTYPE:
 		case BI_CPUTYPE:
@@ -151,13 +156,21 @@ static void __init m68k_parse_bootinfo(const struct bi_record *record)
 			break;
 
 		case BI_RNG_SEED: {
-			u16 len = be16_to_cpup(data);
-			add_bootloader_randomness(data + 2, len);
+			u16 len;
+
+			if (size < sizeof(*record) + sizeof(len))
+				break;
+			len = be16_to_cpup(data);
+			if (len > size - sizeof(*record) - sizeof(len)) {
+				pr_warn("bootinfo: invalid random seed length %u\n", len);
+				break;
+			}
+			add_bootloader_randomness(data + sizeof(len), len);
 			/*
 			 * Zero the data to preserve forward secrecy, and zero the
 			 * length to prevent kexec from using it.
 			 */
-			memzero_explicit((void *)data, len + 2);
+			memzero_explicit((void *)data, len + sizeof(len));
 			break;
 		}
 

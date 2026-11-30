@@ -68,21 +68,23 @@ efi_status_t efi_random_get_seed(void)
 	static efi_guid_t rng_algo_raw = EFI_RNG_ALGORITHM_RAW;
 	static efi_guid_t rng_table_guid = LINUX_EFI_RANDOM_SEED_TABLE_GUID;
 	struct linux_efi_random_seed *prev_seed, *seed = NULL;
-	int prev_seed_size = 0, seed_size = EFI_RANDOM_SEED_SIZE;
-	unsigned long nv_seed_size = 0, offset = 0;
+	u32 prev_seed_size = 0, rng_seed_size = EFI_RANDOM_SEED_SIZE;
+	unsigned long nv_seed_capacity = 0;
+	size_t seed_size, alloc_size, offset = 0;
 	efi_rng_protocol_t *rng = NULL;
 	efi_status_t status;
 
 	status = efi_bs_call(locate_protocol, &rng_proto, NULL, (void **)&rng);
-	if (status != EFI_SUCCESS)
-		seed_size = 0;
+	if (status != EFI_SUCCESS) {
+		rng = NULL;
+		rng_seed_size = 0;
+	}
 
-	// Call GetVariable() with a zero length buffer to obtain the size
-	get_efi_var(L"RandomSeed", &rng_table_guid, NULL, &nv_seed_size, NULL);
-	if (!seed_size && !nv_seed_size)
+	if (get_efi_var(L"RandomSeed", &rng_table_guid, NULL,
+			&nv_seed_capacity, NULL) != EFI_BUFFER_TOO_SMALL)
+		nv_seed_capacity = 0;
+	if (!rng_seed_size && !nv_seed_capacity)
 		return status;
-
-	seed_size += nv_seed_size;
 
 	/*
 	 * Check whether a seed was provided by a prior boot stage. In that
@@ -92,9 +94,15 @@ efi_status_t efi_random_get_seed(void)
 	 * table got corrupted in memory somehow.
 	 */
 	prev_seed = get_efi_config_table(rng_table_guid);
-	if (prev_seed && prev_seed->size <= 512U) {
+	if (prev_seed && prev_seed->size <= 512U)
 		prev_seed_size = prev_seed->size;
-		seed_size += prev_seed_size;
+
+	seed_size = size_add(size_add(rng_seed_size, nv_seed_capacity),
+			     prev_seed_size);
+	alloc_size = struct_size(seed, bits, seed_size);
+	if (seed_size > U32_MAX || alloc_size == SIZE_MAX) {
+		status = EFI_BAD_BUFFER_SIZE;
+		goto err_warn;
 	}
 
 	/*
@@ -103,8 +111,7 @@ efi_status_t efi_random_get_seed(void)
 	 * beforehand)
 	 */
 	status = efi_bs_call(allocate_pool, EFI_ACPI_RECLAIM_MEMORY,
-			     struct_size(seed, bits, seed_size),
-			     (void **)&seed);
+			     alloc_size, (void **)&seed);
 	if (status != EFI_SUCCESS) {
 		efi_warn("Failed to allocate memory for RNG seed.\n");
 		goto err_warn;
@@ -126,9 +133,13 @@ efi_status_t efi_random_get_seed(void)
 			offset = EFI_RANDOM_SEED_SIZE;
 	}
 
-	if (nv_seed_size) {
+	if (nv_seed_capacity) {
+		unsigned long nv_seed_size = nv_seed_capacity;
+
 		status = get_efi_var(L"RandomSeed", &rng_table_guid, NULL,
 				     &nv_seed_size, seed->bits + offset);
+		if (status == EFI_SUCCESS && nv_seed_size > nv_seed_capacity)
+			status = EFI_BAD_BUFFER_SIZE;
 
 		if (status == EFI_SUCCESS)
 			/*
@@ -144,8 +155,6 @@ efi_status_t efi_random_get_seed(void)
 
 		if (status == EFI_SUCCESS)
 			offset += nv_seed_size;
-		else
-			memzero_explicit(seed->bits + offset, nv_seed_size);
 	}
 
 	if (!offset)
@@ -157,6 +166,9 @@ efi_status_t efi_random_get_seed(void)
 	}
 
 	seed->size = offset;
+	/* A failed or short read may have left bytes beyond the published seed. */
+	if (offset < seed_size)
+		memzero_explicit(seed->bits + offset, seed_size - offset);
 	status = efi_bs_call(install_configuration_table, &rng_table_guid, seed);
 	if (status != EFI_SUCCESS)
 		goto err_freepool;
@@ -169,7 +181,7 @@ efi_status_t efi_random_get_seed(void)
 	return EFI_SUCCESS;
 
 err_freepool:
-	memzero_explicit(seed, struct_size(seed, bits, seed_size));
+	memzero_explicit(seed, alloc_size);
 	efi_bs_call(free_pool, seed);
 	efi_warn("Failed to obtain seed from EFI_RNG_PROTOCOL or EFI variable\n");
 err_warn:

@@ -752,13 +752,13 @@ static void __init setup_rng_seed(void)
 	if (!rng_seed_hex)
 		return;
 
-	len = min(sizeof(rng_seed), strlen(rng_seed_hex) / 2);
-	if (hex2bin(rng_seed, rng_seed_hex, len))
-		return;
-
-	add_bootloader_randomness(rng_seed, len);
+	len = strnlen(rng_seed_hex, 2 * sizeof(rng_seed)) / 2;
+	if (!hex2bin(rng_seed, rng_seed_hex, len)) {
+		add_bootloader_randomness(rng_seed, len);
+		memzero_explicit(rng_seed_hex, len * 2);
+	}
+	/* Decoding can fill a prefix of the buffer before failing. */
 	memzero_explicit(rng_seed, len);
-	memzero_explicit(rng_seed_hex, len * 2);
 }
 
 void __init setup_arch(char **cmdline_p)
