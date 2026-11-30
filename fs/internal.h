@@ -71,6 +71,7 @@ struct dentry *start_dirop(struct dentry *parent, struct qstr *name,
 int lookup_noperm_common(struct qstr *qname, struct dentry *base);
 
 void __init filename_init(void);
+void __init fdtable_cache_init(void);
 
 /*
  * namespace.c
