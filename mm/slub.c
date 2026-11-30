@@ -6436,6 +6436,36 @@ no_empty:
 	return 0;
 }
 
+static noinline void warn_free_bad_cache(struct kmem_cache *s,
+				       struct slab *slab, void *object)
+{
+	struct kmem_cache *owner;
+
+	if (WARN_ONCE(!slab,
+		      "kmem_cache_free(%s, %p): object is not in a slab page\n",
+		      s->name, object))
+		return;
+
+	owner = slab->slab_cache;
+	WARN_ONCE(1,
+		  "kmem_cache_free(%s, %p): object belongs to different cache %s\n",
+		  s->name, object, owner ? owner->name : "(NULL)");
+}
+
+static __always_inline bool slab_free_valid_cache(struct kmem_cache *s,
+						 struct slab *slab, void *object)
+{
+	if (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) &&
+	    !kmem_cache_debug_flags(s, SLAB_CONSISTENCY_CHECKS))
+		return true;
+
+	if (likely(slab && slab->slab_cache == s))
+		return true;
+
+	warn_free_bad_cache(s, slab, object);
+	return false;
+}
+
 /*
  * Bulk free objects to the percpu sheaves.
  * Unlike free_to_pcs() this includes the calls to all necessary hooks
@@ -6457,6 +6487,11 @@ static void free_to_pcs_bulk(struct kmem_cache *s, size_t size, void **p)
 	 */
 	for (unsigned int i = 0; i < size;) {
 		struct slab *slab = virt_to_slab(p[i]);
+
+		if (unlikely(!slab_free_valid_cache(s, slab, p[i]))) {
+			p[i] = p[--size];
+			continue;
+		}
 
 		memcg_slab_free_hook(s, slab, p + i, 1);
 		alloc_tagging_slab_free_hook(s, slab, p + i, 1);
@@ -6671,28 +6706,6 @@ void ___cache_free(struct kmem_cache *cache, void *x, unsigned long addr)
 }
 #endif
 
-static noinline void warn_free_bad_obj(struct kmem_cache *s, void *obj)
-{
-	struct kmem_cache *cachep;
-	struct slab *slab;
-
-	slab = virt_to_slab(obj);
-	if (WARN_ONCE(!slab,
-			"kmem_cache_free(%s, %p): object is not in a slab page\n",
-			s->name, obj))
-		return;
-
-	cachep = slab->slab_cache;
-
-	if (WARN_ONCE(cachep != s,
-			"kmem_cache_free(%s, %p): object belongs to different cache %s\n",
-			s->name, obj, cachep ? cachep->name : "(NULL)")) {
-		if (cachep)
-			print_tracking(cachep, obj);
-		return;
-	}
-}
-
 /**
  * kmem_cache_free - Deallocate an object
  * @s: The cache the allocation was from.
@@ -6706,19 +6719,8 @@ void kmem_cache_free(struct kmem_cache *s, void *x)
 	struct slab *slab;
 
 	slab = virt_to_slab(x);
-
-	if (IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) ||
-	    kmem_cache_debug_flags(s, SLAB_CONSISTENCY_CHECKS)) {
-
-		/*
-		 * Intentionally leak the object in these cases, because it
-		 * would be too dangerous to continue.
-		 */
-		if (unlikely(!slab || (slab->slab_cache != s))) {
-			warn_free_bad_obj(s, x);
-			return;
-		}
-	}
+	if (unlikely(!slab_free_valid_cache(s, slab, x)))
+		return;
 
 	trace_kmem_cache_free(_RET_IP_, x, s);
 	slab_free(s, slab, x, _RET_IP_);
@@ -6817,15 +6819,19 @@ EXPORT_SYMBOL(ksize);
 
 static void free_large_kmalloc(struct page *page, void *object)
 {
-	unsigned int order = compound_order(page);
+	unsigned int order;
 
 	if (WARN_ON_ONCE(!PageLargeKmalloc(page))) {
 		dump_page(page, "Not a kmalloc allocation");
 		return;
 	}
 
-	if (WARN_ON_ONCE(order == 0))
-		pr_warn_once("object pointer: 0x%p\n", object);
+	if (WARN_ON_ONCE(kasan_reset_tag(object) != page_address(page)))
+		return;
+
+	order = compound_order(page);
+	if (WARN_ON_ONCE(!order))
+		return;
 
 	kmemleak_free(object);
 	kasan_kfree_large(object);
@@ -7268,6 +7274,10 @@ int build_detached_freelist(struct kmem_cache *s, size_t size,
 		df->slab = slab;
 		df->s = slab->slab_cache;
 	} else {
+		if (unlikely(!slab_free_valid_cache(s, slab, object))) {
+			df->slab = NULL;
+			return size;
+		}
 		df->slab = slab;
 		df->s = s;
 	}
