@@ -45,9 +45,12 @@ copy_from_user_nmi(void *to, const void __user *from, unsigned long n)
 	 * called from other contexts.
 	 */
 	pagefault_disable();
+	if (IS_ENABLED(CONFIG_SLAB_CANARIES) || IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
+		check_object_size(to, n, false);
 	instrument_copy_from_user_before(to, from, n);
 	ret = raw_copy_from_user(to, from, n);
 	instrument_copy_from_user_after(to, from, n, ret);
+	check_object_size_after_usercopy(to, n - ret);
 	pagefault_enable();
 
 	return ret;

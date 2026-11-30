@@ -225,6 +225,18 @@ config SLAB_KMALLOC_BOUNDS
 	  This can reduce the number of objects per slab and prevents
 	  merging the affected caches.
 
+config SLAB_CANARIES
+	bool "Check canaries on slab allocation and free"
+	depends on !SLUB_TINY && !KASAN && HARDENED_USERCOPY
+	help
+	  Place an address-bound word after each slab object and its right
+	  redzone. Check the word before reuse, free, resize and hardened
+	  usercopy. The first byte in memory is zero.
+
+	  Live and free slots have different values. Changing the slot
+	  state requires one atomic compare-and-exchange. KFENCE uses
+	  its own guarded layout. This option prevents cache merging.
+
 config SLAB_BUCKETS
 	bool "Support allocation from separate kmalloc buckets"
 	depends on !SLUB_TINY

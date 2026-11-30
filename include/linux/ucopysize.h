@@ -16,7 +16,8 @@ DECLARE_STATIC_KEY_MAYBE(CONFIG_HARDENED_USERCOPY_DEFAULT_ON,
 static __always_inline void check_object_size(const void *ptr, unsigned long n,
 					      bool to_user)
 {
-	if ((!__builtin_constant_p(n) || IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS)) &&
+	if ((!__builtin_constant_p(n) || IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) ||
+	     IS_ENABLED(CONFIG_SLAB_CANARIES)) &&
 	    static_branch_maybe(CONFIG_HARDENED_USERCOPY_DEFAULT_ON,
 				&validate_usercopy_range)) {
 		__check_object_size(ptr, n, to_user);
@@ -27,6 +28,13 @@ static inline void check_object_size(const void *ptr, unsigned long n,
 				     bool to_user)
 { }
 #endif /* CONFIG_HARDENED_USERCOPY */
+
+static __always_inline void check_object_size_after_usercopy(const void *ptr,
+							    unsigned long written)
+{
+	if (IS_ENABLED(CONFIG_SLAB_CANARIES) && written)
+		check_object_size(ptr, written, false);
+}
 
 extern void __compiletime_error("copy source size is too small")
 __bad_copy_from(void);

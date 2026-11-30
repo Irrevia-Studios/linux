@@ -155,7 +155,8 @@ static unsigned int calculate_alignment(slab_flags_t flags,
  */
 int slab_unmergeable(struct kmem_cache *s)
 {
-	if (slab_nomerge || (s->flags & SLAB_NEVER_MERGE))
+	if (slab_nomerge || IS_ENABLED(CONFIG_SLAB_CANARIES) ||
+	    (s->flags & SLAB_NEVER_MERGE))
 		return 1;
 
 	if (s->ctor)
@@ -177,7 +178,7 @@ int slab_unmergeable(struct kmem_cache *s)
 
 bool slab_args_unmergeable(struct kmem_cache_args *args, slab_flags_t flags)
 {
-	if (slab_nomerge)
+	if (slab_nomerge || IS_ENABLED(CONFIG_SLAB_CANARIES))
 		return true;
 
 	if (args->ctor)

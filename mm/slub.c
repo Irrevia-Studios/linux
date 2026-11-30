@@ -623,10 +623,81 @@ static inline bool freeptr_outside_object(struct kmem_cache *s)
  */
 static inline unsigned int get_info_end(struct kmem_cache *s)
 {
+	unsigned int end = s->inuse;
+
+	if (IS_ENABLED(CONFIG_SLAB_CANARIES))
+		end += sizeof(unsigned long);
 	if (freeptr_outside_object(s))
-		return s->inuse + sizeof(void *);
-	else
-		return s->inuse;
+		end += sizeof(void *);
+
+	return end;
+}
+
+static unsigned long slab_canary_live __ro_after_init;
+static unsigned long slab_canary_free __ro_after_init;
+
+static inline unsigned long slab_canary_encode(unsigned long value)
+{
+	/* Keep the low address bits while leaving the first byte zero. */
+#if BITS_PER_LONG == 64
+	return (__force unsigned long)cpu_to_le64(value << 8);
+#else
+	return (__force unsigned long)cpu_to_le32(value << 8);
+#endif
+}
+
+static void __init slab_canary_init(void)
+{
+	if (!IS_ENABLED(CONFIG_SLAB_CANARIES))
+		return;
+
+	slab_canary_live = get_random_long();
+	do {
+		slab_canary_free = get_random_long();
+	} while (!slab_canary_encode(slab_canary_live ^ slab_canary_free));
+}
+
+static __always_inline unsigned long slab_canary_value(const void *object, bool live)
+{
+	unsigned long key = live ? slab_canary_live : slab_canary_free;
+
+	return slab_canary_encode(key ^ (unsigned long)object);
+}
+
+static __always_inline unsigned long *slab_canary_slot(struct kmem_cache *s,
+						      const void *object)
+{
+	if (!IS_ENABLED(CONFIG_SLAB_CANARIES) || !object ||
+	    unlikely(is_kfence_address(object)))
+		return NULL;
+
+	return kasan_reset_tag(object) + s->inuse;
+}
+
+static __always_inline void slab_canary_check(struct kmem_cache *s,
+					      const void *object, bool live)
+{
+	unsigned long *slot = slab_canary_slot(s, object);
+
+	if (slot && unlikely(READ_ONCE(*slot) != slab_canary_value(object, live)))
+		panic("SLUB: %s: %s object canary mismatch\n", s->name,
+		      live ? "live" : "freed");
+}
+
+static __always_inline void slab_canary_transition(struct kmem_cache *s,
+						   void *object, bool live)
+{
+	unsigned long *slot = slab_canary_slot(s, object);
+	unsigned long old;
+
+	if (!slot)
+		return;
+
+	old = slab_canary_value(object, !live);
+	if (unlikely(!try_cmpxchg_relaxed(slot, &old,
+					 slab_canary_value(object, live))))
+		panic("SLUB: %s: object canary mismatch on %s\n", s->name,
+		      live ? "allocation" : "free");
 }
 
 /* Loop over all objects in a slab */
@@ -1434,6 +1505,7 @@ skip_bug_print:
  *     0xcc (SLUB_RED_ACTIVE) for objects in use when SLAB_RED_ZONE.
  *
  * [Metadata starts at object + s->inuse]
+ *   - Canary word (if enabled)
  *   - A. freelist pointer (if freeptr_outside_object)
  *   - B. alloc tracking (SLAB_STORE_USER)
  *   - C. free tracking (SLAB_STORE_USER)
@@ -2835,11 +2907,18 @@ bool slab_free_freelist_hook(struct kmem_cache *s, void **head, void **tail,
 
 static inline void *setup_object(struct kmem_cache *s, void *object)
 {
+	unsigned long *slot;
+
 	setup_object_debug(s, object);
 	object = kasan_init_slab_obj(s, object);
+	slot = slab_canary_slot(s, object);
+	if (slot)
+		WRITE_ONCE(*slot, slab_canary_value(object, false));
+
 	if (unlikely(s->ctor)) {
 		kasan_unpoison_new_object(s, object);
 		s->ctor(object);
+		slab_canary_check(s, object, false);
 		kasan_poison_new_object(s, object);
 	}
 	return object;
@@ -3044,6 +3123,7 @@ static bool __rcu_free_sheaf_prepare(struct kmem_cache *s,
 	while (i < sheaf->size) {
 		struct slab *slab = virt_to_slab(p[i]);
 
+		slab_canary_transition(s, p[i], false);
 		memcg_slab_free_hook(s, slab, p + i, 1);
 		alloc_tagging_slab_free_hook(s, slab, p + i, 1);
 
@@ -4728,6 +4808,7 @@ bool slab_post_alloc_hook(struct kmem_cache *s, gfp_t flags, size_t size,
 	}
 
 	for (size_t i = 0; i < size; i++) {
+		slab_canary_transition(s, p[i], true);
 		p[i] = kasan_slab_alloc(s, p[i], init_flags, kasan_init);
 
 		/*
@@ -6511,6 +6592,7 @@ static __always_inline bool slab_free_valid_cache(struct kmem_cache *s,
 						 struct slab *slab, void *object)
 {
 	if (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) &&
+	    !IS_ENABLED(CONFIG_SLAB_CANARIES) &&
 	    !kmem_cache_debug_flags(s, SLAB_CONSISTENCY_CHECKS))
 		return true;
 
@@ -6554,7 +6636,8 @@ static __always_inline bool slab_free_valid_object(struct kmem_cache *s,
 						    struct slab *slab,
 						    void *object)
 {
-	if (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) ||
+	if ((!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) &&
+	     !IS_ENABLED(CONFIG_SLAB_CANARIES)) ||
 	    likely(slab_object_is_start(s, slab, object)))
 		return true;
 
@@ -6590,6 +6673,7 @@ static void free_to_pcs_bulk(struct kmem_cache *s, size_t size, void **p)
 			continue;
 		}
 
+		slab_canary_transition(s, p[i], false);
 		memcg_slab_free_hook(s, slab, p + i, 1);
 		alloc_tagging_slab_free_hook(s, slab, p + i, 1);
 
@@ -6726,6 +6810,7 @@ void slab_free(struct kmem_cache *s, struct slab *slab, void *object,
 	if (unlikely(!slab_free_valid_object(s, slab, object)))
 		return;
 
+	slab_canary_transition(s, object, false);
 	memcg_slab_free_hook(s, slab, &object, 1);
 	alloc_tagging_slab_free_hook(s, slab, &object, 1);
 
@@ -6746,6 +6831,7 @@ void memcg_alloc_abort_single(struct kmem_cache *s, void *object)
 {
 	struct slab *slab = virt_to_slab(object);
 
+	slab_canary_transition(s, object, false);
 	alloc_tagging_slab_free_hook(s, slab, &object, 1);
 
 	if (likely(slab_free_hook(s, object, slab_want_init_on_free(s), false)))
@@ -6830,6 +6916,9 @@ EXPORT_SYMBOL(kmem_cache_free);
 static inline size_t slab_ksize(struct slab *slab)
 {
 	struct kmem_cache *s = slab->slab_cache;
+
+	if (IS_ENABLED(CONFIG_SLAB_CANARIES))
+		return s->object_size;
 
 #ifdef CONFIG_SLUB_DEBUG
 	/*
@@ -7031,6 +7120,7 @@ void kfree_nolock(const void *object)
 	if (unlikely(!slab_free_valid_object(s, slab, x)))
 		return;
 
+	slab_canary_transition(s, x, false);
 	memcg_slab_free_hook(s, slab, &x, 1);
 	alloc_tagging_slab_free_hook(s, slab, &x, 1);
 	/*
@@ -7115,6 +7205,7 @@ static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *i
 	if (WARN_ON_ONCE(!slab_object_is_start(info->cache, slab, p)))
 		return false;
 
+	slab_canary_check(info->cache, p, true);
 	info->capacity = info->cache->object_size;
 	info->requested = get_orig_size(info->cache, (void *)p);
 	return !WARN_ON_ONCE(!info->requested ||
@@ -7415,7 +7506,7 @@ struct detached_freelist {
  */
 static inline
 int build_detached_freelist(struct kmem_cache *s, size_t size,
-			    void **p, struct detached_freelist *df)
+			    void **p, struct detached_freelist *df, bool live)
 {
 	int lookahead = 3;
 	void *object;
@@ -7449,6 +7540,8 @@ int build_detached_freelist(struct kmem_cache *s, size_t size,
 		df->slab = NULL;
 		return size;
 	}
+	if (live)
+		slab_canary_transition(df->s, object, false);
 
 	/* Start new detached freelist */
 	df->tail = object;
@@ -7465,9 +7558,12 @@ int build_detached_freelist(struct kmem_cache *s, size_t size,
 		object = p[--size];
 		/* df->slab is always set at this point */
 		if (df->slab == virt_to_slab(object) &&
-		    (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) ||
+		    ((!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) &&
+		      !IS_ENABLED(CONFIG_SLAB_CANARIES)) ||
 		     slab_object_is_start(df->s, df->slab, object))) {
 			/* Opportunity build freelist */
+			if (live)
+				slab_canary_transition(df->s, object, false);
 			set_freepointer(df->s, object, df->freelist);
 			df->freelist = object;
 			df->cnt++;
@@ -7497,7 +7593,7 @@ static void __kmem_cache_free_bulk(struct kmem_cache *s, size_t size, void **p)
 	do {
 		struct detached_freelist df;
 
-		size = build_detached_freelist(s, size, p, &df);
+		size = build_detached_freelist(s, size, p, &df, false);
 		if (!df.slab)
 			continue;
 
@@ -7527,7 +7623,7 @@ void kmem_cache_free_bulk(struct kmem_cache *s, size_t size, void **p)
 	do {
 		struct detached_freelist df;
 
-		size = build_detached_freelist(s, size, p, &df);
+		size = build_detached_freelist(s, size, p, &df, true);
 		if (!df.slab)
 			continue;
 
@@ -8062,6 +8158,7 @@ static void early_kmem_cache_node_alloc(int node)
 #ifdef CONFIG_SLUB_DEBUG
 	init_object(kmem_cache_node, n, SLUB_RED_ACTIVE);
 #endif
+	slab_canary_transition(kmem_cache_node, n, true);
 	n = kasan_slab_alloc(kmem_cache_node, n, GFP_KERNEL, false);
 	kmem_cache_node->per_node[node].node = n;
 	init_kmem_cache_node(n);
@@ -8238,6 +8335,8 @@ static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)
 	 * by the object and redzoning.
 	 */
 	s->inuse = size;
+	if (IS_ENABLED(CONFIG_SLAB_CANARIES))
+		size += sizeof(unsigned long);
 
 	if (((flags & SLAB_TYPESAFE_BY_RCU) && !args->use_freeptr_offset) ||
 	    (flags & SLAB_POISON) ||
@@ -8583,13 +8682,17 @@ void __check_heap_object(const void *ptr, unsigned long n,
 			 const struct slab *slab, bool to_user)
 {
 	struct kmem_cache *s;
+	void *object;
 	unsigned int offset;
 	bool is_kfence = is_kfence_address(ptr);
+	bool check_requested;
 
 	ptr = kasan_reset_tag(ptr);
 
 	/* Find object and usable object size. */
 	s = slab->slab_cache;
+	check_requested = IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) &&
+			  (s->flags & SLAB_KMALLOC);
 
 	/* Reject impossible pointers. */
 	if (ptr < slab_address(slab))
@@ -8598,9 +8701,9 @@ void __check_heap_object(const void *ptr, unsigned long n,
 
 	/* Find offset within object. */
 	if (is_kfence) {
-		const void *object = kfence_object_start(ptr);
+		object = kfence_object_start(ptr);
 
-		if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) && (!object || ptr < object))
+		if (check_requested && (!object || ptr < object))
 			usercopy_abort("KFENCE object start", s->name, to_user, 0, n);
 		offset = ptr - object;
 	} else {
@@ -8615,13 +8718,14 @@ void __check_heap_object(const void *ptr, unsigned long n,
 		offset -= s->red_left_pad;
 	}
 
-	if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) && (s->flags & SLAB_KMALLOC)) {
-		void *object = (void *)ptr - offset;
-		unsigned long requested;
+	object = (void *)ptr - offset;
+	if ((check_requested || (IS_ENABLED(CONFIG_SLAB_CANARIES) && !is_kfence)) &&
+	    !slab_object_is_start(s, slab, object))
+		usercopy_abort("SLUB object start", s->name, to_user, offset, n);
 
-		if (!slab_object_is_start(s, slab, object))
-			usercopy_abort("SLUB object start", s->name, to_user, offset, n);
-		requested = get_orig_size(s, object);
+	if (check_requested) {
+		unsigned long requested = get_orig_size(s, object);
+
 		if (requested > s->object_size || offset > requested ||
 		    n > requested - offset)
 			usercopy_abort("kmalloc request size", s->name, to_user, offset, n);
@@ -8630,8 +8734,11 @@ void __check_heap_object(const void *ptr, unsigned long n,
 	/* Allow address range falling entirely within usercopy region. */
 	if (offset >= s->useroffset &&
 	    offset - s->useroffset <= s->usersize &&
-	    n <= s->useroffset - offset + s->usersize)
+	    n <= s->useroffset - offset + s->usersize) {
+		if (!is_kfence)
+			slab_canary_check(s, object, true);
 		return;
+	}
 
 	usercopy_abort("SLUB object", s->name, to_user, offset, n);
 }
@@ -8935,6 +9042,7 @@ void __init kmem_cache_init(void)
 		boot_kmem_cache_node;
 	int node;
 
+	slab_canary_init();
 	slab_obj_ext_has_codetag_init();
 
 	if (debug_guardpage_minorder())
