@@ -1020,6 +1020,10 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 	if (normal && base >= KMALLOC_PARTITION_START + KMALLOC_SUBSYSTEM_LAYOUTS &&
 	    base <= KMALLOC_PARTITION_END)
 		return;
+
+	/* Generic core allocations keep a private slab even without a type. */
+	if (!normal)
+		flags |= SLAB_SINGLE_OBJECT | SLAB_NO_SHEAVES;
 #endif
 
 	if (!IS_ENABLED(CONFIG_SLUB_TINY) && base == KMALLOC_RECLAIM) {
@@ -1041,7 +1045,8 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 	}
 
 #ifdef CONFIG_KMALLOC_PARTITION_CACHES
-	if (base >= KMALLOC_PARTITION_START && base <= KMALLOC_PARTITION_END)
+	if (IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS) ||
+	    (base >= KMALLOC_PARTITION_START && base <= KMALLOC_PARTITION_END))
 		flags |= SLAB_NO_MERGE;
 #endif
 

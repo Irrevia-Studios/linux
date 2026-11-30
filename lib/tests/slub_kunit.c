@@ -333,6 +333,43 @@ out:
 	kmem_cache_destroy(s);
 }
 
+static void test_isolated_core_kmalloc(struct kunit *test)
+{
+	struct slab *first, *second;
+	void *a, *b;
+
+	if (!IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS))
+		kunit_skip(test, "requires kmalloc domain partitioning");
+
+	a = kmalloc(48, GFP_KERNEL);
+	b = kmalloc(48, GFP_KERNEL);
+	if (!a || !b) {
+		KUNIT_FAIL(test, "could not allocate two core objects");
+		goto out;
+	}
+	if (is_kfence_address(a) || is_kfence_address(b)) {
+		kfree(a);
+		kfree(b);
+		kunit_skip(test, "KFENCE sampled a test allocation");
+	}
+
+	first = virt_to_slab(a);
+	second = virt_to_slab(b);
+	if (!first || !second) {
+		KUNIT_FAIL(test, "expected both allocations to use SLUB");
+		goto out;
+	}
+	KUNIT_EXPECT_PTR_EQ(test, first->slab_cache, second->slab_cache);
+	KUNIT_EXPECT_PTR_NE(test, first, second);
+	KUNIT_EXPECT_EQ(test, (unsigned int)first->objects, 1U);
+	KUNIT_EXPECT_EQ(test, (unsigned int)second->objects, 1U);
+	KUNIT_EXPECT_EQ(test, first->slab_cache->sheaf_capacity, 0U);
+	KUNIT_EXPECT_EQ(test, first->slab_cache->min_partial, 0UL);
+out:
+	kfree(a);
+	kfree(b);
+}
+
 #if defined(CONFIG_PERF_EVENTS) || (defined(CONFIG_KPROBES) && defined(CONFIG_SMP))
 #define NR_ITERATIONS 1000
 #define NR_OBJECTS 1000
@@ -527,6 +564,7 @@ static struct kunit_case test_cases[] = {
 	KUNIT_CASE(test_leak_destroy),
 	KUNIT_CASE(test_krealloc_redzone_zeroing),
 	KUNIT_CASE(test_init_on_free_payload),
+	KUNIT_CASE(test_isolated_core_kmalloc),
 #ifdef CONFIG_PERF_EVENTS
 	KUNIT_CASE_SLOW(test_kmalloc_nolock_and_friends_perf),
 #endif

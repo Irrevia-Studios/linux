@@ -67,6 +67,9 @@ enum _slab_flag_bits {
 #endif
 #endif
 	_SLAB_NO_SHEAVES,
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	_SLAB_SINGLE_OBJECT,
+#endif
 #ifdef CONFIG_SLAB_KMALLOC_BOUNDS
 	_SLAB_STORE_REQUEST_SIZE,
 #endif

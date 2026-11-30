@@ -516,6 +516,19 @@ void flush_rcu_sheaves_on_cache(struct kmem_cache *s);
 
 #define SLAB_FLAGS_PERMITTED (SLAB_CORE_FLAGS | SLAB_DEBUG_FLAGS)
 
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+#define SLAB_SINGLE_OBJECT	__SLAB_FLAG_BIT(_SLAB_SINGLE_OBJECT)
+#else
+#define SLAB_SINGLE_OBJECT	__SLAB_FLAG_UNUSED
+#endif
+
+static inline size_t slab_object_storage(const struct kmem_cache *s)
+{
+	if (s->flags & SLAB_SINGLE_OBJECT)
+		return PAGE_SIZE << get_order(s->size);
+	return s->size;
+}
+
 #ifdef CONFIG_SLAB_QUARANTINE
 #define SLAB_QUARANTINE	__SLAB_FLAG_BIT(_SLAB_QUARANTINE)
 #else
