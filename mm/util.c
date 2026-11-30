@@ -25,6 +25,7 @@
 #include <linux/sizes.h>
 #include <linux/compat.h>
 #include <linux/fsnotify.h>
+#include <linux/overflow.h>
 #include <linux/page_idle.h>
 
 #include <linux/uaccess.h>
@@ -58,10 +59,12 @@ EXPORT_SYMBOL(kfree_const);
  */
 static __always_inline char *__kmemdup_nul(const char *s, size_t len, gfp_t gfp)
 {
+	size_t alloc_size;
 	char *buf;
 
-	/* '+1' for the NUL terminator */
-	buf = kmalloc_track_caller(len + 1, gfp);
+	if (check_add_overflow(len, 1, &alloc_size))
+		return NULL;
+	buf = kmalloc_track_caller(alloc_size, gfp);
 	if (!buf)
 		return NULL;
 
@@ -298,9 +301,12 @@ EXPORT_SYMBOL(strndup_user);
  */
 void *memdup_user_nul(const void __user *src, size_t len)
 {
+	size_t alloc_size;
 	char *p;
 
-	p = kmem_buckets_alloc_track_caller(user_buckets, len + 1, GFP_USER | __GFP_NOWARN);
+	if (check_add_overflow(len, 1, &alloc_size))
+		return ERR_PTR(-ENOMEM);
+	p = kmem_buckets_alloc_track_caller(user_buckets, alloc_size, GFP_USER | __GFP_NOWARN);
 	if (!p)
 		return ERR_PTR(-ENOMEM);
 
