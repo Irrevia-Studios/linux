@@ -29,7 +29,7 @@
 #include <linux/perf_event.h>
 #include <linux/nstree.h>
 
-static struct kmem_cache *nsproxy_cachep;
+static struct kmem_cache *nsproxy_cachep __ro_after_init;
 
 struct nsproxy init_nsproxy = {
 	.count			= REFCOUNT_INIT(1),

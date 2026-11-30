@@ -84,8 +84,8 @@
 #include "internal.h"
 #include "swap.h"
 
-static struct kmem_cache *anon_vma_cachep;
-static struct kmem_cache *anon_vma_chain_cachep;
+static struct kmem_cache *anon_vma_cachep __ro_after_init;
+static struct kmem_cache *anon_vma_chain_cachep __ro_after_init;
 
 static inline struct anon_vma *anon_vma_alloc(void)
 {

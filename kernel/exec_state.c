@@ -10,7 +10,7 @@
 #include <linux/slab.h>
 #include <linux/user_namespace.h>
 
-static struct kmem_cache *task_exec_state_cachep;
+static struct kmem_cache *task_exec_state_cachep __ro_after_init;
 
 static void __free_task_exec_state(struct rcu_head *rcu)
 {

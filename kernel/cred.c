@@ -33,7 +33,7 @@ do {									\
 } while (0)
 #endif
 
-static struct kmem_cache *cred_jar;
+static struct kmem_cache *cred_jar __ro_after_init;
 
 /*
  * The RCU callback to actually dispose of a set of credentials
