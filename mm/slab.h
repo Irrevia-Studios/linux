@@ -243,6 +243,9 @@ struct kmem_cache {
 	unsigned int inuse;		/* Offset to metadata */
 	unsigned int align;		/* Alignment */
 	unsigned int red_left_pad;	/* Left redzone padding size */
+#ifdef CONFIG_SLAB_BUCKETS
+	struct kmem_buckets *kmalloc_buckets;
+#endif
 	const char *name;		/* Name (only for display!) */
 	struct list_head list;		/* List of slab caches */
 #ifdef CONFIG_SYSFS
@@ -424,14 +427,12 @@ kmalloc_slab(size_t size, kmem_buckets *b, gfp_t flags, kmalloc_token_t token,
 	if (alloc_flags & SLAB_ALLOC_NO_OBJ_EXT)
 		type = KMALLOC_NO_OBJ_EXT;
 
-	if (!b)
-		b = &kmalloc_caches[type];
 	if (size <= 192)
 		index = kmalloc_size_index[size_index_elem(size)];
 	else
 		index = fls(size - 1);
 
-	return (*b)[index];
+	return b ? b->caches[index] : kmalloc_caches[type][index];
 }
 
 gfp_t kmalloc_fix_flags(gfp_t flags);
@@ -860,7 +861,28 @@ static inline unsigned int large_kmalloc_order(const struct page *page)
 
 static inline size_t large_kmalloc_size(const struct page *page)
 {
-	return PAGE_SIZE << large_kmalloc_order(page);
+	unsigned int order = large_kmalloc_order(page);
+
+	if (unlikely(!order || order > KMALLOC_MAX_ORDER))
+		panic("Invalid compound order for large kmalloc\n");
+
+	return PAGE_SIZE << order;
+}
+
+/* The head page's private word is available while PageLargeKmalloc is set. */
+static inline size_t large_kmalloc_requested_size(const struct page *page,
+						  size_t capacity)
+{
+	size_t requested;
+
+	if (!IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
+		return capacity;
+
+	requested = READ_ONCE(page_private(page));
+	if (unlikely(!requested || requested > capacity))
+		panic("Invalid requested size for large kmalloc\n");
+
+	return requested;
 }
 
 #ifdef CONFIG_SLUB_DEBUG

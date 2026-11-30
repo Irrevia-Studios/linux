@@ -4396,12 +4396,15 @@ void *vrealloc_node_align_noprof(const void *p, size_t size, unsigned long align
 	struct vm_struct *vm = NULL;
 	size_t alloced_size = 0;
 	size_t old_size = 0;
+	unsigned long vm_flags = 0;
 	void *n;
 
 	if (!size) {
 		vfree(p);
 		return NULL;
 	}
+	if (WARN_ON_ONCE(!is_power_of_2(align)))
+		return NULL;
 
 	if (p) {
 		vm = find_vm_area(p);
@@ -4409,9 +4412,12 @@ void *vrealloc_node_align_noprof(const void *p, size_t size, unsigned long align
 			WARN(1, "Trying to vrealloc() nonexistent vm area (%p)\n", p);
 			return NULL;
 		}
+		if (WARN_ON_ONCE(kasan_reset_tag(p) != kasan_reset_tag(vm->addr)))
+			return NULL;
 
 		alloced_size = get_vm_area_size(vm);
-		old_size = vm->requested_size;
+		old_size = READ_ONCE(vm->requested_size);
+		vm_flags = vm->flags & VM_KVMALLOC;
 		if (WARN(alloced_size < old_size,
 			 "vrealloc() has mismatched area vs requested sizes (%p)\n", p))
 			return NULL;
@@ -4482,7 +4488,7 @@ void *vrealloc_node_align_noprof(const void *p, size_t size, unsigned long align
 
 			vm_area_free_pages(vm, new_nr_pages, old_nr_pages);
 		}
-		vm->requested_size = size;
+		WRITE_ONCE(vm->requested_size, size);
 		kasan_vrealloc(p, old_size, size);
 		return (void *)p;
 	}
@@ -4496,18 +4502,31 @@ void *vrealloc_node_align_noprof(const void *p, size_t size, unsigned long align
 		 * already been zeroed at initial allocation time or during
 		 * realloc shrink time.
 		 */
-		vm->requested_size = size;
+		WRITE_ONCE(vm->requested_size, size);
 		kasan_vrealloc(p, old_size, size);
 		return (void *)p;
 	}
 
 need_realloc:
 	/* TODO: Grow the vm_area, i.e. allocate and map additional pages. */
-	n = __vmalloc_node_noprof(size, align, flags, nid, __builtin_return_address(0));
+	n = __vmalloc_node_range_noprof(size, align, VMALLOC_START, VMALLOC_END,
+					flags, PAGE_KERNEL, vm_flags, nid,
+					__builtin_return_address(0));
 
 	if (!n)
 		return NULL;
 
+#ifdef CONFIG_SLAB_BUCKETS
+	if (vm && vm->kmalloc_buckets) {
+		struct vm_struct *replacement = find_vm_area(n);
+
+		if (WARN_ON_ONCE(!replacement)) {
+			vfree(n);
+			return NULL;
+		}
+		replacement->kmalloc_buckets = vm->kmalloc_buckets;
+	}
+#endif
 	if (p) {
 		memcpy(n, p, min(size, old_size));
 		vfree(p);

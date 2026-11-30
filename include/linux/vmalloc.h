@@ -40,6 +40,7 @@ struct iov_iter;		/* in uio.h */
 #endif
 #define VM_SPARSE		0x00001000	/* sparse vm_area. not all pages are present. */
 #define VM_REQUIRE_HUGE_VMAP	0x00002000	/* huge page mapping or nothing */
+#define VM_KVMALLOC		0x00004000	/* kvmalloc fallback with requested-size bounds */
 
 /* bits [20..32] reserved for arch specific ioremap internals */
 
@@ -68,6 +69,9 @@ struct vm_struct {
 	phys_addr_t		phys_addr;
 	const void		*caller;
 	unsigned long		requested_size;
+#ifdef CONFIG_SLAB_BUCKETS
+	struct kmem_buckets	*kmalloc_buckets;
+#endif
 };
 
 struct vmap_area {

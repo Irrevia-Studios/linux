@@ -215,12 +215,12 @@ config SLAB_FREELIST_HARDENED
 	  freelist exploit methods.
 
 config SLAB_KMALLOC_BOUNDS
-	bool "Track the requested size of slab kmalloc objects"
+	bool "Track the requested size of kmalloc objects"
 	depends on !SLUB_TINY && HARDENED_USERCOPY
 	help
-	  Reserve one metadata word in each slab kmalloc object for its
-	  requested size. Use it for resize and hardened usercopy bounds,
-	  including copies with a compile-time constant length.
+	  Record the requested size in each slab kmalloc object's metadata
+	  or in the head page for large kmalloc allocations. Use it for
+	  resize and hardened usercopy, including constant copy lengths.
 
 	  This can reduce the number of objects per slab and prevents
 	  merging the affected caches.

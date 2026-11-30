@@ -105,6 +105,7 @@ struct page {
 			union {
 				pgoff_t __folio_index;		/* Our offset within mapping. */
 				unsigned long share;	/* share count for fsdax */
+				struct kmem_buckets *kmalloc_buckets; /* large kmalloc owner */
 			};
 			/**
 			 * @private: Mapping-private opaque data.

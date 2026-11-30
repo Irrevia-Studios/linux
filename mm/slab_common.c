@@ -484,27 +484,30 @@ kmem_buckets *kmem_buckets_create(const char *name, slab_flags_t flags,
 		}
 
 		aligned_idx = __kmalloc_index(size, false);
-		if (!(*b)[aligned_idx]) {
+		if (!b->caches[aligned_idx]) {
 			cache_name = kasprintf(GFP_KERNEL, "%s-%s", name, short_size + 1);
 			if (WARN_ON(!cache_name))
 				goto fail;
-			(*b)[aligned_idx] = kmem_cache_create_usercopy(cache_name, size,
+			b->caches[aligned_idx] = kmem_cache_create_usercopy(cache_name, size,
 					0, flags, cache_useroffset,
 					cache_usersize, ctor);
 			kfree(cache_name);
-			if (WARN_ON(!(*b)[aligned_idx]))
+			if (WARN_ON(!b->caches[aligned_idx]))
 				goto fail;
+#ifdef CONFIG_SLAB_BUCKETS
+			b->caches[aligned_idx]->kmalloc_buckets = b;
+#endif
 			set_bit(aligned_idx, &mask);
 		}
 		if (idx != aligned_idx)
-			(*b)[idx] = (*b)[aligned_idx];
+			b->caches[idx] = b->caches[aligned_idx];
 	}
 
 	return b;
 
 fail:
 	for_each_set_bit(idx, &mask, ARRAY_SIZE(kmalloc_caches[KMALLOC_NORMAL]))
-		kmem_cache_destroy((*b)[idx]);
+		kmem_cache_destroy(b->caches[idx]);
 	kmem_cache_free(kmem_buckets_cache, b);
 
 	return NULL;
@@ -756,7 +759,7 @@ static struct kmem_cache *__init create_kmalloc_cache(const char *name,
 	return s;
 }
 
-kmem_buckets kmalloc_caches[NR_KMALLOC_TYPES] __ro_after_init =
+struct kmem_cache *kmalloc_caches[NR_KMALLOC_TYPES][KMALLOC_SHIFT_HIGH + 1] __ro_after_init =
 { /* initialization for https://llvm.org/pr42570 */ };
 EXPORT_SYMBOL(kmalloc_caches);
 
