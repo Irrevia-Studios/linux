@@ -48,6 +48,15 @@ void kfree_const(const void *x)
 }
 EXPORT_SYMBOL(kfree_const);
 
+static __always_inline kmalloc_token_t kmemdup_token(size_t len DECL_KMALLOC_DOMAIN)
+{
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	return __kmalloc_domain_token(domain, len);
+#else
+	return __kmalloc_token(len);
+#endif
+}
+
 /**
  * __kmemdup_nul - Create a NUL-terminated string from @s, which might be unterminated.
  * @s: The data to copy
@@ -57,14 +66,18 @@ EXPORT_SYMBOL(kfree_const);
  * Return: newly allocated copy of @s with NUL-termination or %NULL in
  * case of error
  */
-static __always_inline char *__kmemdup_nul(const char *s, size_t len, gfp_t gfp)
+static __always_inline char *__kmemdup_nul(const char *s, size_t len,
+					  gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
 	size_t alloc_size;
 	char *buf;
 
 	if (check_add_overflow(len, 1, &alloc_size))
 		return NULL;
-	buf = kmalloc_track_caller(alloc_size, gfp);
+	buf = alloc_hooks(__kmalloc_node_track_caller_noprof(
+		PASS_KMALLOC_PARAMS(alloc_size, NULL,
+				    kmemdup_token(alloc_size PASS_KMALLOC_DOMAIN(domain))),
+		gfp, NUMA_NO_NODE, _RET_IP_));
 	if (!buf)
 		return NULL;
 
@@ -82,9 +95,9 @@ static __always_inline char *__kmemdup_nul(const char *s, size_t len, gfp_t gfp)
  * Return: newly allocated copy of @s or %NULL in case of error
  */
 noinline
-char *kstrdup(const char *s, gfp_t gfp)
+char *(kstrdup)(const char *s, gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
-	return s ? __kmemdup_nul(s, strlen(s), gfp) : NULL;
+	return s ? __kmemdup_nul(s, strlen(s), gfp PASS_KMALLOC_DOMAIN(domain)) : NULL;
 }
 EXPORT_SYMBOL(kstrdup);
 
@@ -99,12 +112,12 @@ EXPORT_SYMBOL(kstrdup);
  * Return: source string if it is in .rodata section otherwise
  * fallback to kstrdup.
  */
-const char *kstrdup_const(const char *s, gfp_t gfp)
+const char *(kstrdup_const)(const char *s, gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
 	if (is_kernel_rodata((unsigned long)s))
 		return s;
 
-	return kstrdup(s, gfp);
+	return (kstrdup)(s, gfp PASS_KMALLOC_DOMAIN(domain));
 }
 EXPORT_SYMBOL(kstrdup_const);
 
@@ -118,9 +131,9 @@ EXPORT_SYMBOL(kstrdup_const);
  *
  * Return: newly allocated copy of @s or %NULL in case of error
  */
-char *kstrndup(const char *s, size_t max, gfp_t gfp)
+char *(kstrndup)(const char *s, size_t max, gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
-	return s ? __kmemdup_nul(s, strnlen(s, max), gfp) : NULL;
+	return s ? __kmemdup_nul(s, strnlen(s, max), gfp PASS_KMALLOC_DOMAIN(domain)) : NULL;
 }
 EXPORT_SYMBOL(kstrndup);
 
@@ -134,11 +147,13 @@ EXPORT_SYMBOL(kstrndup);
  * Return: newly allocated copy of @src or %NULL in case of error,
  * result is physically contiguous. Use kfree() to free.
  */
-void *kmemdup_noprof(const void *src, size_t len, gfp_t gfp)
+void *kmemdup_noprof(const void *src, size_t len, gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
 	void *p;
 
-	p = kmalloc_node_track_caller_noprof(len, gfp, NUMA_NO_NODE, _RET_IP_);
+	p = __kmalloc_node_track_caller_noprof(
+		PASS_KMALLOC_PARAMS(len, NULL, kmemdup_token(len PASS_KMALLOC_DOMAIN(domain))),
+		gfp, NUMA_NO_NODE, _RET_IP_);
 	if (p)
 		memcpy(p, src, len);
 	return p;
@@ -156,9 +171,11 @@ EXPORT_SYMBOL(kmemdup_noprof);
  * Return: duplicated array of @src or %NULL in case of error,
  * result is physically contiguous. Use kfree() to free.
  */
-void *kmemdup_array(const void *src, size_t count, size_t element_size, gfp_t gfp)
+void *(kmemdup_array)(const void *src, size_t count, size_t element_size,
+		      gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
-	return kmemdup(src, size_mul(element_size, count), gfp);
+	return alloc_hooks(kmemdup_noprof(src, size_mul(element_size, count),
+					 gfp PASS_KMALLOC_DOMAIN(domain)));
 }
 EXPORT_SYMBOL(kmemdup_array);
 
@@ -172,11 +189,13 @@ EXPORT_SYMBOL(kmemdup_array);
  * Return: newly allocated copy of @src or %NULL in case of error,
  * result may be not physically contiguous. Use kvfree() to free.
  */
-void *kvmemdup(const void *src, size_t len, gfp_t gfp)
+void *(kvmemdup)(const void *src, size_t len, gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
 	void *p;
 
-	p = kvmalloc(len, gfp);
+	p = alloc_hooks(__kvmalloc_node_noprof(
+		PASS_KMALLOC_PARAMS(len, NULL, kmemdup_token(len PASS_KMALLOC_DOMAIN(domain))),
+		1, gfp, NUMA_NO_NODE));
 	if (p)
 		memcpy(p, src, len);
 	return p;
@@ -192,9 +211,9 @@ EXPORT_SYMBOL(kvmemdup);
  * Return: newly allocated copy of @s with NUL-termination or %NULL in
  * case of error
  */
-char *kmemdup_nul(const char *s, size_t len, gfp_t gfp)
+char *(kmemdup_nul)(const char *s, size_t len, gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
-	return s ? __kmemdup_nul(s, len, gfp) : NULL;
+	return s ? __kmemdup_nul(s, len, gfp PASS_KMALLOC_DOMAIN(domain)) : NULL;
 }
 EXPORT_SYMBOL(kmemdup_nul);
 

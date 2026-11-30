@@ -15,6 +15,7 @@
 #include <linux/bug.h>
 #include <linux/cache.h>
 #include <linux/gfp.h>
+#include <linux/kmalloc_domain.h>
 #include <linux/overflow.h>
 #include <linux/types.h>
 #include <linux/rcupdate.h>
@@ -536,18 +537,8 @@ extern unsigned long random_kmalloc_seed;
 #define __kmalloc_token(...) ((kmalloc_token_t){ .v = __builtin_infer_alloc_token(__VA_ARGS__) })
 #endif /* __CHECKER__ */
 #elif defined(CONFIG_KMALLOC_PARTITION_DOMAINS)
-enum kmalloc_domain {
-	KMALLOC_DOMAIN_CORE,
-	KMALLOC_DOMAIN_NET,
-	KMALLOC_DOMAIN_DRIVER,
-	NR_KMALLOC_DOMAINS,
-};
-
 #define KMALLOC_DOMAIN_LAYOUTS	4
 #define KMALLOC_SUBSYSTEM_LAYOUTS 2
-#ifndef KMALLOC_DOMAIN
-#define KMALLOC_DOMAIN		KMALLOC_DOMAIN_CORE
-#endif
 #ifdef __CHECKER__
 #define __kmalloc_layout(...)	0
 #else

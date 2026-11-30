@@ -2207,7 +2207,7 @@ static inline struct nla_bitfield32 nla_get_bitfield32(const struct nlattr *nla)
  */
 static inline void *nla_memdup_noprof(const struct nlattr *src, gfp_t gfp)
 {
-	return kmemdup_noprof(nla_data(src), nla_len(src), gfp);
+	return kmemdup_noprof(nla_data(src), nla_len(src), gfp PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN));
 }
 #define nla_memdup(...)	alloc_hooks(nla_memdup_noprof(__VA_ARGS__))
 

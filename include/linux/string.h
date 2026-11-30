@@ -11,6 +11,7 @@
 #include <linux/err.h>		/* for ERR_PTR() */
 #include <linux/errno.h>	/* for E2BIG */
 #include <linux/overflow.h>	/* for check_mul_overflow() */
+#include <linux/kmalloc_domain.h>
 #include <linux/stdarg.h>
 #include <uapi/linux/string.h>
 
@@ -295,16 +296,26 @@ static inline bool mem_is_zero(const void *s, size_t n)
 
 extern void kfree_const(const void *x);
 
-extern char *kstrdup(const char *s, gfp_t gfp) __malloc;
-extern const char *kstrdup_const(const char *s, gfp_t gfp);
-extern char *kstrndup(const char *s, size_t len, gfp_t gfp);
-extern void *kmemdup_noprof(const void *src, size_t len, gfp_t gfp) __realloc_size(2);
-#define kmemdup(...)	alloc_hooks(kmemdup_noprof(__VA_ARGS__))
+extern char *kstrdup(const char *s, gfp_t gfp DECL_KMALLOC_DOMAIN) __malloc;
+extern const char *kstrdup_const(const char *s, gfp_t gfp DECL_KMALLOC_DOMAIN);
+extern char *kstrndup(const char *s, size_t len, gfp_t gfp DECL_KMALLOC_DOMAIN);
+extern void *kmemdup_noprof(const void *src, size_t len, gfp_t gfp DECL_KMALLOC_DOMAIN)
+	__realloc_size(2);
+#define kmemdup(...) \
+	alloc_hooks(kmemdup_noprof(__VA_ARGS__ PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN)))
 
-extern void *kvmemdup(const void *src, size_t len, gfp_t gfp) __realloc_size(2);
-extern char *kmemdup_nul(const char *s, size_t len, gfp_t gfp);
-extern void *kmemdup_array(const void *src, size_t count, size_t element_size, gfp_t gfp)
-		__realloc_size(2, 3);
+extern void *kvmemdup(const void *src, size_t len, gfp_t gfp DECL_KMALLOC_DOMAIN) __realloc_size(2);
+extern char *kmemdup_nul(const char *s, size_t len, gfp_t gfp DECL_KMALLOC_DOMAIN);
+extern void *kmemdup_array(const void *src, size_t count, size_t element_size,
+			  gfp_t gfp DECL_KMALLOC_DOMAIN) __realloc_size(2, 3);
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+#define kstrdup(...) kstrdup(__VA_ARGS__ PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN))
+#define kstrdup_const(...) kstrdup_const(__VA_ARGS__ PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN))
+#define kstrndup(...) kstrndup(__VA_ARGS__ PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN))
+#define kvmemdup(...) kvmemdup(__VA_ARGS__ PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN))
+#define kmemdup_array(...) kmemdup_array(__VA_ARGS__ PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN))
+#define kmemdup_nul(...) kmemdup_nul(__VA_ARGS__ PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN))
+#endif
 
 /* lib/argv_split.c */
 extern char **argv_split(gfp_t gfp, const char *str, int *argcp);
