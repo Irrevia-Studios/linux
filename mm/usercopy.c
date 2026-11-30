@@ -196,9 +196,15 @@ static inline void check_heap_object(const void *ptr, unsigned long n,
 		/* Check slab allocator for flags and size. */
 		__check_heap_object(ptr, n, slab, to_user);
 	} else if (PageCompound(page)) {
+		size_t span;
+
 		page = compound_head(page);
 		offset = ptr - page_address(page);
-		if (n > page_size(page) - offset)
+		if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) && PageLargeKmalloc(page))
+			span = large_kmalloc_requested_size(page, large_kmalloc_size(page));
+		else
+			span = page_size(page);
+		if (offset > span || n > span - offset)
 			usercopy_abort("page alloc", NULL, to_user, offset, n);
 	}
 

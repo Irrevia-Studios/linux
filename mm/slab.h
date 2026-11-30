@@ -874,7 +874,28 @@ static inline unsigned int large_kmalloc_order(const struct page *page)
 
 static inline size_t large_kmalloc_size(const struct page *page)
 {
-	return PAGE_SIZE << large_kmalloc_order(page);
+	unsigned int order = large_kmalloc_order(page);
+
+	if (unlikely(!order || order > KMALLOC_MAX_ORDER))
+		panic("Invalid compound order for large kmalloc\n");
+
+	return PAGE_SIZE << order;
+}
+
+/* The head page's private word is available while PageLargeKmalloc is set. */
+static inline size_t large_kmalloc_requested_size(const struct page *page,
+						  size_t capacity)
+{
+	size_t requested;
+
+	if (!IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
+		return capacity;
+
+	requested = READ_ONCE(page_private(page));
+	if (unlikely(!requested || requested > capacity))
+		panic("Invalid requested size for large kmalloc\n");
+
+	return requested;
 }
 
 #ifdef CONFIG_SLUB_DEBUG

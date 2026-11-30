@@ -5536,6 +5536,8 @@ static void *___kmalloc_large_node(size_t size, gfp_t flags, int node)
 		ptr = page_address(page);
 		mod_lruvec_page_state(page, NR_SLAB_UNRECLAIMABLE_B,
 				      PAGE_SIZE << order);
+		if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
+			set_page_private(page, size);
 		__SetPageLargeKmalloc(page);
 	}
 
@@ -6984,7 +6986,7 @@ static void free_large_kmalloc(struct page *page, void *object)
 	}
 
 	order = compound_order(page);
-	if (WARN_ON_ONCE(!order))
+	if (WARN_ON_ONCE(!order || order > KMALLOC_MAX_ORDER))
 		return;
 
 	kmemleak_free(object);
@@ -6993,6 +6995,8 @@ static void free_large_kmalloc(struct page *page, void *object)
 
 	mod_lruvec_page_state(page, NR_SLAB_UNRECLAIMABLE_B,
 			      -(PAGE_SIZE << order));
+	if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
+		set_page_private(page, 0);
 	__ClearPageLargeKmalloc(page);
 	free_frozen_pages(page, order);
 }
@@ -7125,6 +7129,7 @@ EXPORT_SYMBOL_GPL(kfree_nolock);
 
 struct kmalloc_resize_info {
 	struct kmem_cache *cache;
+	struct page *page;
 	size_t capacity;
 	size_t requested;
 };
@@ -7157,7 +7162,10 @@ static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *i
 				 kasan_reset_tag(p) != page_address(page) ||
 				 !compound_order(page)))
 			return false;
-		info->requested = info->capacity = large_kmalloc_size(page);
+		info->capacity = large_kmalloc_size(page);
+		info->requested = large_kmalloc_requested_size(page, info->capacity);
+		if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
+			info->page = page;
 		return true;
 	}
 
@@ -7236,6 +7244,9 @@ __do_krealloc(const void *p, size_t new_size, unsigned long align, gfp_t flags,
 			memset_no_sanitize_memory(kasan_reset_tag(p) + new_size,
 						SLUB_RED_ACTIVE, ks - new_size);
 	}
+
+	if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) && info->page)
+		WRITE_ONCE(page_private(info->page), new_size);
 
 	p = kasan_krealloc(p, new_size, flags);
 	return (void *)p;
