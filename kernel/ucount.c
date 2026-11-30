@@ -30,7 +30,7 @@ static DEFINE_SPINLOCK(ucounts_lock);
 
 #ifdef CONFIG_SYSCTL
 static struct ctl_table_set *
-set_lookup(struct ctl_table_root *root)
+set_lookup(const struct ctl_table_root *root)
 {
 	return &current_user_ns()->set;
 }
@@ -56,7 +56,7 @@ static int set_permissions(struct ctl_table_header *head,
 	return (mode << 6) | (mode << 3) | mode;
 }
 
-static struct ctl_table_root set_root = {
+static const struct ctl_table_root set_root = {
 	.lookup = set_lookup,
 	.permissions = set_permissions,
 };

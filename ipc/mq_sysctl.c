@@ -66,7 +66,7 @@ static const struct ctl_table mq_sysctls[] = {
 	},
 };
 
-static struct ctl_table_set *set_lookup(struct ctl_table_root *root)
+static struct ctl_table_set *set_lookup(const struct ctl_table_root *root)
 {
 	return &current->nsproxy->ipc_ns->mq_set;
 }
@@ -108,7 +108,7 @@ static int mq_permissions(struct ctl_table_header *head, const struct ctl_table 
 	return (mode << 6) | (mode << 3) | mode;
 }
 
-static struct ctl_table_root set_root = {
+static const struct ctl_table_root set_root = {
 	.lookup = set_lookup,
 	.permissions = mq_permissions,
 	.set_ownership = mq_set_ownership,

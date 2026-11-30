@@ -74,14 +74,19 @@ static const struct ctl_table root_table[] = {
 		.mode = S_IFDIR|S_IRUGO|S_IXUGO,
 	},
 };
-static struct ctl_table_root sysctl_table_root = {
-	.default_set.dir.header = {
+
+static struct ctl_table_set sysctl_default_set;
+static const struct ctl_table_root sysctl_table_root = {
+	.default_set = &sysctl_default_set,
+};
+static struct ctl_table_set sysctl_default_set = {
+	.dir.header = {
 		{{.count = 1,
 		  .nreg = 1,
 		  .ctl_table = root_table }},
 		.ctl_table_arg = root_table,
 		.root = &sysctl_table_root,
-		.set = &sysctl_table_root.default_set,
+		.set = &sysctl_default_set,
 	},
 };
 
@@ -190,7 +195,7 @@ static void erase_entry(struct ctl_table_header *head, const struct ctl_table *e
 }
 
 static void init_header(struct ctl_table_header *head,
-	struct ctl_table_root *root, struct ctl_table_set *set,
+	const struct ctl_table_root *root, struct ctl_table_set *set,
 	struct ctl_node *node, const struct ctl_table *table, size_t table_size)
 {
 	head->ctl_table = table;
@@ -342,12 +347,11 @@ static void sysctl_head_finish(struct ctl_table_header *head)
 }
 
 static struct ctl_table_set *
-lookup_header_set(struct ctl_table_root *root)
+lookup_header_set(const struct ctl_table_root *root)
 {
-	struct ctl_table_set *set = &root->default_set;
 	if (root->lookup)
-		set = root->lookup(root);
-	return set;
+		return root->lookup(root);
+	return root->default_set;
 }
 
 static const struct ctl_table *lookup_entry(struct ctl_table_header **phead,
@@ -435,7 +439,7 @@ static int test_perm(int mode, int op)
 
 static int sysctl_perm(struct ctl_table_header *head, const struct ctl_table *table, int op)
 {
-	struct ctl_table_root *root = head->root;
+	const struct ctl_table_root *root = head->root;
 	int mode;
 
 	if (root->permissions)
@@ -449,7 +453,7 @@ static int sysctl_perm(struct ctl_table_header *head, const struct ctl_table *ta
 static struct inode *proc_sys_make_inode(struct super_block *sb,
 		struct ctl_table_header *head, const struct ctl_table *table)
 {
-	struct ctl_table_root *root = head->root;
+	const struct ctl_table_root *root = head->root;
 	struct inode *inode;
 	struct proc_inode *ei;
 
@@ -508,7 +512,7 @@ static struct ctl_table_header *grab_header(struct inode *inode)
 {
 	struct ctl_table_header *head = PROC_I(inode)->sysctl;
 	if (!head)
-		head = &sysctl_table_root.default_set.dir.header;
+		head = &sysctl_default_set.dir.header;
 	return sysctl_head_grab(head);
 }
 
@@ -1062,13 +1066,13 @@ static int sysctl_follow_link(struct ctl_table_header **phead,
 {
 	struct ctl_table_header *head;
 	const struct ctl_table *entry;
-	struct ctl_table_root *root;
+	const struct ctl_table_root *root;
 	struct ctl_table_set *set;
 	struct ctl_dir *dir;
 	int ret;
 
 	spin_lock(&sysctl_lock);
-	root = (*pentry)->data;
+	root = (*pentry)->link_root;
 	set = lookup_header_set(root);
 	dir = xlate_dir(set, (*phead)->parent);
 	if (IS_ERR(dir))
@@ -1212,7 +1216,7 @@ static struct ctl_table_header *new_links(struct ctl_dir *dir, struct ctl_table_
 		memcpy(link_name, entry->procname, len);
 		link->procname = link_name;
 		link->mode = S_IFLNK|S_IRWXUGO;
-		link->data = head->root;
+		link->link_root = head->root;
 		link_name += len;
 		link++;
 	}
@@ -1225,7 +1229,7 @@ static struct ctl_table_header *new_links(struct ctl_dir *dir, struct ctl_table_
 
 static bool get_links(struct ctl_dir *dir,
 		      struct ctl_table_header *header,
-		      struct ctl_table_root *link_root)
+		      const struct ctl_table_root *link_root)
 {
 	struct ctl_table_header *tmp_head;
 	const struct ctl_table *entry, *link;
@@ -1242,7 +1246,7 @@ static bool get_links(struct ctl_dir *dir,
 			return false;
 		if (S_ISDIR(link->mode) && S_ISDIR(entry->mode))
 			continue;
-		if (S_ISLNK(link->mode) && (link->data == link_root))
+		if (S_ISLNK(link->mode) && (link->link_root == link_root))
 			continue;
 		return false;
 	}
@@ -1258,7 +1262,7 @@ static bool get_links(struct ctl_dir *dir,
 
 static int insert_links(struct ctl_table_header *head)
 {
-	struct ctl_table_set *root_set = &sysctl_table_root.default_set;
+	struct ctl_table_set *root_set = &sysctl_default_set;
 	struct ctl_dir *core_parent;
 	struct ctl_table_header *links;
 	int err;
@@ -1373,7 +1377,7 @@ struct ctl_table_header *__register_sysctl_table(
 	struct ctl_table_set *set,
 	const char *path, const struct ctl_table *table, size_t table_size)
 {
-	struct ctl_table_root *root = set->dir.header.root;
+	const struct ctl_table_root *root = set->dir.header.root;
 	struct ctl_table_header *header;
 	struct ctl_dir *dir;
 	struct ctl_node *node;
@@ -1435,7 +1439,7 @@ fail:
 struct ctl_table_header *register_sysctl_sz(const char *path, const struct ctl_table *table,
 					    size_t table_size)
 {
-	return __register_sysctl_table(&sysctl_table_root.default_set,
+	return __register_sysctl_table(&sysctl_default_set,
 					path, table, table_size);
 }
 EXPORT_SYMBOL(register_sysctl_sz);
@@ -1475,8 +1479,8 @@ void __init __register_sysctl_init(const char *path, const struct ctl_table *tab
 
 static void put_links(struct ctl_table_header *header)
 {
-	struct ctl_table_set *root_set = &sysctl_table_root.default_set;
-	struct ctl_table_root *root = header->root;
+	struct ctl_table_set *root_set = &sysctl_default_set;
+	const struct ctl_table_root *root = header->root;
 	struct ctl_dir *parent = header->parent;
 	struct ctl_dir *core_parent;
 	const struct ctl_table *entry;
@@ -1496,7 +1500,7 @@ static void put_links(struct ctl_table_header *header)
 		link = find_entry(&link_head, core_parent, name, strlen(name));
 		if (link &&
 		    ((S_ISDIR(link->mode) && S_ISDIR(entry->mode)) ||
-		     (S_ISLNK(link->mode) && (link->data == root)))) {
+		     (S_ISLNK(link->mode) && (link->link_root == root)))) {
 			drop_sysctl_table(link_head);
 		}
 		else {
@@ -1547,7 +1551,7 @@ void unregister_sysctl_table(struct ctl_table_header * header)
 EXPORT_SYMBOL(unregister_sysctl_table);
 
 void setup_sysctl_set(struct ctl_table_set *set,
-	struct ctl_table_root *root,
+	const struct ctl_table_root *root,
 	int (*is_seen)(struct ctl_table_set *))
 {
 	memset(set, 0, sizeof(*set));
