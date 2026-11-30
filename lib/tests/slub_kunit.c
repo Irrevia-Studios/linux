@@ -296,6 +296,43 @@ static void test_krealloc_redzone_zeroing(struct kunit *test)
 	kmem_cache_destroy(s);
 }
 
+static void test_init_on_free_payload(struct kunit *test)
+{
+	struct kmem_cache *s;
+	u8 *hold, *p;
+	unsigned int i;
+
+	if (!want_init_on_free() || IS_ENABLED(CONFIG_KASAN) || IS_ENABLED(CONFIG_KMSAN))
+		kunit_skip(test, "requires init_on_free and readable freed slab contents");
+
+	s = kmem_cache_create("TestSlub_init_on_free", 64, 0, SLAB_NO_MERGE |
+			      SLAB_NO_USER_FLAGS | SLAB_CONSISTENCY_CHECKS, NULL);
+	KUNIT_ASSERT_NOT_NULL(test, s);
+	s->flags |= SLAB_SKIP_KFENCE;
+	hold = kmem_cache_alloc(s, GFP_KERNEL);
+	p = kmem_cache_alloc(s, GFP_KERNEL);
+	if (!hold || !p || virt_to_slab(hold) != virt_to_slab(p)) {
+		KUNIT_FAIL(test, "could not allocate two objects from one slab");
+		goto out;
+	}
+
+	/* The other allocation pins the slab. No allocation can mask the wipe. */
+	memset(p, 0x9e, s->object_size);
+	kmem_cache_free(s, p);
+	for (i = 0; i < s->object_size; i++) {
+		if (i >= s->offset && i < s->offset + sizeof(void *))
+			continue;
+		KUNIT_EXPECT_EQ(test, READ_ONCE(p[i]), 0);
+	}
+	p = NULL;
+out:
+	if (p)
+		kmem_cache_free(s, p);
+	if (hold)
+		kmem_cache_free(s, hold);
+	kmem_cache_destroy(s);
+}
+
 #if defined(CONFIG_PERF_EVENTS) || (defined(CONFIG_KPROBES) && defined(CONFIG_SMP))
 #define NR_ITERATIONS 1000
 #define NR_OBJECTS 1000
@@ -489,6 +526,7 @@ static struct kunit_case test_cases[] = {
 	KUNIT_CASE(test_kfree_rcu_wq_destroy),
 	KUNIT_CASE(test_leak_destroy),
 	KUNIT_CASE(test_krealloc_redzone_zeroing),
+	KUNIT_CASE(test_init_on_free_payload),
 #ifdef CONFIG_PERF_EVENTS
 	KUNIT_CASE_SLOW(test_kmalloc_nolock_and_friends_perf),
 #endif
