@@ -502,6 +502,13 @@ void flush_rcu_sheaves_on_cache(struct kmem_cache *s);
 
 #define SLAB_FLAGS_PERMITTED (SLAB_CORE_FLAGS | SLAB_DEBUG_FLAGS)
 
+#ifdef CONFIG_SLAB_QUARANTINE
+#define SLAB_QUARANTINE	__SLAB_FLAG_BIT(_SLAB_QUARANTINE)
+#else
+#define SLAB_QUARANTINE	__SLAB_FLAG_UNUSED
+#endif
+#define SLAB_QUARANTINE_MAX_OBJECT_SIZE 512
+
 bool __kmem_cache_empty(struct kmem_cache *);
 int __kmem_cache_shutdown(struct kmem_cache *);
 void __kmem_cache_release(struct kmem_cache *);

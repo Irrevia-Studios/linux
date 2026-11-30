@@ -1059,6 +1059,10 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 		aligned_idx = __kmalloc_index(aligned_size, false);
 	}
 
+	/* Restrict quarantine to the permanent normal kmalloc caches. */
+	if (base <= KMALLOC_PARTITION_END && aligned_size <= SLAB_QUARANTINE_MAX_OBJECT_SIZE)
+		flags |= SLAB_QUARANTINE;
+
 	if (!kmalloc_caches[type][aligned_idx]) {
 		struct kmem_cache *s = create_kmalloc_cache(kmalloc_info[aligned_idx].name[type],
 							  aligned_size, flags);

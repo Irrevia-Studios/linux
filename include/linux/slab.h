@@ -69,6 +69,9 @@ enum _slab_flag_bits {
 #ifdef CONFIG_SLAB_KMALLOC_BOUNDS
 	_SLAB_STORE_REQUEST_SIZE,
 #endif
+#ifdef CONFIG_SLAB_QUARANTINE
+	_SLAB_QUARANTINE,
+#endif
 	_SLAB_FLAGS_LAST_BIT
 };
 
