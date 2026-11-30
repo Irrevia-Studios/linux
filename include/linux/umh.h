@@ -24,6 +24,10 @@ struct subprocess_info {
 #ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
 	char *requested_path;
 #endif
+#ifdef CONFIG_USERMODEHELPER_RESTRICT_ORIGIN
+	bool origin_is_initial;
+	bool kernel_fixed_path;
+#endif
 	char **argv;
 	char **envp;
 	int wait;
@@ -44,6 +48,15 @@ call_usermodehelper_setup(const char *path, char **argv, char **envp,
 
 extern int
 call_usermodehelper_exec(struct subprocess_info *info, int wait);
+
+#ifdef CONFIG_USERMODEHELPER_RESTRICT_ORIGIN
+bool usermodehelper_origin_is_initial(void);
+#else
+static inline bool usermodehelper_origin_is_initial(void)
+{
+	return true;
+}
+#endif
 
 enum umh_disable_depth {
 	UMH_ENABLED = 0,

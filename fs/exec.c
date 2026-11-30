@@ -1438,7 +1438,7 @@ int begin_new_exec(struct linux_binprm * bprm)
 
 	clear_syscall_work_syscall_user_dispatch(me);
 
-	if (bprm->secureexec) {
+	if (bprm_is_secureexec(bprm)) {
 		/* Make sure parent cannot signal privileged process. */
 		me->pdeath_signal = 0;
 
@@ -2165,7 +2165,8 @@ static int do_execveat_common(int fd, struct filename *filename,
 }
 
 int kernel_execve(const char *kernel_filename,
-		  const char *const *argv, const char *const *envp)
+		  const char *const *argv, const char *const *envp,
+		  bool force_secureexec)
 {
 	int retval;
 
@@ -2177,6 +2178,7 @@ int kernel_execve(const char *kernel_filename,
 	CLASS(bprm, bprm)(AT_FDCWD, filename, 0);
 	if (IS_ERR(bprm))
 		return PTR_ERR(bprm);
+	bprm->force_secureexec = force_secureexec;
 
 	retval = count_strings_kernel(argv);
 	if (WARN_ON_ONCE(retval == 0))

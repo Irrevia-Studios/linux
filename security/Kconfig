@@ -252,6 +252,22 @@ config STATIC_USERMODEHELPER_ALLOWED_PATHS
 	  receive. The configured module loader path is also allowed.
 	  Supply the paths used by the selected kernel configuration.
 
+config HARDENED_USERMODEHELPER_EXEC
+	bool "Force secure execution for kernel usermode helpers"
+	help
+	  Require secure execution for all kernel-launched usermode
+	  helpers, including a static dispatcher. ELF helpers receive
+	  AT_SECURE. Set no_new_privs and lock the securebits that request
+	  restricted script execution and denial of interactive execution.
+
+config USERMODEHELPER_RESTRICT_ORIGIN
+	bool "Restrict usermode helper requests to the initial namespaces"
+	help
+	  Require the initial namespace context when a helper request is
+	  prepared and queued. With static helper path restriction, permit
+	  requests for the compiled module-loader path from other namespaces.
+	  Check the helper task's namespaces again before executing it.
+
 source "security/selinux/Kconfig"
 source "security/smack/Kconfig"
 source "security/tomoyo/Kconfig"

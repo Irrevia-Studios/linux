@@ -15,8 +15,11 @@
 #include <linux/file.h>
 #include <linux/fs_struct.h>
 #include <linux/nsproxy.h>
+#include <linux/pid_namespace.h>
+#include <linux/preempt.h>
 #include <linux/workqueue.h>
 #include <linux/security.h>
+#include <linux/securebits.h>
 #include <linux/mount.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -35,6 +38,31 @@
 static kernel_cap_t usermodehelper_bset = CAP_FULL_SET;
 static kernel_cap_t usermodehelper_inheritable = CAP_FULL_SET;
 static DEFINE_SPINLOCK(umh_sysctl_lock);
+
+static bool umh_in_initial_namespaces(void)
+{
+	const struct nsproxy *ns = current->nsproxy;
+
+	/* Exec can adopt the staged time namespace. */
+	return ns && current_real_cred()->user_ns == &init_user_ns &&
+	       task_is_in_init_pid_ns(current) &&
+	       ns->mnt_ns == init_nsproxy.mnt_ns &&
+	       ns->uts_ns == init_nsproxy.uts_ns &&
+	       ns->ipc_ns == init_nsproxy.ipc_ns &&
+	       ns->net_ns == init_nsproxy.net_ns &&
+	       ns->cgroup_ns == init_nsproxy.cgroup_ns &&
+	       ns->pid_ns_for_children == init_nsproxy.pid_ns_for_children &&
+	       ns->time_ns == init_nsproxy.time_ns &&
+	       ns->time_ns_for_children == init_nsproxy.time_ns_for_children;
+}
+
+#ifdef CONFIG_USERMODEHELPER_RESTRICT_ORIGIN
+bool usermodehelper_origin_is_initial(void)
+{
+	/* An interrupt does not inherit the interrupted task's authority. */
+	return in_task() && umh_in_initial_namespaces();
+}
+#endif
 
 #ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
 static bool umh_path_allowed(const char *path)
@@ -99,7 +127,8 @@ static int umh_exec_restricted(struct subprocess_info *info)
 	argv[0] = info->requested_path;
 	return kernel_execve(CONFIG_STATIC_USERMODEHELPER_PATH,
 			     (const char *const *)argv,
-			     (const char *const *)info->envp);
+			     (const char *const *)info->envp,
+			     IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC));
 }
 #endif
 static DECLARE_RWSEM(umhelper_sem);
@@ -172,15 +201,29 @@ static int call_usermodehelper_exec_async(void *data)
 		}
 	}
 
+	if (IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC)) {
+		new->securebits |= SECBIT_EXEC_RESTRICT_FILE |
+				   SECBIT_EXEC_RESTRICT_FILE_LOCKED |
+				   SECBIT_EXEC_DENY_INTERACTIVE |
+				   SECBIT_EXEC_DENY_INTERACTIVE_LOCKED;
+		task_set_no_new_privs(current);
+	}
+
 	commit_creds(new);
 
 	wait_for_initramfs();
+	if (IS_ENABLED(CONFIG_USERMODEHELPER_RESTRICT_ORIGIN) &&
+	    !umh_in_initial_namespaces()) {
+		retval = -EACCES;
+		goto out;
+	}
 #ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
 	retval = umh_exec_restricted(sub_info);
 #else
 	retval = kernel_execve(sub_info->path,
 			       (const char *const *)sub_info->argv,
-			       (const char *const *)sub_info->envp);
+			       (const char *const *)sub_info->envp,
+			       IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC));
 #endif
 out:
 	sub_info->retval = retval;
@@ -438,6 +481,9 @@ struct subprocess_info *call_usermodehelper_setup(const char *path, char **argv,
 
 	INIT_WORK(&sub_info->work, call_usermodehelper_exec_work);
 
+#ifdef CONFIG_USERMODEHELPER_RESTRICT_ORIGIN
+	sub_info->origin_is_initial = usermodehelper_origin_is_initial();
+#endif
 #ifdef CONFIG_STATIC_USERMODEHELPER
 	sub_info->path = CONFIG_STATIC_USERMODEHELPER_PATH;
 #ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
@@ -509,6 +555,14 @@ int call_usermodehelper_exec(struct subprocess_info *sub_info, int wait)
 	 */
 	if (strlen(sub_info->path) == 0)
 		goto out;
+
+#ifdef CONFIG_USERMODEHELPER_RESTRICT_ORIGIN
+	if (!sub_info->kernel_fixed_path &&
+	    (!sub_info->origin_is_initial || !usermodehelper_origin_is_initial())) {
+		retval = -EACCES;
+		goto out;
+	}
+#endif
 
 	/*
 	 * Set the completion pointer only if there is a waiter.

@@ -60,6 +60,8 @@ struct linux_binprm {
 		 * AT_SECURE auxv for glibc.
 		 */
 		secureexec:1,
+		/* Kernel-requested secure execution, independent of LSM options. */
+		force_secureexec:1,
 		/*
 		 * Set when errors can no longer be returned to the
 		 * original userspace.
@@ -94,6 +96,11 @@ struct linux_binprm {
 
 	char buf[BINPRM_BUF_SIZE];
 } __randomize_layout;
+
+static inline bool bprm_is_secureexec(const struct linux_binprm *bprm)
+{
+	return bprm->force_secureexec || bprm->secureexec;
+}
 
 #define BINPRM_FLAGS_ENFORCE_NONDUMP_BIT 0
 #define BINPRM_FLAGS_ENFORCE_NONDUMP (1 << BINPRM_FLAGS_ENFORCE_NONDUMP_BIT)
@@ -194,6 +201,7 @@ extern void set_binfmt(struct linux_binfmt *new);
 extern ssize_t read_code(struct file *, unsigned long, loff_t, size_t);
 
 int kernel_execve(const char *filename,
-		  const char *const *argv, const char *const *envp);
+		  const char *const *argv, const char *const *envp,
+		  bool force_secureexec);
 
 #endif /* _LINUX_BINFMTS_H */
