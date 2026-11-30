@@ -95,6 +95,14 @@ EXPORT_SYMBOL_GPL(__file_ref_put);
 
 unsigned int sysctl_nr_open __read_mostly = 1024*1024;
 
+static struct kmem_cache *fdtable_cachep __ro_after_init;
+
+void __init fdtable_cache_init(void)
+{
+	if (IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS))
+		fdtable_cachep = KMEM_CACHE(fdtable, SLAB_ACCOUNT | SLAB_NO_MERGE | SLAB_PANIC);
+}
+
 static void __free_fdtable(struct fdtable *fdt)
 {
 	kvfree(fdt->fd);
@@ -207,7 +215,10 @@ static struct fdtable *alloc_fdtable(unsigned int slots_wanted)
 	if (unlikely(nr > INT_MAX / sizeof(struct file *)))
 		return ERR_PTR(-EMFILE);
 
-	fdt = kmalloc_obj(struct fdtable, GFP_KERNEL_ACCOUNT);
+	if (IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS))
+		fdt = kmem_cache_alloc(fdtable_cachep, GFP_KERNEL_ACCOUNT);
+	else
+		fdt = kmalloc_obj(struct fdtable, GFP_KERNEL_ACCOUNT);
 	if (!fdt)
 		goto out;
 	fdt->max_fds = nr;

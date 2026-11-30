@@ -654,6 +654,7 @@ void __init files_init(void)
 				SLAB_ACCOUNT | SLAB_TYPESAFE_BY_RCU);
 	runtime_const_init(ptr, __bfilp_cache);
 
+	fdtable_cache_init();
 	percpu_counter_init(&nr_files, 0, GFP_KERNEL);
 }
 
