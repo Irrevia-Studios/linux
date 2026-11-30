@@ -237,6 +237,16 @@ config SLAB_CANARIES
 	  state requires one atomic compare-and-exchange. KFENCE uses
 	  its own guarded layout. This option prevents cache merging.
 
+config SLAB_QUARANTINE
+	bool "Delay reuse of small kmalloc objects"
+	depends on SLAB_CANARIES
+	help
+	  Hold small objects from normal kmalloc caches after regular free
+	  and bulk free. The shared queue accounts for the full slab slot
+	  size and holds at most 256 KiB or 512 objects, whichever comes
+	  first. A timer, reclaim pressure or memory offlining releases
+	  queued objects. Frees that cannot enqueue continue immediately.
+
 config SLAB_BUCKETS
 	bool "Support allocation from separate kmalloc buckets"
 	depends on !SLUB_TINY

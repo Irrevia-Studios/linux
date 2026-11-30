@@ -50,6 +50,8 @@
 #include <linux/irq_work.h>
 #include <linux/kprobes.h>
 #include <linux/debugfs.h>
+#include <linux/shrinker.h>
+#include <linux/sizes.h>
 #include <trace/events/kmem.h>
 
 #include "internal.h"
@@ -2738,6 +2740,62 @@ static __always_inline void slab_clear_on_free(struct kmem_cache *s, void *x)
 	set_orig_size(s, x, orig_size);
 }
 
+#ifdef CONFIG_SLAB_QUARANTINE
+#define SLAB_QUARANTINE_SLOTS	512
+#define SLAB_QUARANTINE_BYTES	SZ_256K
+#define SLAB_QUARANTINE_DELAY	msecs_to_jiffies(250)
+
+static struct {
+	raw_spinlock_t lock;
+	unsigned int head;
+	unsigned int count;
+	unsigned int bytes;
+	bool ready;
+	bool paused;
+	void *objects[SLAB_QUARANTINE_SLOTS];
+} slab_quarantine = {
+	.lock = __RAW_SPIN_LOCK_UNLOCKED(slab_quarantine.lock),
+};
+
+static DEFINE_MUTEX(slab_quarantine_drain_lock);
+static void slab_quarantine_expire(struct work_struct *work);
+static DECLARE_DELAYED_WORK(slab_quarantine_work, slab_quarantine_expire);
+
+static bool slab_quarantine_put(struct kmem_cache *s, struct slab *slab, void *object)
+{
+	unsigned long flags;
+	unsigned int tail;
+	bool start_timer;
+
+	if (!(s->flags & SLAB_QUARANTINE) || !READ_ONCE(slab_quarantine.ready) ||
+	    kmem_cache_debug(s) || slab_test_pfmemalloc(slab) || (current->flags & PF_MEMALLOC))
+		return false;
+	if (!raw_spin_trylock_irqsave(&slab_quarantine.lock, flags))
+		return false;
+	if (slab_quarantine.paused || slab_quarantine.count == SLAB_QUARANTINE_SLOTS ||
+	    s->size > SLAB_QUARANTINE_BYTES - slab_quarantine.bytes) {
+		raw_spin_unlock_irqrestore(&slab_quarantine.lock, flags);
+		return false;
+	}
+
+	start_timer = !slab_quarantine.count;
+	tail = (slab_quarantine.head + slab_quarantine.count) % SLAB_QUARANTINE_SLOTS;
+	slab_quarantine.objects[tail] = object;
+	slab_quarantine.bytes += s->size;
+	WRITE_ONCE(slab_quarantine.count, slab_quarantine.count + 1);
+	raw_spin_unlock_irqrestore(&slab_quarantine.lock, flags);
+
+	if (start_timer)
+		schedule_delayed_work(&slab_quarantine_work, SLAB_QUARANTINE_DELAY);
+	return true;
+}
+#else
+static inline bool slab_quarantine_put(struct kmem_cache *s, struct slab *slab, void *object)
+{
+	return false;
+}
+#endif
+
 /*
  * Hooks for other subsystems that check memory allocations. In a typical
  * production configuration these hooks all should produce no code at all.
@@ -2824,8 +2882,8 @@ bool slab_free_hook(struct kmem_cache *s, void *x, bool init,
 }
 
 static __fastpath_inline
-bool slab_free_freelist_hook(struct kmem_cache *s, void **head, void **tail,
-			     int *cnt)
+bool slab_free_freelist_hook(struct kmem_cache *s, struct slab *slab,
+			    void **head, void **tail, int *cnt)
 {
 
 	void *object;
@@ -2849,7 +2907,8 @@ bool slab_free_freelist_hook(struct kmem_cache *s, void **head, void **tail,
 		next = get_freepointer(s, object);
 
 		/* If object's reuse doesn't have to be delayed */
-		if (likely(slab_free_hook(s, object, init, false))) {
+		if (likely(slab_free_hook(s, object, init, false)) &&
+		    !slab_quarantine_put(s, slab, object)) {
 			/* Move object to the new freelist */
 			set_freepointer(s, object, *head);
 			*head = object;
@@ -6002,6 +6061,114 @@ slab_empty:
 	discard_slab(s, slab);
 }
 
+#ifdef CONFIG_SLAB_QUARANTINE
+/* Drain only the requested count so that concurrent producers cannot extend it. */
+static unsigned long slab_quarantine_drain(unsigned long count)
+{
+	unsigned long freed = 0;
+
+	lockdep_assert_held(&slab_quarantine_drain_lock);
+	while (freed < count) {
+		struct kmem_cache *s;
+		struct slab *slab;
+		unsigned long flags;
+		void *object;
+
+		raw_spin_lock_irqsave(&slab_quarantine.lock, flags);
+		if (!slab_quarantine.count) {
+			raw_spin_unlock_irqrestore(&slab_quarantine.lock, flags);
+			break;
+		}
+		object = slab_quarantine.objects[slab_quarantine.head];
+		slab_quarantine.objects[slab_quarantine.head] = NULL;
+		slab_quarantine.head = (slab_quarantine.head + 1) % SLAB_QUARANTINE_SLOTS;
+		slab = virt_to_slab(object);
+		s = slab->slab_cache;
+		slab_quarantine.bytes -= s->size;
+		WRITE_ONCE(slab_quarantine.count, slab_quarantine.count - 1);
+		raw_spin_unlock_irqrestore(&slab_quarantine.lock, flags);
+
+		slab_canary_check(s, object, false);
+		__slab_free(s, slab, object, object, 1, _RET_IP_);
+		stat(s, FREE_SLOWPATH);
+		freed++;
+	}
+	return freed;
+}
+
+static void slab_quarantine_expire(struct work_struct *work)
+{
+	mutex_lock(&slab_quarantine_drain_lock);
+	slab_quarantine_drain(READ_ONCE(slab_quarantine.count));
+	mutex_unlock(&slab_quarantine_drain_lock);
+	if (READ_ONCE(slab_quarantine.count))
+		schedule_delayed_work(&slab_quarantine_work, SLAB_QUARANTINE_DELAY);
+}
+
+static unsigned long slab_quarantine_count(struct shrinker *shrinker, struct shrink_control *sc)
+{
+	return READ_ONCE(slab_quarantine.count);
+}
+
+static unsigned long slab_quarantine_scan(struct shrinker *shrinker, struct shrink_control *sc)
+{
+	unsigned long freed;
+
+	if (!mutex_trylock(&slab_quarantine_drain_lock))
+		return SHRINK_STOP;
+	sc->nr_scanned = slab_quarantine_drain(min_t(unsigned long, sc->nr_to_scan,
+						     READ_ONCE(slab_quarantine.count)));
+	freed = sc->nr_scanned;
+	mutex_unlock(&slab_quarantine_drain_lock);
+	return freed ?: SHRINK_STOP;
+}
+
+static int slab_quarantine_memory_notify(struct notifier_block *self,
+					 unsigned long action, void *arg)
+{
+	unsigned long flags;
+	bool pause = action == MEM_GOING_OFFLINE;
+
+	if (!pause && action != MEM_OFFLINE && action != MEM_CANCEL_OFFLINE)
+		return NOTIFY_DONE;
+
+	raw_spin_lock_irqsave(&slab_quarantine.lock, flags);
+	slab_quarantine.paused = pause;
+	raw_spin_unlock_irqrestore(&slab_quarantine.lock, flags);
+
+	if (pause) {
+		mutex_lock(&slab_quarantine_drain_lock);
+		slab_quarantine_drain(SLAB_QUARANTINE_SLOTS);
+		mutex_unlock(&slab_quarantine_drain_lock);
+	}
+	return NOTIFY_OK;
+}
+
+static struct notifier_block slab_quarantine_memory_nb = {
+	.notifier_call = slab_quarantine_memory_notify,
+};
+
+static int __init slab_quarantine_init(void)
+{
+	struct shrinker *shrinker = shrinker_alloc(0, "slub-quarantine");
+	int err;
+
+	if (!shrinker)
+		return -ENOMEM;
+	err = register_memory_notifier(&slab_quarantine_memory_nb);
+	if (err) {
+		shrinker_free(shrinker);
+		return err;
+	}
+	shrinker->count_objects = slab_quarantine_count;
+	shrinker->scan_objects = slab_quarantine_scan;
+	shrinker_register(shrinker);
+	WRITE_ONCE(slab_quarantine.ready, true);
+	return 0;
+}
+late_initcall(slab_quarantine_init);
+#endif
+
 /*
  * pcs is locked. We should have get rid of the spare sheaf and obtained an
  * empty sheaf, while the main sheaf is full. We want to install the empty sheaf
@@ -6639,7 +6806,8 @@ static void free_to_pcs_bulk(struct kmem_cache *s, size_t size, void **p)
 		memcg_slab_free_hook(s, slab, p + i, 1);
 		alloc_tagging_slab_free_hook(s, slab, p + i, 1);
 
-		if (unlikely(!slab_free_hook(s, p[i], init, false))) {
+		if (unlikely(!slab_free_hook(s, p[i], init, false) ||
+			     slab_quarantine_put(s, slab, p[i]))) {
 			p[i] = p[--size];
 			continue;
 		}
@@ -6778,6 +6946,8 @@ void slab_free(struct kmem_cache *s, struct slab *slab, void *object,
 
 	if (unlikely(!slab_free_hook(s, object, slab_want_init_on_free(s), false)))
 		return;
+	if (slab_quarantine_put(s, slab, object))
+		return;
 
 	if (likely(can_free_to_pcs(slab)) && likely(free_to_pcs(s, object, true)))
 		return;
@@ -6808,10 +6978,9 @@ void slab_free_bulk(struct kmem_cache *s, struct slab *slab, void *head,
 	memcg_slab_free_hook(s, slab, p, cnt);
 	alloc_tagging_slab_free_hook(s, slab, p, cnt);
 	/*
-	 * With KASAN enabled slab_free_freelist_hook modifies the freelist
-	 * to remove objects, whose reuse must be delayed.
+	 * Remove objects whose reuse must be delayed by KASAN or SLUB.
 	 */
-	if (likely(slab_free_freelist_hook(s, &head, &tail, &cnt))) {
+	if (likely(slab_free_freelist_hook(s, slab, &head, &tail, &cnt))) {
 		__slab_free(s, slab, head, tail, cnt, addr);
 		stat_add(s, FREE_SLOWPATH, cnt);
 	}
