@@ -78,8 +78,8 @@ static int call_modprobe(char *orig_module_name, int wait)
 		"PATH=/sbin:/usr/sbin:/bin:/usr/bin",
 		NULL
 	};
-	char *path = IS_ENABLED(CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS) ?
-		     CONFIG_MODPROBE_PATH : modprobe_path;
+	bool fixed_path = IS_ENABLED(CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS);
+	char *path = fixed_path ? CONFIG_MODPROBE_PATH : modprobe_path;
 	char *module_name;
 	char **argv;
 	int ret;
@@ -103,6 +103,9 @@ static int call_modprobe(char *orig_module_name, int wait)
 	if (!info)
 		goto free_module_name;
 
+#ifdef CONFIG_USERMODEHELPER_RESTRICT_ORIGIN
+	info->kernel_fixed_path = fixed_path;
+#endif
 	ret = call_usermodehelper_exec(info, wait | UMH_KILLABLE);
 	kmod_dup_request_announce(orig_module_name, ret);
 	return ret;
@@ -150,6 +153,9 @@ int __request_module(bool wait, const char *fmt, ...)
 		return -ENOENT;
 	if (IS_ENABLED(CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS) &&
 	    strcmp(modprobe_path, CONFIG_MODPROBE_PATH))
+		return -EACCES;
+	if (!IS_ENABLED(CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS) &&
+	    !usermodehelper_origin_is_initial())
 		return -EACCES;
 
 	va_start(args, fmt);

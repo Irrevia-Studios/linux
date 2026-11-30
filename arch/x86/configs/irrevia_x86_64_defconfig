@@ -5454,6 +5454,8 @@ CONFIG_INTEL_TXT=y
 CONFIG_STATIC_USERMODEHELPER=y
 CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS=y
 CONFIG_STATIC_USERMODEHELPER_ALLOWED_PATHS="/sbin/request-key /sbin/poweroff /sbin/reboot /sbin/bridge-stp /sbin/ocfs2_hb_ctl /sbin/drbdadm /sbin/nfs_cache_getent /sbin/nfsdcltrack /sbin/nfsd-recall-failed /usr/bin/tomoyo-init"
+CONFIG_HARDENED_USERMODEHELPER_EXEC=y
+CONFIG_USERMODEHELPER_RESTRICT_ORIGIN=y
 CONFIG_SECURITY_SELINUX=y
 # CONFIG_SECURITY_SELINUX_DEVELOP is not set
 CONFIG_SECURITY_SMACK=y

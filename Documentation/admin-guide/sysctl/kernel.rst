@@ -642,6 +642,10 @@ then the configured static usermode helper overrides this sysctl,
 except that the empty string is still accepted to completely disable
 module autoloading as described above.
 
+With ``CONFIG_USERMODEHELPER_RESTRICT_ORIGIN=y``, a module request
+outside the initial namespace context requires the fixed module-loader
+path selected by ``CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS``.
+
 modules_disabled
 ================
 
