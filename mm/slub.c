@@ -7312,7 +7312,7 @@ static gfp_t kmalloc_gfp_adjust(gfp_t flags, size_t size)
 void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long align,
 			     gfp_t flags, int node)
 {
-	bool allow_block;
+	unsigned long vm_flags = 0;
 	void *ret;
 	const struct slab_alloc_context ac = {
 		.caller_addr = _RET_IP_,
@@ -7352,7 +7352,10 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 	 * TODO: Revise huge-mapping path to support non-blocking
 	 * flags.
 	 */
-	allow_block = gfpflags_allow_blocking(flags);
+	if (gfpflags_allow_blocking(flags))
+		vm_flags |= VM_ALLOW_HUGE_VMAP;
+	if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
+		vm_flags |= VM_KVMALLOC;
 
 	/*
 	 * kvmalloc() can always use VM_ALLOW_HUGE_VMAP,
@@ -7361,7 +7364,7 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 	 * protection games.
 	 */
 	return __vmalloc_node_range_noprof(size, align, VMALLOC_START, VMALLOC_END,
-			flags, PAGE_KERNEL, allow_block ? VM_ALLOW_HUGE_VMAP:0,
+			flags, PAGE_KERNEL, vm_flags,
 			node, __builtin_return_address(0));
 }
 EXPORT_SYMBOL(__kvmalloc_node_noprof);

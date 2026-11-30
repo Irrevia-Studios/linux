@@ -184,6 +184,20 @@ static inline void check_heap_object(const void *ptr, unsigned long n,
 			offset = addr - area->va_start;
 			usercopy_abort("vmalloc", NULL, to_user, offset, n);
 		}
+
+		if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS)) {
+			const struct vm_struct *vm = READ_ONCE(area->vm);
+
+			if (vm && (vm->flags & VM_KVMALLOC)) {
+				size_t span = READ_ONCE(vm->requested_size);
+
+				offset = addr - (unsigned long)kasan_reset_tag(vm->addr);
+				if (span > get_vm_area_size(vm) || offset > span ||
+				    n > span - offset)
+					usercopy_abort("kvmalloc request size", NULL,
+						       to_user, offset, n);
+			}
+		}
 		return;
 	}
 
