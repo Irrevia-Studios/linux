@@ -16,7 +16,7 @@ DECLARE_STATIC_KEY_MAYBE(CONFIG_HARDENED_USERCOPY_DEFAULT_ON,
 static __always_inline void check_object_size(const void *ptr, unsigned long n,
 					      bool to_user)
 {
-	if (!__builtin_constant_p(n) &&
+	if ((!__builtin_constant_p(n) || IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS)) &&
 	    static_branch_maybe(CONFIG_HARDENED_USERCOPY_DEFAULT_ON,
 				&validate_usercopy_range)) {
 		__check_object_size(ptr, n, to_user);

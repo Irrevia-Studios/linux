@@ -753,8 +753,25 @@ static inline bool slab_update_freelist(struct kmem_cache *s, struct slab *slab,
 	return false;
 }
 
+static inline bool slab_tracks_orig_size(struct kmem_cache *s)
+{
+	return (s->flags & SLAB_KMALLOC) &&
+	       (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) ||
+		(IS_ENABLED(CONFIG_SLUB_DEBUG) && (s->flags & SLAB_STORE_USER)));
+}
+
+static inline unsigned int orig_size_offset(struct kmem_cache *s)
+{
+	unsigned int offset = get_info_end(s);
+
+	if (IS_ENABLED(CONFIG_SLUB_DEBUG) && (s->flags & SLAB_STORE_USER))
+		offset += 2 * sizeof(struct track);
+
+	return offset;
+}
+
 /*
- * kmalloc caches has fixed sizes (mostly power of 2), and kmalloc() API
+ * kmalloc caches have fixed sizes (mostly power of 2), and kmalloc() API
  * family will round up the real request size to these fixed ones, so
  * there could be an extra area than what is requested. Save the original
  * request size in the meta data area, for better debug and sanity check.
@@ -762,31 +779,33 @@ static inline bool slab_update_freelist(struct kmem_cache *s, struct slab *slab,
 static inline void set_orig_size(struct kmem_cache *s,
 				void *object, unsigned long orig_size)
 {
-	void *p = kasan_reset_tag(object);
+	unsigned long *size;
 
-	if (!slub_debug_orig_size(s))
+	if (!slab_tracks_orig_size(s))
 		return;
 
-	p += get_info_end(s);
-	p += sizeof(struct track) * 2;
-
-	*(unsigned long *)p = orig_size;
+	size = kasan_reset_tag(object) + orig_size_offset(s);
+	WRITE_ONCE(*size, orig_size);
 }
 
 static inline unsigned long get_orig_size(struct kmem_cache *s, void *object)
 {
-	void *p = kasan_reset_tag(object);
+	unsigned long *size;
+	unsigned long orig_size;
 
 	if (is_kfence_address(object))
 		return kfence_ksize(object);
 
-	if (!slub_debug_orig_size(s))
+	if (!slab_tracks_orig_size(s))
 		return s->object_size;
 
-	p += get_info_end(s);
-	p += sizeof(struct track) * 2;
+	size = kasan_reset_tag(object) + orig_size_offset(s);
+	orig_size = READ_ONCE(*size);
+	if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) &&
+	    unlikely(orig_size > s->object_size))
+		panic("SLUB: %s: invalid kmalloc request size\n", s->name);
 
-	return *(unsigned long *)p;
+	return orig_size;
 }
 
 #ifdef CONFIG_SLAB_OBJ_EXT
@@ -887,12 +906,9 @@ static inline bool obj_exts_in_slab(struct kmem_cache *s, struct slab *slab)
 #if defined(CONFIG_SLAB_OBJ_EXT) && defined(CONFIG_64BIT)
 static unsigned int obj_exts_offset_in_object(struct kmem_cache *s)
 {
-	unsigned int offset = get_info_end(s);
+	unsigned int offset = orig_size_offset(s);
 
-	if (kmem_cache_debug_flags(s, SLAB_STORE_USER))
-		offset += sizeof(struct track) * 2;
-
-	if (slub_debug_orig_size(s))
+	if (slab_tracks_orig_size(s))
 		offset += sizeof(unsigned long);
 
 	offset += kasan_metadata_size(s, false);
@@ -1155,7 +1171,8 @@ static void print_slab_info(const struct slab *slab)
 
 void skip_orig_size_check(struct kmem_cache *s, const void *object)
 {
-	set_orig_size(s, (void *)object, s->object_size);
+	if (!IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
+		set_orig_size(s, (void *)object, s->object_size);
 }
 
 static void __slab_bug(struct kmem_cache *s, const char *fmt, va_list argsp)
@@ -1221,12 +1238,8 @@ static void print_trailer(struct kmem_cache *s, struct slab *slab, u8 *p)
 		print_section(KERN_ERR, "Redzone  ", p + s->object_size,
 			s->inuse - s->object_size);
 
-	off = get_info_end(s);
-
-	if (s->flags & SLAB_STORE_USER)
-		off += 2 * sizeof(struct track);
-
-	if (slub_debug_orig_size(s))
+	off = orig_size_offset(s);
+	if (slab_tracks_orig_size(s))
 		off += sizeof(unsigned long);
 
 	off += kasan_metadata_size(s, false);
@@ -1393,7 +1406,7 @@ skip_bug_print:
  *   - A. freelist pointer (if freeptr_outside_object)
  *   - B. alloc tracking (SLAB_STORE_USER)
  *   - C. free tracking (SLAB_STORE_USER)
- *   - D. original request size (SLAB_KMALLOC && SLAB_STORE_USER)
+ *   - D. original request size (tracked kmalloc allocations)
  *   - E. KASAN metadata (if enabled)
  *
  * [Mandatory padding] (if CONFIG_SLUB_DEBUG && SLAB_RED_ZONE)
@@ -1424,16 +1437,10 @@ skip_bug_print:
  */
 static int check_pad_bytes(struct kmem_cache *s, struct slab *slab, u8 *p)
 {
-	unsigned long off = get_info_end(s);	/* The end of info */
+	unsigned long off = orig_size_offset(s);
 
-	if (s->flags & SLAB_STORE_USER) {
-		/* We also have user information there */
-		off += 2 * sizeof(struct track);
-
-		if (s->flags & SLAB_KMALLOC)
-			off += sizeof(unsigned long);
-	}
-
+	if (slab_tracks_orig_size(s))
+		off += sizeof(unsigned long);
 	off += kasan_metadata_size(s, false);
 
 	if (obj_exts_in_object(slab))
@@ -2729,12 +2736,14 @@ bool slab_free_hook(struct kmem_cache *s, void *x, bool init,
 	 */
 	if (unlikely(init)) {
 		int rsize;
-		unsigned int inuse, orig_size;
+		unsigned int inuse;
+		unsigned long orig_size;
 
 		inuse = get_info_end(s);
 		orig_size = get_orig_size(s, x);
 		if (!kasan_has_integrated_init())
-			memset(kasan_reset_tag(x), 0, orig_size);
+			memset(kasan_reset_tag(x), 0,
+			       slub_debug_orig_size(s) ? orig_size : s->object_size);
 		rsize = (s->flags & SLAB_RED_ZONE) ? s->red_left_pad : 0;
 		memset((char *)kasan_reset_tag(x) + inuse, 0,
 		       s->size - inuse - rsize);
@@ -4652,6 +4661,8 @@ bool slab_post_alloc_hook(struct kmem_cache *s, gfp_t flags, size_t size,
 			  void **p, const struct slab_alloc_context *ac)
 {
 	bool init = slab_want_init_on_alloc(flags, s);
+	bool track_size = IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) &&
+			  (s->flags & SLAB_KMALLOC) && !slub_debug_orig_size(s);
 	unsigned int zero_size = s->object_size;
 	gfp_t init_flags = flags & gfp_allowed_mask;
 	bool kasan_init = false;
@@ -4695,8 +4706,12 @@ bool slab_post_alloc_hook(struct kmem_cache *s, gfp_t flags, size_t size,
 		 * its own redzone starting at orig_size, which could happen
 		 * with SLUB zeroing full s->object_size
 		 */
-		if (init && p[i] && !is_kfence_address(p[i]))
-			memset(p[i], 0, zero_size);
+		if ((init || track_size) && p[i] && !is_kfence_address(p[i])) {
+			if (init)
+				memset(p[i], 0, zero_size);
+			if (track_size)
+				set_orig_size(s, p[i], ac->orig_size);
+		}
 
 		if (alloc_flags_allow_spinning(ac->alloc_flags))
 			kmemleak_alloc_recursive(p[i], s->object_size, 1,
@@ -7089,6 +7104,11 @@ __do_krealloc(const void *p, size_t new_size, unsigned long align, gfp_t flags,
 	if (unlikely(!ks))
 		goto alloc_new;
 
+	/* A sampled object's bounds are fixed until KFENCE releases it. */
+	if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) && new_size != ks &&
+	    is_kfence_address(p))
+		goto alloc_new;
+
 	/*
 	 * If reallocation is not necessary (e. g. the new size is less
 	 * than the current allocated size), the current allocation will be
@@ -7118,9 +7138,10 @@ __do_krealloc(const void *p, size_t new_size, unsigned long align, gfp_t flags,
 	}
 
 	/* Setup kmalloc redzone when needed */
-	if (s && slub_debug_orig_size(s)) {
+	if (s && slab_tracks_orig_size(s)) {
 		set_orig_size(s, (void *)p, new_size);
-		if (s->flags & SLAB_RED_ZONE && new_size < ks)
+		if (slub_debug_orig_size(s) && (s->flags & SLAB_RED_ZONE) &&
+		    new_size < ks)
 			memset_no_sanitize_memory(kasan_reset_tag(p) + new_size,
 						SLUB_RED_ACTIVE, ks - new_size);
 	}
@@ -8214,18 +8235,12 @@ static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)
 	}
 
 #ifdef CONFIG_SLUB_DEBUG
-	if (flags & SLAB_STORE_USER) {
-		/*
-		 * Need to store information about allocs and frees after
-		 * the object.
-		 */
+	/* Track allocation and free information after the object. */
+	if (flags & SLAB_STORE_USER)
 		size += 2 * sizeof(struct track);
-
-		/* Save the original kmalloc request size */
-		if (flags & SLAB_KMALLOC)
-			size += sizeof(unsigned long);
-	}
 #endif
+	if (slab_tracks_orig_size(s))
+		size += sizeof(unsigned long);
 
 	kasan_cache_create(s, &size, &s->flags);
 #ifdef CONFIG_SLUB_DEBUG
@@ -8542,10 +8557,15 @@ void __check_heap_object(const void *ptr, unsigned long n,
 			       to_user, 0, n);
 
 	/* Find offset within object. */
-	if (is_kfence)
-		offset = ptr - kfence_object_start(ptr);
-	else
+	if (is_kfence) {
+		const void *object = kfence_object_start(ptr);
+
+		if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) && (!object || ptr < object))
+			usercopy_abort("KFENCE object start", s->name, to_user, 0, n);
+		offset = ptr - object;
+	} else {
 		offset = (ptr - slab_address(slab)) % s->size;
+	}
 
 	/* Adjust for redzone and reject if within the redzone. */
 	if (!is_kfence && kmem_cache_debug_flags(s, SLAB_RED_ZONE)) {
@@ -8553,6 +8573,18 @@ void __check_heap_object(const void *ptr, unsigned long n,
 			usercopy_abort("SLUB object in left red zone",
 				       s->name, to_user, offset, n);
 		offset -= s->red_left_pad;
+	}
+
+	if (IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS) && (s->flags & SLAB_KMALLOC)) {
+		void *object = (void *)ptr - offset;
+		unsigned long requested;
+
+		if (!slab_object_is_start(s, slab, object))
+			usercopy_abort("SLUB object start", s->name, to_user, offset, n);
+		requested = get_orig_size(s, object);
+		if (requested > s->object_size || offset > requested ||
+		    n > requested - offset)
+			usercopy_abort("kmalloc request size", s->name, to_user, offset, n);
 	}
 
 	/* Allow address range falling entirely within usercopy region. */
