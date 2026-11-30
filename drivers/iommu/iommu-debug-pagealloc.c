@@ -25,14 +25,17 @@ static __init bool need_iommu_debug(void)
 	return needed;
 }
 
-struct page_ext_operations page_iommu_debug_ops = {
+static size_t page_iommu_debug_offset __ro_after_init;
+
+const struct page_ext_operations page_iommu_debug_ops __initconst = {
+	.offset = &page_iommu_debug_offset,
 	.size = sizeof(struct iommu_debug_metadata),
 	.need = need_iommu_debug,
 };
 
 static struct iommu_debug_metadata *get_iommu_data(struct page_ext *page_ext)
 {
-	return page_ext_data(page_ext, &page_iommu_debug_ops);
+	return page_ext_data(page_ext, page_iommu_debug_offset);
 }
 
 static void iommu_debug_inc_page(phys_addr_t phys)

@@ -43,7 +43,10 @@ static void __init init_page_table_check(void)
 	static_branch_disable(&page_table_check_disabled);
 }
 
-struct page_ext_operations page_table_check_ops = {
+static size_t page_table_check_offset __ro_after_init;
+
+const struct page_ext_operations page_table_check_ops __initconst = {
+	.offset = &page_table_check_offset,
 	.size = sizeof(struct page_table_check),
 	.need = need_page_table_check,
 	.init = init_page_table_check,
@@ -53,7 +56,7 @@ struct page_ext_operations page_table_check_ops = {
 static struct page_table_check *get_page_table_check(struct page_ext *page_ext)
 {
 	BUG_ON(!page_ext);
-	return page_ext_data(page_ext, &page_table_check_ops);
+	return page_ext_data(page_ext, page_table_check_offset);
 }
 
 /*

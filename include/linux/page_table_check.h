@@ -11,7 +11,7 @@
 #include <linux/jump_label.h>
 
 extern struct static_key_true page_table_check_disabled;
-extern struct page_ext_operations page_table_check_ops;
+extern const struct page_ext_operations page_table_check_ops;
 
 void __page_table_check_zero(struct page *page, unsigned int order);
 void __page_table_check_pte_clear(struct mm_struct *mm, unsigned long addr,

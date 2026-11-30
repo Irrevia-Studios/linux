@@ -11,19 +11,19 @@ struct pglist_data;
 #ifdef CONFIG_PAGE_EXTENSION
 /**
  * struct page_ext_operations - per page_ext client operations
- * @offset: Offset to the client's data within page_ext. Offset is returned to
- *          the client by page_ext_init.
+ * @offset: Location where page_ext_init publishes the client's data offset.
+ *          May be NULL for a client that only uses shared flags.
  * @size: The size of the client data within page_ext.
  * @need: Function that returns true if client requires page_ext.
  * @init: (optional) Called to initialize client once page_exts are allocated.
  * @need_shared_flags: True when client is using shared page_ext->flags
  *                     field.
  *
- * Each Page Extension client must define page_ext_operations in
- * page_ext_ops array.
+ * Each Page Extension client registers its boot-time descriptor in
+ * page_ext_ops. Keep offsets used at runtime in separate storage.
  */
 struct page_ext_operations {
-	size_t offset;
+	size_t *offset;
 	size_t size;
 	bool (*need)(void);
 	void (*init)(void);
@@ -96,10 +96,9 @@ extern struct page_ext *page_ext_from_phys(phys_addr_t phys);
 extern void page_ext_put(struct page_ext *page_ext);
 extern struct page_ext *page_ext_lookup(unsigned long pfn);
 
-static inline void *page_ext_data(struct page_ext *page_ext,
-				  struct page_ext_operations *ops)
+static inline void *page_ext_data(struct page_ext *page_ext, size_t offset)
 {
-	return (void *)(page_ext) + ops->offset;
+	return (void *)page_ext + offset;
 }
 
 static inline struct page_ext *page_ext_next(struct page_ext *curr)
