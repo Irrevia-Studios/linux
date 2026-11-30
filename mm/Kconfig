@@ -277,11 +277,9 @@ config KMALLOC_PARTITION_CACHES
 	  to exploit memory-safety vulnerabilities by attacking vulnerable
 	  co-located memory objects. Several modes are provided.
 
-	  Currently the number of copies is set to 16, a reasonably large value
-	  that effectively diverges the memory objects allocated for different
-	  subsystems or modules into different caches, at the expense of a
-	  limited degree of memory and CPU overhead that relates to hardware
-	  and system workload.
+	  The number of cache copies depends on the selected policy. Each
+	  copy has a memory and CPU cost that depends on the hardware and
+	  workload.
 
 choice
 	prompt "Partitioned slab cache mode"
@@ -328,6 +326,20 @@ config KMALLOC_PARTITION_TYPED
 	  elimination) type inference failed.
 
 	  Requires Clang 22 or later.
+
+config KMALLOC_PARTITION_DOMAINS
+	bool "Separate core, networking and driver kmalloc caches"
+	depends on CC_HAS_ALLOC_TOKEN && SLAB_BUCKETS
+	help
+	  Keep separate kmalloc caches for allocations owned by the core,
+	  networking and drivers. The network and driver builds select
+	  their own domains by default. Shared helpers can name their owner
+	  explicitly. Cache aliases and resize stay within the owner domain.
+
+	  Each domain uses four bounded Clang layout groups for normal
+	  allocations and its own DMA, reclaim and accounting caches. The
+	  layout groups can contain several types. Caches created for a
+	  particular type or allocation family remain separate.
 
 endchoice
 

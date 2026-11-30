@@ -5568,6 +5568,8 @@ void *__do_kmalloc_node(kmem_buckets *b, gfp_t flags, int node,
 	void *ret;
 
 	if (unlikely(size > KMALLOC_MAX_CACHE_SIZE)) {
+		if (!b)
+			b = kmalloc_domain_owner(token);
 		if (b)
 			ret = ___kmalloc_large_node(size, flags, node, b);
 		else
@@ -7354,6 +7356,9 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 		WARN_ON_ONCE(!(flags & __GFP_NOWARN));
 		return NULL;
 	}
+
+	if (!buckets)
+		buckets = kmalloc_domain_owner(PASS_TOKEN_PARAM(token));
 
 	/* NOMMU vmalloc retries kmalloc with these flags. Preserve its owner. */
 	if (!IS_ENABLED(CONFIG_MMU) && buckets)

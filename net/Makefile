@@ -6,6 +6,8 @@
 # Rewritten to use lists instead of if-statements.
 #
 
+subdir-ccflags-$(CONFIG_KMALLOC_PARTITION_DOMAINS) += -DKMALLOC_DOMAIN=KMALLOC_DOMAIN_NET
+
 obj-y				:= devres.o socket.o core/
 
 obj-$(CONFIG_COMPAT)		+= compat.o
