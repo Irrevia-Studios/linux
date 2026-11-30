@@ -214,6 +214,17 @@ config SLAB_FREELIST_HARDENED
 	  sacrifices to harden the kernel slab allocator against common
 	  freelist exploit methods.
 
+config SLAB_KMALLOC_BOUNDS
+	bool "Track the requested size of slab kmalloc objects"
+	depends on !SLUB_TINY && HARDENED_USERCOPY
+	help
+	  Reserve one metadata word in each slab kmalloc object for its
+	  requested size. Use it for resize and hardened usercopy bounds,
+	  including copies with a compile-time constant length.
+
+	  This can reduce the number of objects per slab and prevents
+	  merging the affected caches.
+
 config SLAB_BUCKETS
 	bool "Support allocation from separate kmalloc buckets"
 	depends on !SLUB_TINY
