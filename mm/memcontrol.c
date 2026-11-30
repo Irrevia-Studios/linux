@@ -3662,9 +3662,10 @@ static inline size_t obj_full_size(struct kmem_cache *s)
 {
 	/*
 	 * For each accounted object there is an extra space which is used
-	 * to store obj_cgroup membership. Charge it too.
+	 * to store obj_cgroup membership. Charge it too, and charge at
+	 * least the backing pages for a single-object slab.
 	 */
-	return s->size + sizeof(struct obj_cgroup *);
+	return max(slab_object_storage(s), s->size + sizeof(struct obj_cgroup *));
 }
 
 bool __memcg_slab_post_alloc_hook(struct kmem_cache *s, struct list_lru *lru,

@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _LINUX_KMALLOC_DOMAIN_H
+#define _LINUX_KMALLOC_DOMAIN_H
+
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+enum kmalloc_domain {
+	KMALLOC_DOMAIN_CORE,
+	KMALLOC_DOMAIN_NET,
+	KMALLOC_DOMAIN_DRIVER,
+	NR_KMALLOC_DOMAINS,
+};
+
+#ifndef KMALLOC_DOMAIN
+#define KMALLOC_DOMAIN KMALLOC_DOMAIN_CORE
+#endif
+
+#define DECL_KMALLOC_DOMAIN		, enum kmalloc_domain domain
+#define PASS_KMALLOC_DOMAIN(owner)	, (owner)
+#else
+#define DECL_KMALLOC_DOMAIN
+#define PASS_KMALLOC_DOMAIN(owner)
+#endif
+
+#endif /* _LINUX_KMALLOC_DOMAIN_H */

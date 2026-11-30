@@ -244,10 +244,11 @@ config SLAB_QUARANTINE
 	depends on SLAB_CANARIES && !KASAN
 	help
 	  Hold small objects from normal kmalloc caches after regular free
-	  and bulk free. The shared queue accounts for the full slab slot
-	  size and holds at most 256 KiB or 512 objects, whichever comes
-	  first. A timer, reclaim pressure or memory offlining releases
-	  queued objects. Frees that cannot enqueue continue immediately.
+	  and bulk free. The shared queue accounts for the full slot size,
+	  or the entire slab for an isolated object. It holds at most 256 KiB
+	  or 512 objects, whichever comes first. A timer, reclaim pressure or
+	  memory offlining releases queued objects. Frees that cannot enqueue
+	  continue immediately.
 
 config SLAB_BUCKETS
 	bool "Support allocation from separate kmalloc buckets"
@@ -348,10 +349,13 @@ config KMALLOC_PARTITION_DOMAINS
 	  their own domains by default. Shared helpers can name their owner
 	  explicitly. Cache aliases and resize stay within the owner domain.
 
-	  Each domain uses four bounded Clang layout groups for normal
-	  allocations and its own DMA, reclaim and accounting caches. The
-	  layout groups can contain several types. Caches created for a
-	  particular type or allocation family remain separate.
+	  Generic core kmalloc objects served by SLUB each occupy their own
+	  slab, including raw and flexible allocations. SLUB releases the slab
+	  when the object can be reclaimed. This costs at least one page per
+	  such live object. Explicit type and allocation-family caches can
+	  pack their own objects together. Networking and drivers each use
+	  two groups based on whether the type contains pointers. Each domain
+	  keeps its own DMA, reclaim and accounting caches.
 
 endchoice
 

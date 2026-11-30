@@ -211,7 +211,7 @@ bool kasan_quarantine_put(struct kmem_cache *cache, void *object)
 		local_irq_restore(flags);
 		return false;
 	}
-	qlist_put(q, &meta->quarantine_link, cache->size);
+	qlist_put(q, &meta->quarantine_link, slab_object_storage(cache));
 	if (unlikely(q->bytes > QUARANTINE_PERCPU_SIZE)) {
 		qlist_move_all(q, &temp);
 
@@ -301,11 +301,12 @@ static void qlist_move_cache(struct qlist_head *from,
 	while (curr) {
 		struct qlist_node *next = curr->next;
 		struct kmem_cache *obj_cache = qlink_to_cache(curr);
+		size_t storage = slab_object_storage(obj_cache);
 
 		if (obj_cache == cache)
-			qlist_put(to, curr, obj_cache->size);
+			qlist_put(to, curr, storage);
 		else
-			qlist_put(from, curr, obj_cache->size);
+			qlist_put(from, curr, storage);
 
 		curr = next;
 	}

@@ -725,11 +725,21 @@ static inline unsigned int order_objects(unsigned int order, unsigned int size)
 	return ((unsigned int)PAGE_SIZE << order) / size;
 }
 
-static inline struct kmem_cache_order_objects oo_make(unsigned int order,
-		unsigned int size)
+static inline unsigned int cache_order_objects(const struct kmem_cache *s,
+						unsigned int order)
+{
+	unsigned int objects = order_objects(order, s->size);
+
+	if (s->flags & SLAB_SINGLE_OBJECT)
+		return min(objects, 1U);
+	return objects;
+}
+
+static inline struct kmem_cache_order_objects oo_make(const struct kmem_cache *s,
+						      unsigned int order)
 {
 	struct kmem_cache_order_objects x = {
-		(order << OO_SHIFT) + order_objects(order, size)
+		(order << OO_SHIFT) + cache_order_objects(s, order)
 	};
 
 	return x;
@@ -1598,11 +1608,13 @@ slab_pad_check(struct kmem_cache *s, struct slab *slab)
 		remainder = length;
 		remainder -= obj_exts_offset_in_slab(s, slab);
 		remainder -= obj_exts_size_in_slab(slab);
+	} else if (s->flags & SLAB_SINGLE_OBJECT) {
+		remainder = length - s->size;
 	} else {
 		remainder = length % s->size;
 	}
 
-	if (!remainder)
+	if (remainder <= 0)
 		return;
 
 	pad = end - remainder;
@@ -1711,7 +1723,7 @@ static int check_slab(struct kmem_cache *s, struct slab *slab)
 {
 	int maxobj;
 
-	maxobj = order_objects(slab_order(slab), s->size);
+	maxobj = cache_order_objects(s, slab_order(slab));
 	if (slab->objects > maxobj) {
 		slab_err(s, slab, "objects %u > max %u",
 			slab->objects, maxobj);
@@ -1774,7 +1786,7 @@ static bool on_freelist(struct kmem_cache *s, struct slab *slab, void *search)
 		return false;
 	}
 
-	max_objects = order_objects(slab_order(slab), s->size);
+	max_objects = cache_order_objects(s, slab_order(slab));
 	if (max_objects > MAX_OBJS_PER_PAGE)
 		max_objects = MAX_OBJS_PER_PAGE;
 
@@ -2809,14 +2821,16 @@ static bool slab_quarantine_put(struct kmem_cache *s, struct slab *slab, void *o
 	unsigned long flags;
 	unsigned int tail;
 	bool start_timer;
+	size_t size;
 
 	if (!(s->flags & SLAB_QUARANTINE) || !READ_ONCE(slab_quarantine.ready) ||
 	    kmem_cache_debug(s) || slab_test_pfmemalloc(slab) || (current->flags & PF_MEMALLOC))
 		return false;
+	size = slab_object_storage(s);
 	if (!raw_spin_trylock_irqsave(&slab_quarantine.lock, flags))
 		return false;
 	if (slab_quarantine.paused || slab_quarantine.count == SLAB_QUARANTINE_SLOTS ||
-	    s->size > SLAB_QUARANTINE_BYTES - slab_quarantine.bytes) {
+	    size > SLAB_QUARANTINE_BYTES - slab_quarantine.bytes) {
 		raw_spin_unlock_irqrestore(&slab_quarantine.lock, flags);
 		return false;
 	}
@@ -2824,7 +2838,7 @@ static bool slab_quarantine_put(struct kmem_cache *s, struct slab *slab, void *o
 	start_timer = !slab_quarantine.count;
 	tail = (slab_quarantine.head + slab_quarantine.count) % SLAB_QUARANTINE_SLOTS;
 	slab_quarantine.objects[tail] = object;
-	slab_quarantine.bytes += s->size;
+	slab_quarantine.bytes += size;
 	WRITE_ONCE(slab_quarantine.count, slab_quarantine.count + 1);
 	raw_spin_unlock_irqrestore(&slab_quarantine.lock, flags);
 
@@ -6140,7 +6154,7 @@ static unsigned long slab_quarantine_drain(unsigned long count)
 		slab_quarantine.head = (slab_quarantine.head + 1) % SLAB_QUARANTINE_SLOTS;
 		slab = virt_to_slab(object);
 		s = slab->slab_cache;
-		slab_quarantine.bytes -= s->size;
+		slab_quarantine.bytes -= slab_object_storage(s);
 		WRITE_ONCE(slab_quarantine.count, slab_quarantine.count - 1);
 		raw_spin_unlock_irqrestore(&slab_quarantine.lock, flags);
 
@@ -6776,7 +6790,8 @@ static noinline void warn_free_bad_cache(struct kmem_cache *s,
 static __always_inline bool slab_free_valid_cache(struct kmem_cache *s,
 						 struct slab *slab, void *object)
 {
-	if (!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) &&
+	if (!IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS) &&
+	    !IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) &&
 	    !IS_ENABLED(CONFIG_SLAB_CANARIES) &&
 	    !kmem_cache_debug_flags(s, SLAB_CONSISTENCY_CHECKS))
 		return true;
@@ -6800,6 +6815,9 @@ static __always_inline bool slab_object_is_start(struct kmem_cache *s,
 		return object == kfence_object_start(object);
 
 	base = fixup_red_left(s, slab_address(slab));
+	if (s->flags & SLAB_SINGLE_OBJECT)
+		return object == base;
+
 	offset = (unsigned long)object - (unsigned long)base;
 	if (unlikely(offset >= (unsigned long)slab->objects * s->size))
 		return false;
@@ -6817,12 +6835,17 @@ static noinline void warn_free_bad_object(struct kmem_cache *s, void *object)
 		  s->name, object);
 }
 
+static __always_inline bool slab_check_object_start(const struct kmem_cache *s)
+{
+	return IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) ||
+	       IS_ENABLED(CONFIG_SLAB_CANARIES) || (s->flags & SLAB_SINGLE_OBJECT);
+}
+
 static __always_inline bool slab_free_valid_object(struct kmem_cache *s,
 						    struct slab *slab,
 						    void *object)
 {
-	if ((!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) &&
-	     !IS_ENABLED(CONFIG_SLAB_CANARIES)) ||
+	if (!slab_check_object_start(s) ||
 	    likely(slab_object_is_start(s, slab, object)))
 		return true;
 
@@ -7795,8 +7818,7 @@ int build_detached_freelist(struct kmem_cache *s, size_t size,
 		object = p[--size];
 		/* df->slab is always set at this point */
 		if (df->slab == virt_to_slab(object) &&
-		    ((!IS_ENABLED(CONFIG_SLAB_FREELIST_HARDENED) &&
-		      !IS_ENABLED(CONFIG_SLAB_CANARIES)) ||
+		    (!slab_check_object_start(df->s) ||
 		     slab_object_is_start(df->s, df->slab, object)) &&
 		    (!live || slab_canary_prepare_free(df->s, object, false))) {
 			/* Opportunity build freelist */
@@ -8653,9 +8675,9 @@ static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)
 
 	s->size = size;
 	s->reciprocal_size = reciprocal_value(size);
-	order = calculate_order(size);
+	order = (flags & SLAB_SINGLE_OBJECT) ? get_order(size) : calculate_order(size);
 
-	if ((int)order < 0)
+	if ((int)order < 0 || order > MAX_PAGE_ORDER)
 		return 0;
 
 	s->allocflags = __GFP_COMP;
@@ -8679,8 +8701,8 @@ static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)
 	/*
 	 * Determine the number of objects per slab
 	 */
-	s->oo = oo_make(order, size);
-	s->min = oo_make(get_order(size), size);
+	s->oo = oo_make(s, order);
+	s->min = oo_make(s, get_order(size));
 
 	return !!oo_objects(s->oo);
 }
@@ -8944,6 +8966,8 @@ void __check_heap_object(const void *ptr, unsigned long n,
 		if (check_requested && (!object || ptr < object))
 			usercopy_abort("KFENCE object start", s->name, to_user, 0, n);
 		offset = ptr - object;
+	} else if (s->flags & SLAB_SINGLE_OBJECT) {
+		offset = ptr - slab_address(slab);
 	} else {
 		offset = (ptr - slab_address(slab)) % s->size;
 	}
@@ -9395,8 +9419,11 @@ int do_kmem_cache_create(struct kmem_cache *s, const char *name,
 	 * The larger the object size is, the more slabs we want on the partial
 	 * list to avoid pounding the page allocator excessively.
 	 */
-	s->min_partial = min_t(unsigned long, MAX_PARTIAL, ilog2(s->size) / 2);
-	s->min_partial = max_t(unsigned long, MIN_PARTIAL, s->min_partial);
+	if (s->flags & SLAB_SINGLE_OBJECT)
+		s->min_partial = 0;
+	else
+		s->min_partial = clamp_t(unsigned long, ilog2(s->size) / 2,
+					 MIN_PARTIAL, MAX_PARTIAL);
 
 	s->cpu_sheaves = alloc_percpu(struct slub_percpu_sheaves);
 	if (!s->cpu_sheaves) {
@@ -9860,6 +9887,8 @@ static ssize_t min_partial_store(struct kmem_cache *s, const char *buf,
 	err = kstrtoul(buf, 10, &min);
 	if (err)
 		return err;
+	if (min && (s->flags & SLAB_SINGLE_OBJECT))
+		return -EINVAL;
 
 	s->min_partial = min;
 	return length;

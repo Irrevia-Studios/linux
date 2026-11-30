@@ -699,9 +699,10 @@ __FORTIFY_INLINE void *memchr_inv(const void * const POS0 p, int c, size_t size)
 	return __real_memchr_inv(p, c, size);
 }
 
-extern void *__real_kmemdup(const void *src, size_t len, gfp_t gfp) __RENAME(kmemdup_noprof)
-								    __realloc_size(2);
-__FORTIFY_INLINE void *kmemdup_noprof(const void * const POS0 p, size_t size, gfp_t gfp)
+extern void *__real_kmemdup(const void *src, size_t len, gfp_t gfp DECL_KMALLOC_DOMAIN)
+	__RENAME(kmemdup_noprof) __realloc_size(2);
+__FORTIFY_INLINE void *kmemdup_noprof(const void * const POS0 p, size_t size,
+				     gfp_t gfp DECL_KMALLOC_DOMAIN)
 {
 	const size_t p_size = __struct_size(p);
 
@@ -709,10 +710,9 @@ __FORTIFY_INLINE void *kmemdup_noprof(const void * const POS0 p, size_t size, gf
 		__read_overflow();
 	if (p_size < size)
 		fortify_panic(FORTIFY_FUNC_kmemdup, FORTIFY_READ, p_size, size,
-			      __real_kmemdup(p, 0, gfp));
-	return __real_kmemdup(p, size, gfp);
+			      __real_kmemdup(p, 0, gfp PASS_KMALLOC_DOMAIN(domain)));
+	return __real_kmemdup(p, size, gfp PASS_KMALLOC_DOMAIN(domain));
 }
-#define kmemdup(...)	alloc_hooks(kmemdup_noprof(__VA_ARGS__))
 
 /**
  * strcpy - Copy a string into another string buffer

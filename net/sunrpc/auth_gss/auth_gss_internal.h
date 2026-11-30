@@ -35,7 +35,7 @@ simple_get_netobj_noprof(const void *p, const void *end, struct xdr_netobj *dest
 	if (unlikely(q > end || q < p))
 		return ERR_PTR(-EFAULT);
 	if (len) {
-		dest->data = kmemdup_noprof(p, len, GFP_KERNEL);
+		dest->data = kmemdup_noprof(p, len, GFP_KERNEL PASS_KMALLOC_DOMAIN(KMALLOC_DOMAIN));
 		if (unlikely(dest->data == NULL))
 			return ERR_PTR(-ENOMEM);
 	} else

@@ -1015,6 +1015,17 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 	unsigned int aligned_size = kmalloc_info[idx].size;
 	int aligned_idx = idx;
 
+#ifdef CONFIG_KMALLOC_PARTITION_DOMAINS
+	/* Networking and drivers use only the pointer and pointer-free groups. */
+	if (normal && base >= KMALLOC_PARTITION_START + KMALLOC_SUBSYSTEM_LAYOUTS &&
+	    base <= KMALLOC_PARTITION_END)
+		return;
+
+	/* Generic core allocations keep a private slab even without a type. */
+	if (!normal)
+		flags |= SLAB_SINGLE_OBJECT | SLAB_NO_SHEAVES;
+#endif
+
 	if (!IS_ENABLED(CONFIG_SLUB_TINY) && base == KMALLOC_RECLAIM) {
 		flags |= SLAB_RECLAIM_ACCOUNT;
 	} else if (IS_ENABLED(CONFIG_MEMCG) && base == KMALLOC_CGROUP) {
@@ -1034,7 +1045,8 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 	}
 
 #ifdef CONFIG_KMALLOC_PARTITION_CACHES
-	if (base >= KMALLOC_PARTITION_START && base <= KMALLOC_PARTITION_END)
+	if (IS_ENABLED(CONFIG_KMALLOC_PARTITION_DOMAINS) ||
+	    (base >= KMALLOC_PARTITION_START && base <= KMALLOC_PARTITION_END))
 		flags |= SLAB_NO_MERGE;
 #endif
 
@@ -1072,8 +1084,13 @@ new_kmalloc_cache(int idx, enum kmalloc_cache_type type)
 			.v = normal / NR_KMALLOC_CORE_TYPES * KMALLOC_DOMAIN_LAYOUTS,
 		};
 
-		if (base <= KMALLOC_PARTITION_END)
-			token.v += base - KMALLOC_PARTITION_START;
+		if (base <= KMALLOC_PARTITION_END) {
+			unsigned int layout = base - KMALLOC_PARTITION_START;
+
+			if (normal)
+				layout *= KMALLOC_DOMAIN_LAYOUTS / KMALLOC_SUBSYSTEM_LAYOUTS;
+			token.v += layout;
+		}
 		s->kmalloc_buckets = kmalloc_domain_owner(token);
 #endif
 		kmalloc_caches[type][aligned_idx] = s;
