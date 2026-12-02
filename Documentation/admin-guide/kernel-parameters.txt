@@ -7401,7 +7401,8 @@ Kernel parameters
 			is in page units and it defines how many pages prior
 			to (for stacks growing down) resp. after (for stacks
 			growing up) the main stack are reserved for no other
-			mapping. Default value is 256 pages.
+			mapping. Default value is 256 pages. With
+			CONFIG_HARDENED_USER_ASLR, the gap is at least one page.
 
 	stack_depot_disable= [KNL,EARLY]
 			Setting this to true through kernel command line will

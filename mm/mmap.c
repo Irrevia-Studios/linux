@@ -959,16 +959,17 @@ find_vma_prev(struct mm_struct *mm, unsigned long addr,
 }
 
 /* enforced gap between the expanding stack and other mappings. */
-unsigned long stack_guard_gap = 256UL<<PAGE_SHIFT;
+unsigned long stack_guard_gap __ro_after_init = 256UL << PAGE_SHIFT;
 
 static int __init cmdline_parse_stack_guard_gap(char *p)
 {
 	unsigned long val;
-	char *endptr;
 
-	val = simple_strtoul(p, &endptr, 10);
-	if (!*endptr)
+	if (!kstrtoul(p, 10, &val) && val <= ULONG_MAX >> PAGE_SHIFT) {
+		if (IS_ENABLED(CONFIG_HARDENED_USER_ASLR))
+			val = max(val, 1UL);
 		stack_guard_gap = val << PAGE_SHIFT;
+	}
 
 	return 1;
 }
