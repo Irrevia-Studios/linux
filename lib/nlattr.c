@@ -828,16 +828,27 @@ EXPORT_SYMBOL(nla_strdup);
  * @src: netlink attribute to copy from
  * @count: size of the destination area
  *
- * Note: The number of bytes copied is limited by the length of
- *       attribute's payload. memcpy
+ * The number of bytes copied is limited by the length of the attribute's
+ * payload. Zero-fill any remaining destination bytes.
  *
- * Returns the number of bytes copied.
+ * Returns the number of bytes copied, or -EINVAL for a negative length.
  */
 int nla_memcpy(void *dest, const struct nlattr *src, int count)
 {
-	int minlen = min_t(int, count, nla_len(src));
+	int attrlen, minlen;
 
-	memcpy(dest, nla_data(src), minlen);
+	if (unlikely(count < 0))
+		return -EINVAL;
+	if (!count)
+		return 0;
+
+	attrlen = nla_len(src);
+	if (unlikely(attrlen < 0))
+		return -EINVAL;
+
+	minlen = min(count, attrlen);
+	if (minlen)
+		memcpy(dest, nla_data(src), minlen);
 	if (count > minlen)
 		memset(dest + minlen, 0, count - minlen);
 
@@ -854,12 +865,17 @@ EXPORT_SYMBOL(nla_memcpy);
 int nla_memcmp(const struct nlattr *nla, const void *data,
 			     size_t size)
 {
-	int d = nla_len(nla) - size;
+	int attrlen = nla_len(nla);
+	int d;
 
-	if (d == 0)
-		d = memcmp(nla_data(nla), data, size);
+	if (unlikely(attrlen < 0 || size > INT_MAX))
+		return -1;
 
-	return d;
+	d = attrlen - (int)size;
+	if (d || !size)
+		return d;
+
+	return memcmp(nla_data(nla), data, size);
 }
 EXPORT_SYMBOL(nla_memcmp);
 
@@ -887,6 +903,16 @@ int nla_strcmp(const struct nlattr *nla, const char *str)
 EXPORT_SYMBOL(nla_strcmp);
 
 #ifdef CONFIG_NET
+static bool nla_payload_fits(int attrlen)
+{
+	return attrlen >= 0 && attrlen <= U16_MAX - NLA_HDRLEN;
+}
+
+static bool nla_nohdr_payload_fits(int attrlen)
+{
+	return attrlen >= 0 && attrlen <= INT_MAX - (NLA_ALIGNTO - 1);
+}
+
 /**
  * __nla_reserve - reserve room for attribute on the skb
  * @skb: socket buffer to reserve room on
@@ -961,12 +987,12 @@ EXPORT_SYMBOL(__nla_reserve_nohdr);
  * Adds a netlink attribute header to a socket buffer and reserves
  * room for the payload but does not copy it.
  *
- * Returns NULL if the tailroom of the skb is insufficient to store
- * the attribute header and payload.
+ * Returns NULL for an invalid length or insufficient tailroom.
  */
 struct nlattr *nla_reserve(struct sk_buff *skb, int attrtype, int attrlen)
 {
-	if (unlikely(skb_tailroom(skb) < nla_total_size(attrlen)))
+	if (unlikely(!nla_payload_fits(attrlen) ||
+		     skb_tailroom(skb) < nla_total_size(attrlen)))
 		return NULL;
 
 	return __nla_reserve(skb, attrtype, attrlen);
@@ -984,13 +1010,15 @@ EXPORT_SYMBOL(nla_reserve);
  * room for the payload but does not copy it. It also ensure that this
  * attribute will have a 64-bit aligned nla_data() area.
  *
- * Returns NULL if the tailroom of the skb is insufficient to store
- * the attribute header and payload.
+ * Returns NULL for an invalid length or insufficient tailroom.
  */
 struct nlattr *nla_reserve_64bit(struct sk_buff *skb, int attrtype, int attrlen,
 				 int padattr)
 {
 	size_t len;
+
+	if (unlikely(!nla_payload_fits(attrlen)))
+		return NULL;
 
 	if (nla_need_padding_for_64bit(skb))
 		len = nla_total_size_64bit(attrlen);
@@ -1010,12 +1038,12 @@ EXPORT_SYMBOL(nla_reserve_64bit);
  *
  * Reserves room for attribute payload without a header.
  *
- * Returns NULL if the tailroom of the skb is insufficient to store
- * the attribute payload.
+ * Returns NULL for an invalid length or insufficient tailroom.
  */
 void *nla_reserve_nohdr(struct sk_buff *skb, int attrlen)
 {
-	if (unlikely(skb_tailroom(skb) < NLA_ALIGN(attrlen)))
+	if (unlikely(!nla_nohdr_payload_fits(attrlen) ||
+		     skb_tailroom(skb) < NLA_ALIGN(attrlen)))
 		return NULL;
 
 	return __nla_reserve_nohdr(skb, attrlen);
@@ -1088,15 +1116,17 @@ EXPORT_SYMBOL(__nla_put_nohdr);
  * @attrlen: length of attribute payload
  * @data: head of attribute payload
  *
- * Returns -EMSGSIZE if the tailroom of the skb is insufficient to store
- * the attribute header and payload.
+ * Returns -EMSGSIZE for an invalid length or insufficient tailroom.
  */
 int nla_put(struct sk_buff *skb, int attrtype, int attrlen, const void *data)
 {
-	if (unlikely(skb_tailroom(skb) < nla_total_size(attrlen)))
+	struct nlattr *nla = nla_reserve(skb, attrtype, attrlen);
+
+	if (unlikely(!nla))
 		return -EMSGSIZE;
 
-	__nla_put(skb, attrtype, attrlen, data);
+	if (attrlen)
+		memcpy(nla_data(nla), data, attrlen);
 	return 0;
 }
 EXPORT_SYMBOL(nla_put);
@@ -1109,22 +1139,18 @@ EXPORT_SYMBOL(nla_put);
  * @data: head of attribute payload
  * @padattr: attribute type for the padding
  *
- * Returns -EMSGSIZE if the tailroom of the skb is insufficient to store
- * the attribute header and payload.
+ * Returns -EMSGSIZE for an invalid length or insufficient tailroom.
  */
 int nla_put_64bit(struct sk_buff *skb, int attrtype, int attrlen,
 		  const void *data, int padattr)
 {
-	size_t len;
+	struct nlattr *nla = nla_reserve_64bit(skb, attrtype, attrlen, padattr);
 
-	if (nla_need_padding_for_64bit(skb))
-		len = nla_total_size_64bit(attrlen);
-	else
-		len = nla_total_size(attrlen);
-	if (unlikely(skb_tailroom(skb) < len))
+	if (unlikely(!nla))
 		return -EMSGSIZE;
 
-	__nla_put_64bit(skb, attrtype, attrlen, data, padattr);
+	if (attrlen)
+		memcpy(nla_data(nla), data, attrlen);
 	return 0;
 }
 EXPORT_SYMBOL(nla_put_64bit);
@@ -1135,15 +1161,17 @@ EXPORT_SYMBOL(nla_put_64bit);
  * @attrlen: length of attribute payload
  * @data: head of attribute payload
  *
- * Returns -EMSGSIZE if the tailroom of the skb is insufficient to store
- * the attribute payload.
+ * Returns -EMSGSIZE for an invalid length or insufficient tailroom.
  */
 int nla_put_nohdr(struct sk_buff *skb, int attrlen, const void *data)
 {
-	if (unlikely(skb_tailroom(skb) < NLA_ALIGN(attrlen)))
+	void *start = nla_reserve_nohdr(skb, attrlen);
+
+	if (unlikely(!start))
 		return -EMSGSIZE;
 
-	__nla_put_nohdr(skb, attrlen, data);
+	if (attrlen)
+		memcpy(start, data, attrlen);
 	return 0;
 }
 EXPORT_SYMBOL(nla_put_nohdr);
@@ -1154,15 +1182,16 @@ EXPORT_SYMBOL(nla_put_nohdr);
  * @attrlen: length of attribute payload
  * @data: head of attribute payload
  *
- * Returns -EMSGSIZE if the tailroom of the skb is insufficient to store
- * the attribute payload.
+ * Returns -EMSGSIZE for an invalid length or insufficient tailroom.
  */
 int nla_append(struct sk_buff *skb, int attrlen, const void *data)
 {
-	if (unlikely(skb_tailroom(skb) < NLA_ALIGN(attrlen)))
+	if (unlikely(!nla_nohdr_payload_fits(attrlen) ||
+		     skb_tailroom(skb) < NLA_ALIGN(attrlen)))
 		return -EMSGSIZE;
 
-	skb_put_data(skb, data, attrlen);
+	if (attrlen)
+		skb_put_data(skb, data, attrlen);
 	return 0;
 }
 EXPORT_SYMBOL(nla_append);

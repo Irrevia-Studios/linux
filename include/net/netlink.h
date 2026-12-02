@@ -592,6 +592,11 @@ static inline int nlmsg_total_size(int payload)
 	return NLMSG_ALIGN(nlmsg_msg_size(payload));
 }
 
+static inline bool nlmsg_payload_fits(size_t payload)
+{
+	return payload <= INT_MAX - NLMSG_HDRLEN - (NLMSG_ALIGNTO - 1);
+}
+
 /**
  * nlmsg_padlen - length of padding at the message's tail
  * @payload: length of message payload
@@ -989,13 +994,13 @@ static inline u32 nlmsg_seq(const struct nlmsghdr *nlh)
  * @payload: length of message payload
  * @flags: message flags
  *
- * Returns: NULL if the tailroom of the skb is insufficient to store
- * the message header and payload.
+ * Returns: NULL for an invalid payload length or insufficient tailroom.
  */
 static inline struct nlmsghdr *nlmsg_put(struct sk_buff *skb, u32 portid, u32 seq,
 					 int type, int payload, int flags)
 {
-	if (unlikely(skb_tailroom(skb) < nlmsg_total_size(payload)))
+	if (unlikely(!nlmsg_payload_fits(payload) ||
+		     skb_tailroom(skb) < nlmsg_total_size(payload)))
 		return NULL;
 
 	return __nlmsg_put(skb, portid, seq, type, payload, flags);
@@ -1013,13 +1018,17 @@ static inline struct nlmsghdr *nlmsg_put(struct sk_buff *skb, u32 portid, u32 se
  */
 static inline void *nlmsg_append(struct sk_buff *skb, u32 size)
 {
-	if (unlikely(skb_tailroom(skb) < NLMSG_ALIGN(size)))
+	unsigned int len;
+
+	if (unlikely(size > INT_MAX - (NLMSG_ALIGNTO - 1)))
 		return NULL;
 
-	if (NLMSG_ALIGN(size) - size)
-		memset(skb_tail_pointer(skb) + size, 0,
-		       NLMSG_ALIGN(size) - size);
-	return __skb_put(skb, NLMSG_ALIGN(size));
+	len = NLMSG_ALIGN(size);
+	if (unlikely(skb_tailroom(skb) < len))
+		return NULL;
+	if (len != size)
+		memset(skb_tail_pointer(skb) + size, 0, len - size);
+	return __skb_put(skb, len);
 }
 
 /**
@@ -1052,6 +1061,9 @@ static inline struct nlmsghdr *nlmsg_put_answer(struct sk_buff *skb,
  */
 static inline struct sk_buff *nlmsg_new(size_t payload, gfp_t flags)
 {
+	if (unlikely(!nlmsg_payload_fits(payload)))
+		return NULL;
+
 	return alloc_skb(nlmsg_total_size(payload), flags);
 }
 
@@ -1066,6 +1078,9 @@ static inline struct sk_buff *nlmsg_new(size_t payload, gfp_t flags)
  */
 static inline struct sk_buff *nlmsg_new_large(size_t payload)
 {
+	if (unlikely(!nlmsg_payload_fits(payload)))
+		return NULL;
+
 	return netlink_alloc_large_skb(nlmsg_total_size(payload), 0);
 }
 
