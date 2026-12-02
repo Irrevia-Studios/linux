@@ -136,8 +136,8 @@ struct prctl_mm_map {
 	__u64	end_code;
 	__u64	start_data;		/* data section bounds */
 	__u64	end_data;
-	__u64	start_brk;		/* heap for brk() syscall */
-	__u64	brk;
+	__u64	start_brk;		/* Reserved former program-break range. */
+	__u64	brk;			/* Reserved former program-break value. */
 	__u64	start_stack;		/* stack starts at */
 	__u64	arg_start;		/* command line arguments bounds */
 	__u64	arg_end;

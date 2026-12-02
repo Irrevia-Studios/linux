@@ -2008,8 +2008,6 @@ static int validate_prctl_map_addr(struct prctl_mm_map *prctl_map)
 		offsetof(struct prctl_mm_map, end_code),
 		offsetof(struct prctl_mm_map, start_data),
 		offsetof(struct prctl_mm_map, end_data),
-		offsetof(struct prctl_mm_map, start_brk),
-		offsetof(struct prctl_mm_map, brk),
 		offsetof(struct prctl_mm_map, start_stack),
 		offsetof(struct prctl_mm_map, arg_start),
 		offsetof(struct prctl_mm_map, arg_end),
@@ -2037,7 +2035,6 @@ static int validate_prctl_map_addr(struct prctl_mm_map *prctl_map)
 	 (unsigned long)prctl_map->__m2) ? 0 : -EINVAL
 	error  = __prctl_check_order(start_code, <, end_code);
 	error |= __prctl_check_order(start_data,<=, end_data);
-	error |= __prctl_check_order(start_brk, <=, brk);
 	error |= __prctl_check_order(arg_start, <=, arg_end);
 	error |= __prctl_check_order(env_start, <=, env_end);
 	if (error)
@@ -2049,9 +2046,8 @@ static int validate_prctl_map_addr(struct prctl_mm_map *prctl_map)
 	/*
 	 * Neither we should allow to override limits if they set.
 	 */
-	if (check_data_rlimit(rlimit(RLIMIT_DATA), prctl_map->brk,
-			      prctl_map->start_brk, prctl_map->end_data,
-			      prctl_map->start_data))
+	if ((unsigned long)prctl_map->end_data -
+	    (unsigned long)prctl_map->start_data > rlimit(RLIMIT_DATA))
 			goto out;
 
 	error = 0;
@@ -2120,31 +2116,15 @@ static int prctl_set_mm_map(int opt, const void __user *addr, unsigned long data
 			return error;
 	}
 
-	/*
-	 * arg_lock protects concurrent updates but we still need mmap_lock for
-	 * read to exclude races with sys_brk.
-	 */
 	mmap_read_lock(mm);
 
-	/*
-	 * We don't validate if these members are pointing to
-	 * real present VMAs because application may have correspond
-	 * VMAs already unmapped and kernel uses these members for statistics
-	 * output in procfs mostly, except
-	 *
-	 *  - @start_brk/@brk which are used in do_brk_flags but kernel lookups
-	 *    for VMAs when updating these members so anything wrong written
-	 *    here cause kernel to swear at userspace program but won't lead
-	 *    to any problem in kernel itself
-	 */
+	/* The reported addresses may refer to VMAs that have already been removed. */
 
 	spin_lock(&mm->arg_lock);
 	mm->start_code	= prctl_map.start_code;
 	mm->end_code	= prctl_map.end_code;
 	mm->start_data	= prctl_map.start_data;
 	mm->end_data	= prctl_map.end_data;
-	mm->start_brk	= prctl_map.start_brk;
-	mm->brk		= prctl_map.brk;
 	mm->start_stack	= prctl_map.start_stack;
 	mm->arg_start	= prctl_map.arg_start;
 	mm->arg_end	= prctl_map.arg_end;
@@ -2235,9 +2215,8 @@ static int prctl_set_mm(int opt, unsigned long addr,
 	error = -EINVAL;
 
 	/*
-	 * arg_lock protects concurrent updates of arg boundaries, we need
-	 * mmap_lock for a) concurrent sys_brk, b) finding VMA for addr
-	 * validation.
+	 * arg_lock protects concurrent updates of argument boundaries.
+	 * mmap_lock protects the VMA lookup for address validation.
 	 */
 	mmap_read_lock(mm);
 	vma = find_vma(mm, addr);
@@ -2247,8 +2226,6 @@ static int prctl_set_mm(int opt, unsigned long addr,
 	prctl_map.end_code	= mm->end_code;
 	prctl_map.start_data	= mm->start_data;
 	prctl_map.end_data	= mm->end_data;
-	prctl_map.start_brk	= mm->start_brk;
-	prctl_map.brk		= mm->brk;
 	prctl_map.start_stack	= mm->start_stack;
 	prctl_map.arg_start	= mm->arg_start;
 	prctl_map.arg_end	= mm->arg_end;
@@ -2270,12 +2247,6 @@ static int prctl_set_mm(int opt, unsigned long addr,
 		break;
 	case PR_SET_MM_START_STACK:
 		prctl_map.start_stack = addr;
-		break;
-	case PR_SET_MM_START_BRK:
-		prctl_map.start_brk = addr;
-		break;
-	case PR_SET_MM_BRK:
-		prctl_map.brk = addr;
 		break;
 	case PR_SET_MM_ARG_START:
 		prctl_map.arg_start = addr;
@@ -2320,8 +2291,6 @@ static int prctl_set_mm(int opt, unsigned long addr,
 	mm->end_code	= prctl_map.end_code;
 	mm->start_data	= prctl_map.start_data;
 	mm->end_data	= prctl_map.end_data;
-	mm->start_brk	= prctl_map.start_brk;
-	mm->brk		= prctl_map.brk;
 	mm->start_stack	= prctl_map.start_stack;
 	mm->arg_start	= prctl_map.arg_start;
 	mm->arg_end	= prctl_map.arg_end;

@@ -56,5 +56,4 @@ void setup_initial_init_mm(void *start_code, void *end_code,
 	init_mm.start_code = (unsigned long)start_code;
 	init_mm.end_code = (unsigned long)end_code;
 	init_mm.end_data = (unsigned long)end_data;
-	init_mm.brk = (unsigned long)brk;
 }

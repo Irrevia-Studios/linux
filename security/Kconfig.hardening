@@ -29,13 +29,12 @@ config HARDENED_USER_ASLR
 	bool "Use the hardened userspace address layout"
 	depends on HAVE_ARCH_MMAP_RND_BITS && (X86_64 || ARM64)
 	help
-	  Start native ELF PIE placement at 4 GiB before applying ASLR.
+	  Keep native ELF PIE placement at or above 4 GiB, with bias
+	  aligned to the ELF load segments. Keep at least a page of
+	  stack guard space.
 	  Derive stack displacement from mmap entropy with a limit based
 	  on the address space. Randomize the initial argument string
 	  cursor within its first page.
-
-	  Randomize the ELF program break at byte granularity. Account
-	  for its leading partial page before starting the process.
 
 config RESTRICT_UNPRIVILEGED_USERNS
 	bool "Restrict unprivileged creation of user namespaces"

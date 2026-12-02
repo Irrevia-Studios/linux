@@ -455,11 +455,6 @@ static void get_vma_name(struct vm_area_struct *vma,
 		return;
 	}
 
-	if (vma_is_initial_heap(vma)) {
-		*name = "[heap]";
-		return;
-	}
-
 	if (vma_is_initial_stack(vma)) {
 		*name = "[stack]";
 		return;
@@ -3565,8 +3560,6 @@ static int show_numa_map(struct seq_file *m, void *v)
 	if (file) {
 		seq_puts(m, " file=");
 		seq_path(m, file_user_path(file), "\n\t= ");
-	} else if (vma_is_initial_heap(vma)) {
-		seq_puts(m, " heap");
 	} else if (vma_is_initial_stack(vma)) {
 		seq_puts(m, " stack");
 	}

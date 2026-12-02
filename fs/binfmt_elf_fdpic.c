@@ -197,7 +197,7 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	unsigned long dynaddr;
 #endif
 #ifndef CONFIG_MMU
-	unsigned long stack_prot;
+	unsigned long stack_prot, stack_addr;
 #endif
 	struct file *interpreter = NULL; /* to shut gcc up */
 	char *interpreter_name = NULL;
@@ -382,8 +382,7 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 #ifdef CONFIG_MMU
 	elf_fdpic_arch_lay_out_mm(&exec_params,
 				  &interp_params,
-				  &current->mm->start_stack,
-				  &current->mm->start_brk);
+				  &current->mm->start_stack);
 
 	retval = setup_arg_pages(bprm, current->mm->start_stack,
 				 executable_stack);
@@ -415,15 +414,8 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 		interpreter = NULL;
 	}
 
-#ifdef CONFIG_MMU
-	if (!current->mm->start_brk)
-		current->mm->start_brk = current->mm->end_data;
-
-	current->mm->brk = current->mm->start_brk =
-		PAGE_ALIGN(current->mm->start_brk);
-
-#else
-	/* create a stack area and zero-size brk area */
+#ifndef CONFIG_MMU
+	/* Create the userspace stack. */
 	stack_size = (stack_size + PAGE_SIZE - 1) & PAGE_MASK;
 	if (stack_size < PAGE_SIZE * 2)
 		stack_size = PAGE_SIZE * 2;
@@ -433,20 +425,15 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	    (executable_stack == EXSTACK_DEFAULT && VM_STACK_FLAGS & VM_EXEC))
 		stack_prot |= PROT_EXEC;
 
-	current->mm->start_brk = vm_mmap(NULL, 0, stack_size, stack_prot,
-					 MAP_PRIVATE | MAP_ANONYMOUS |
-					 MAP_UNINITIALIZED | MAP_GROWSDOWN,
-					 0);
-
-	if (IS_ERR_VALUE(current->mm->start_brk)) {
-		retval = current->mm->start_brk;
-		current->mm->start_brk = 0;
+	stack_addr = vm_mmap(NULL, 0, stack_size, stack_prot,
+			     MAP_PRIVATE | MAP_ANONYMOUS |
+			     MAP_UNINITIALIZED | MAP_GROWSDOWN, 0);
+	if (IS_ERR_VALUE(stack_addr)) {
+		retval = stack_addr;
 		goto error;
 	}
 
-	current->mm->brk = current->mm->start_brk;
-	current->mm->context.end_brk = current->mm->start_brk;
-	current->mm->start_stack = current->mm->start_brk + stack_size;
+	current->mm->start_stack = stack_addr + stack_size;
 #endif
 
 	retval = create_elf_fdpic_tables(bprm, current->mm, &exec_params,
@@ -458,8 +445,6 @@ static int load_elf_fdpic_binary(struct linux_binprm *bprm)
 	kdebug("- end_code    %lx", current->mm->end_code);
 	kdebug("- start_data  %lx", current->mm->start_data);
 	kdebug("- end_data    %lx", current->mm->end_data);
-	kdebug("- start_brk   %lx", current->mm->start_brk);
-	kdebug("- brk         %lx", current->mm->brk);
 	kdebug("- start_stack %lx", current->mm->start_stack);
 
 #ifdef ELF_FDPIC_PLAT_INIT

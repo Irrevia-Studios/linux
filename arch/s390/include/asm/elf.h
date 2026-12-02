@@ -223,9 +223,7 @@ do {								\
  * Cache aliasing on the latest machines calls for a mapping granularity
  * of 512KB for the anonymous mapping base. Use a 512KB alignment and a
  * randomization of up to 1GB.
- * For the additional randomization of the program break use 32MB.
  */
-#define BRK_RND_MASK	(0x1fffUL)
 #define MMAP_RND_MASK	(0x3ff80UL)
 #define MMAP_ALIGN_MASK	(0x7fUL)
 #define STACK_RND_MASK	MMAP_RND_MASK

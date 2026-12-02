@@ -415,7 +415,7 @@ config MMAP_ALLOW_UNINITIALIZED
 	  then the flag will be ignored.
 
 	  This is taken advantage of by uClibc's malloc(), and also by
-	  ELF-FDPIC binfmt's brk and stack allocator.
+	  ELF-FDPIC binary format's stack allocator.
 
 	  Because of the obvious security issues, this option should only be
 	  enabled on embedded devices where you control what is run in

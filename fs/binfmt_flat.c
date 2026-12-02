@@ -696,17 +696,9 @@ static int load_flat_file(struct linux_binprm *bprm,
 	current->mm->end_code = end_code;
 	current->mm->start_data = datapos;
 	current->mm->end_data = datapos + data_len;
-	/*
-	 * set up the brk stuff, uses any slack left in data/bss/stack
-	 * allocation.  We put the brk after the bss (between the bss
-	 * and stack) like other platforms.
-	 * Userspace code relies on the stack pointer starting out at
-	 * an address right at the end of a page.
-	 */
-	current->mm->start_brk = datapos + data_len + bss_len;
-	current->mm->brk = (current->mm->start_brk + 3) & ~3;
 #ifndef CONFIG_MMU
-	current->mm->context.end_brk = memp + memp_size - stack_len;
+	/* Use the end of the data, BSS and stack allocation as the stack top. */
+	current->mm->start_stack = ((memp + memp_size + 3) & ~3) - 4;
 #endif
 
 	if (flags & FLAT_FLAG_KTRACE) {
@@ -903,9 +895,6 @@ static int load_flat_binary(struct linux_binprm *bprm)
 	if (!res)
 		res = create_flat_tables(bprm, bprm->p);
 #else
-	/* Stash our initial stack pointer into the mm structure */
-	current->mm->start_stack =
-		((current->mm->context.end_brk + stack_len + 3) & ~3) - 4;
 	pr_debug("sp=%lx\n", current->mm->start_stack);
 
 	/* copy the arg pages onto the stack */

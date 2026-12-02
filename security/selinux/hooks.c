@@ -4222,23 +4222,8 @@ static int selinux_file_mprotect(struct vm_area_struct *vma,
 
 	if (default_noexec &&
 	    (prot & PROT_EXEC) && !(vma->vm_flags & VM_EXEC)) {
-		/*
-		 * We don't use the vma_is_initial_heap() helper as it has
-		 * a history of problems and is currently broken on systems
-		 * where there is no heap, e.g. brk == start_brk.  Before
-		 * replacing the conditional below with vma_is_initial_heap(),
-		 * or something similar, please ensure that the logic is the
-		 * same as what we have below or you have tested every possible
-		 * corner case you can think to test.
-		 */
-		if (vma->vm_start >= vma->vm_mm->start_brk &&
-		    vma->vm_end <= vma->vm_mm->brk) {
-			rc = avc_has_perm(sid, sid, SECCLASS_PROCESS,
-					  PROCESS__EXECHEAP, NULL);
-			if (rc)
-				return rc;
-		} else if (!file && (vma_is_initial_stack(vma) ||
-			    vma_is_stack_for_current(vma))) {
+		if (!file && (vma_is_initial_stack(vma) ||
+			      vma_is_stack_for_current(vma))) {
 			rc = avc_has_perm(sid, sid, SECCLASS_PROCESS,
 					  PROCESS__EXECSTACK, NULL);
 			if (rc)

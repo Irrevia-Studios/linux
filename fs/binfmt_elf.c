@@ -851,34 +851,6 @@ static int parse_elf_properties(struct file *f, const struct elf_phdr *phdr,
 	return ret == -ENOENT ? 0 : ret;
 }
 
-static int elf_randomize_byte_brk(struct mm_struct *mm)
-{
-	unsigned long span = sizeof(elf_addr_t) == sizeof(u32) ? SZ_32M : SZ_1G;
-	unsigned long brk, mapped;
-
-	if (mm->brk >= TASK_SIZE || TASK_SIZE - mm->brk <= PAGE_SIZE)
-		return -ENOMEM;
-
-	span = min(span, TASK_SIZE - mm->brk);
-	brk = mm->brk + PAGE_SIZE + get_random_u32_below(span - PAGE_SIZE);
-
-	/*
-	 * brk(2) uses page-aligned endpoints for mapping and unmapping.
-	 * Account for the initial partial page before publishing the break.
-	 */
-	if (!PAGE_ALIGNED(brk)) {
-		mapped = vm_mmap(NULL, brk & PAGE_MASK, PAGE_SIZE,
-				 PROT_READ | PROT_WRITE,
-				 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
-				 0);
-		if (IS_ERR_VALUE(mapped))
-			return (int)mapped;
-	}
-
-	mm->start_brk = mm->brk = brk;
-	return 0;
-}
-
 static int load_elf_binary(struct linux_binprm *bprm)
 {
 	struct file *interpreter = NULL; /* to shut gcc up */
@@ -887,8 +859,6 @@ static int load_elf_binary(struct linux_binprm *bprm)
 	unsigned long error;
 	struct elf_phdr *elf_ppnt, *elf_phdata, *interp_elf_phdata = NULL;
 	struct elf_phdr *elf_property_phdata = NULL;
-	unsigned long elf_brk;
-	bool brk_moved = false;
 	int retval, i;
 	unsigned long elf_entry;
 	unsigned long e_entry;
@@ -1095,7 +1065,6 @@ out_free_interp:
 	if (retval < 0)
 		goto out_free_dentry;
 
-	elf_brk = 0;
 
 	start_code = ~0UL;
 	end_code = 0;
@@ -1190,18 +1159,12 @@ out_free_interp:
 			 * "./ld.so someprog" to test out a new version of
 			 * the loader, the subsequent program that the
 			 * loader loads must avoid the loader itself, so
-			 * they cannot share the same load range. Sufficient
-			 * room for the brk must be allocated with the
-			 * loader as well, since brk must be available with
-			 * the loader.
+			 * they cannot share the same load range.
 			 *
 			 * Therefore, programs are loaded offset from
 			 * ELF_ET_DYN_BASE and loaders are loaded into the
 			 * independently randomized mmap region (0 load_bias
 			 * without MAP_FIXED nor MAP_FIXED_NOREPLACE).
-			 *
-			 * See below for "brk" handling details, which is
-			 * also affected by program vs loader and ASLR.
 			 */
 			if (interpreter) {
 				if (hardened_pie) {
@@ -1300,7 +1263,7 @@ out_free_interp:
 		if (BAD_ADDR(k) || elf_ppnt->p_filesz > elf_ppnt->p_memsz ||
 		    elf_ppnt->p_memsz > TASK_SIZE ||
 		    TASK_SIZE - elf_ppnt->p_memsz < k) {
-			/* set_brk can never work. Avoid overflows. */
+			/* Reject an overflowing segment extent. */
 			retval = -EINVAL;
 			goto out_free_dentry;
 		}
@@ -1311,14 +1274,10 @@ out_free_interp:
 			end_code = k;
 		if (end_data < k)
 			end_data = k;
-		k = elf_ppnt->p_vaddr + elf_ppnt->p_memsz;
-		if (k > elf_brk)
-			elf_brk = k;
 	}
 
 	e_entry = elf_ex->e_entry + load_bias;
 	phdr_addr += load_bias;
-	elf_brk += load_bias;
 	start_code += load_bias;
 	end_code += load_bias;
 	start_data += load_bias;
@@ -1380,50 +1339,6 @@ out_free_interp:
 	mm->start_stack = bprm->p;
 
 	elf_coredump_set_mm_eflags(mm, elf_ex->e_flags);
-
-	/**
-	 * DOC: "brk" handling
-	 *
-	 * For architectures with ELF randomization, when executing a
-	 * loader directly (i.e. static PIE: ET_DYN without PT_INTERP),
-	 * move the brk area out of the mmap region and into the unused
-	 * ELF_ET_DYN_BASE region. Since "brk" grows up it may collide
-	 * early with the stack growing down or other regions being put
-	 * into the mmap region by the kernel (e.g. vdso).
-	 *
-	 * In the CONFIG_COMPAT_BRK case, though, everything is turned
-	 * off because we're not allowed to move the brk at all.
-	 */
-	if (!IS_ENABLED(CONFIG_COMPAT_BRK) &&
-	    IS_ENABLED(CONFIG_ARCH_HAS_ELF_RANDOMIZE) &&
-	    elf_ex->e_type == ET_DYN && !interpreter) {
-		elf_brk = ELF_ET_DYN_BASE;
-		/* This counts as moving the brk, so let brk(2) know. */
-		brk_moved = true;
-	}
-	mm->start_brk = mm->brk = ELF_PAGEALIGN(elf_brk);
-
-	if ((current->flags & PF_RANDOMIZE) && snapshot_randomize_va_space > 1) {
-		/*
-		 * If we didn't move the brk to ELF_ET_DYN_BASE (above),
-		 * leave a gap between .bss and brk.
-		 */
-		if (IS_ENABLED(CONFIG_HARDENED_USER_ASLR)) {
-			retval = elf_randomize_byte_brk(mm);
-			if (retval)
-				goto out_free_dentry;
-		} else {
-			if (!brk_moved)
-				mm->brk = mm->start_brk = mm->brk + PAGE_SIZE;
-			mm->brk = mm->start_brk = arch_randomize_brk(mm);
-		}
-		brk_moved = true;
-	}
-
-#ifdef compat_brk_randomized
-	if (brk_moved)
-		current->brk_randomized = 1;
-#endif
 
 	if (current->personality & MMAP_PAGE_ZERO) {
 		/* Why this, you ask???  Well SVr4 maps page 0 as read-only,

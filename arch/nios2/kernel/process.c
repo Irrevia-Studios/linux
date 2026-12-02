@@ -159,13 +159,11 @@ void dump(struct pt_regs *fp)
 	pr_emerg("COMM=%s PID=%d\n", current->comm, current->pid);
 
 	if (current->mm) {
-		pr_emerg("TEXT=%08x-%08x DATA=%08x-%08x BSS=%08x-%08x\n",
+		pr_emerg("TEXT=%08x-%08x DATA=%08x-%08x\n",
 			(int) current->mm->start_code,
 			(int) current->mm->end_code,
 			(int) current->mm->start_data,
-			(int) current->mm->end_data,
-			(int) current->mm->end_data,
-			(int) current->mm->brk);
+			(int) current->mm->end_data);
 		pr_emerg("USER-STACK=%08x  KERNEL-STACK=%08x\n\n",
 			(int) current->mm->start_stack,
 			(int)(((unsigned long) current) + THREAD_SIZE));

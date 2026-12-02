@@ -51,20 +51,6 @@
 #include <asm/processor.h>
 
 /*
- * Brk needs to return an error.  Still support Linux's brk(0) query idiom,
- * which OSF programs just shouldn't be doing.  We're still not quite
- * identical to OSF as we don't return 0 on success, but doing otherwise
- * would require changes to libc.  Hopefully this is good enough.
- */
-SYSCALL_DEFINE1(osf_brk, unsigned long, brk)
-{
-	unsigned long retval = sys_brk(brk);
-	if (brk && brk != retval)
-		retval = -ENOMEM;
-	return retval;
-}
- 
-/*
  * This is pure guess-work..
  */
 SYSCALL_DEFINE4(osf_set_program_attributes, unsigned long, text_start,
@@ -75,8 +61,6 @@ SYSCALL_DEFINE4(osf_set_program_attributes, unsigned long, text_start,
 
 	mm = current->mm;
 	mm->end_code = bss_start + bss_len;
-	mm->start_brk = bss_start + bss_len;
-	mm->brk = bss_start + bss_len;
 #if 0
 	printk("set_program_attributes(%lx %lx %lx %lx)\n",
 		text_start, text_len, bss_start, bss_len);
