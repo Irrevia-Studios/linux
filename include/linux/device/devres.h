@@ -45,11 +45,13 @@ void * __alloc_size(2)
 devm_kmalloc(struct device *dev, size_t size, gfp_t gfp);
 void * __must_check __realloc_size(3)
 devm_krealloc(struct device *dev, void *ptr, size_t size, gfp_t gfp);
-static inline void *devm_kzalloc(struct device *dev, size_t size, gfp_t gfp)
+static inline __alloc_size(2) void *
+devm_kzalloc(struct device *dev, size_t size, gfp_t gfp)
 {
 	return devm_kmalloc(dev, size, gfp | __GFP_ZERO);
 }
-static inline void *devm_kmalloc_array(struct device *dev, size_t n, size_t size, gfp_t flags)
+static inline __alloc_size(2, 3) void *
+devm_kmalloc_array(struct device *dev, size_t n, size_t size, gfp_t flags)
 {
 	size_t bytes;
 
@@ -58,7 +60,8 @@ static inline void *devm_kmalloc_array(struct device *dev, size_t n, size_t size
 
 	return devm_kmalloc(dev, bytes, flags);
 }
-static inline void *devm_kcalloc(struct device *dev, size_t n, size_t size, gfp_t flags)
+static inline __alloc_size(2, 3) void *
+devm_kcalloc(struct device *dev, size_t n, size_t size, gfp_t flags)
 {
 	return devm_kmalloc_array(dev, n, size, flags | __GFP_ZERO);
 }
@@ -181,8 +184,8 @@ void * __realloc_size(3)
 devm_kmemdup(struct device *dev, const void *src, size_t len, gfp_t gfp);
 const void *
 devm_kmemdup_const(struct device *dev, const void *src, size_t len, gfp_t gfp);
-static inline void *devm_kmemdup_array(struct device *dev, const void *src,
-				       size_t n, size_t size, gfp_t flags)
+static inline __realloc_size(3, 4) void *
+devm_kmemdup_array(struct device *dev, const void *src, size_t n, size_t size, gfp_t flags)
 {
 	return devm_kmemdup(dev, src, size_mul(size, n), flags);
 }
