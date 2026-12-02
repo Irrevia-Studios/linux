@@ -1128,7 +1128,8 @@ void *kmalloc(size_t size, gfp_t flags);
 #endif
 #define kmalloc(size, flags)			alloc_hooks(kmalloc_noprof(size, flags))
 
-void *_kmalloc_nolock_noprof(DECL_TOKEN_PARAMS(size, token), gfp_t gfp_flags, int node);
+void *_kmalloc_nolock_noprof(DECL_TOKEN_PARAMS(size, token), gfp_t gfp_flags, int node)
+	__alloc_size(1);
 #define kmalloc_nolock_noprof(_s, _f, _n)	_kmalloc_nolock_noprof(PASS_TOKEN_PARAMS(_s, __kmalloc_token(_s)), _f, _n)
 #if 0 /* kernel-doc */
 /**

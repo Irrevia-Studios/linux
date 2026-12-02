@@ -511,7 +511,7 @@ void dma_free_pages(struct device *dev, size_t size, struct page *page,
 int dma_mmap_pages(struct device *dev, struct vm_area_struct *vma,
 		size_t size, struct page *page);
 
-static inline void *dma_alloc_noncoherent(struct device *dev, size_t size,
+static inline __alloc_size(2) void *dma_alloc_noncoherent(struct device *dev, size_t size,
 		dma_addr_t *dma_handle, enum dma_data_direction dir, gfp_t gfp)
 {
 	struct page *page = dma_alloc_pages(dev, size, dma_handle, dir, gfp);
@@ -619,7 +619,7 @@ static inline void dma_sync_sgtable_for_device(struct device *dev,
 
 bool dma_coherent_ok(struct device *dev, phys_addr_t phys, size_t size);
 
-static inline void *dma_alloc_coherent(struct device *dev, size_t size,
+static inline __alloc_size(2) void *dma_alloc_coherent(struct device *dev, size_t size,
 		dma_addr_t *dma_handle, gfp_t gfp)
 {
 	return dma_alloc_attrs(dev, size, dma_handle, gfp,
@@ -748,14 +748,14 @@ static inline int dma_get_cache_alignment(void)
 #define __dma_from_device_group_end(GROUP)			\
 	__cacheline_group_end(GROUP) ____dma_from_device_aligned
 
-static inline void *dmam_alloc_coherent(struct device *dev, size_t size,
+static inline __alloc_size(2) void *dmam_alloc_coherent(struct device *dev, size_t size,
 		dma_addr_t *dma_handle, gfp_t gfp)
 {
 	return dmam_alloc_attrs(dev, size, dma_handle, gfp,
 			(gfp & __GFP_NOWARN) ? DMA_ATTR_NO_WARN : 0);
 }
 
-static inline void *dma_alloc_wc(struct device *dev, size_t size,
+static inline __alloc_size(2) void *dma_alloc_wc(struct device *dev, size_t size,
 				 dma_addr_t *dma_addr, gfp_t gfp)
 {
 	unsigned long attrs = DMA_ATTR_WRITE_COMBINE;

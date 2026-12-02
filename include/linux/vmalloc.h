@@ -188,7 +188,7 @@ void *__vmalloc_node_noprof(unsigned long size, unsigned long align, gfp_t gfp_m
 void *vmalloc_huge_node_noprof(unsigned long size, gfp_t gfp_mask, int node) __alloc_size(1);
 #define vmalloc_huge_node(...)	alloc_hooks(vmalloc_huge_node_noprof(__VA_ARGS__))
 
-static inline void *vmalloc_huge(unsigned long size, gfp_t gfp_mask)
+static inline __alloc_size(1) void *vmalloc_huge(unsigned long size, gfp_t gfp_mask)
 {
 	return vmalloc_huge_node(size, gfp_mask, NUMA_NO_NODE);
 }
