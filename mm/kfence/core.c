@@ -735,6 +735,7 @@ static bool __init kfence_init_pool_early(void)
 	memblock_free((void *)addr, KFENCE_POOL_SIZE - (addr - (unsigned long)__kfence_pool));
 	__kfence_pool = NULL;
 
+	memzero_explicit(kfence_metadata_init, KFENCE_METADATA_SIZE);
 	memblock_free(kfence_metadata_init, KFENCE_METADATA_SIZE);
 	kfence_metadata_init = NULL;
 
@@ -1047,6 +1048,7 @@ static int kfence_init_late(void)
 	free_size = KFENCE_POOL_SIZE - (addr - (unsigned long)__kfence_pool);
 	err = -EBUSY;
 
+	memzero_explicit(kfence_metadata_init, KFENCE_METADATA_SIZE);
 #ifdef CONFIG_CONTIG_ALLOC
 	free_contig_range(page_to_pfn(virt_to_page((void *)kfence_metadata_init)),
 			  nr_pages_meta);
