@@ -24,6 +24,7 @@
 #include <linux/moduleparam.h>
 #include <linux/nodemask.h>
 #include <linux/notifier.h>
+#include <linux/panic.h>
 #include <linux/panic_notifier.h>
 #include <linux/random.h>
 #include <linux/rcupdate.h>
@@ -43,8 +44,7 @@
 	({                                                                     \
 		const bool __cond = WARN_ON(cond);                             \
 		if (unlikely(__cond)) {                                        \
-			WRITE_ONCE(kfence_enabled, false);                     \
-			disabled_by_warn = true;                               \
+			kfence_disable_broken();                               \
 		}                                                              \
 		__cond;                                                        \
 	})
@@ -53,6 +53,18 @@
 
 bool kfence_enabled __read_mostly;
 static bool disabled_by_warn __read_mostly;
+
+static void kfence_disable_broken(void)
+{
+	WRITE_ONCE(disabled_by_warn, true);
+	smp_store_release(&kfence_enabled, false);
+}
+
+static void kfence_report_broken(const char *reason)
+{
+	pr_err("KFENCE: %s\n", reason);
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+}
 
 unsigned long kfence_sample_interval __read_mostly = CONFIG_KFENCE_SAMPLE_INTERVAL;
 EXPORT_SYMBOL_GPL(kfence_sample_interval); /* Export for test modules. */
@@ -85,7 +97,7 @@ static int param_set_sample_interval(const char *val, const struct kernel_param 
 	*((unsigned long *)kp->arg) = num;
 
 	if (num && !READ_ONCE(kfence_enabled) && system_state != SYSTEM_BOOTING)
-		return disabled_by_warn ? -EINVAL : kfence_enable_late();
+		return READ_ONCE(disabled_by_warn) ? -EINVAL : kfence_enable_late();
 	return 0;
 }
 
@@ -262,21 +274,20 @@ static bool kfence_unprotect(unsigned long addr)
 static inline unsigned long metadata_to_pageaddr(const struct kfence_metadata *meta)
 	__must_hold(&meta->lock)
 {
-	unsigned long offset = (meta - kfence_metadata + 1) * PAGE_SIZE * 2;
-	unsigned long pageaddr = (unsigned long)&__kfence_pool[offset];
-
-	/* The checks do not affect performance; only called from slow-paths. */
+	unsigned long offset, pageaddr;
 
 	/* Only call with a pointer into kfence_metadata. */
-	if (KFENCE_WARN_ON(meta < kfence_metadata ||
-			   meta >= kfence_metadata + CONFIG_KFENCE_NUM_OBJECTS))
+	if (meta < kfence_metadata ||
+	    meta >= kfence_metadata + CONFIG_KFENCE_NUM_OBJECTS)
 		return 0;
 
+	offset = (meta - kfence_metadata + 1) * PAGE_SIZE * 2;
+	pageaddr = (unsigned long)&__kfence_pool[offset];
 	/*
 	 * This metadata object only ever maps to 1 page; verify that the stored
 	 * address is in the expected range.
 	 */
-	if (KFENCE_WARN_ON(ALIGN_DOWN(meta->addr, PAGE_SIZE) != pageaddr))
+	if (ALIGN_DOWN(meta->addr, PAGE_SIZE) != pageaddr)
 		return 0;
 
 	return pageaddr;
@@ -427,7 +438,7 @@ static void *kfence_guarded_alloc(struct kmem_cache *cache, size_t size, gfp_t g
 				  u32 alloc_stack_hash)
 {
 	struct kfence_metadata *meta = NULL;
-	unsigned long flags;
+	unsigned long flags, pageaddr;
 	struct slab *slab;
 	void *addr;
 	const bool random_right_allocate = get_random_u32_below(2);
@@ -458,16 +469,29 @@ static void *kfence_guarded_alloc(struct kmem_cache *cache, size_t size, gfp_t g
 		 */
 		raw_spin_lock_irqsave(&kfence_freelist_lock, flags);
 		/* Put the object back on the freelist. */
-		list_add_tail(&meta->list, &kfence_freelist);
+		if (!READ_ONCE(disabled_by_warn))
+			list_add_tail(&meta->list, &kfence_freelist);
 		raw_spin_unlock_irqrestore(&kfence_freelist_lock, flags);
 
 		return NULL;
 	}
 
-	meta->addr = metadata_to_pageaddr(meta);
+	if (unlikely(READ_ONCE(disabled_by_warn)))
+		goto unlock;
+
+	pageaddr = metadata_to_pageaddr(meta);
+	if (unlikely(!pageaddr || (meta->state != KFENCE_OBJECT_UNUSED &&
+				   meta->state != KFENCE_OBJECT_FREED))) {
+		kfence_disable_broken();
+		raw_spin_unlock_irqrestore(&meta->lock, flags);
+		kfence_report_broken("invalid metadata for a reusable object");
+		return NULL;
+	}
+
 	/* Unprotect if we're reusing this page. */
-	if (meta->state == KFENCE_OBJECT_FREED)
-		kfence_unprotect(meta->addr);
+	if (meta->state == KFENCE_OBJECT_FREED && !kfence_unprotect(pageaddr))
+		goto unlock;
+	meta->addr = pageaddr;
 
 	/*
 	 * Note: for allocations made before RNG initialization, will always
@@ -520,6 +544,10 @@ static void *kfence_guarded_alloc(struct kmem_cache *cache, size_t size, gfp_t g
 	atomic_long_inc(&counters[KFENCE_COUNTER_ALLOCS]);
 
 	return addr;
+
+unlock:
+	raw_spin_unlock_irqrestore(&meta->lock, flags);
+	return NULL;
 }
 
 static void kfence_guarded_free(void *addr, struct kfence_metadata *meta, bool zombie)
@@ -527,7 +555,7 @@ static void kfence_guarded_free(void *addr, struct kfence_metadata *meta, bool z
 	struct kcsan_scoped_access assert_page_exclusive;
 	u32 alloc_stack_hash;
 	unsigned long flags;
-	bool init;
+	bool init, protected, bad_freelist;
 
 	raw_spin_lock_irqsave(&meta->lock, flags);
 
@@ -548,8 +576,12 @@ static void kfence_guarded_free(void *addr, struct kfence_metadata *meta, bool z
 				  KCSAN_ACCESS_SCOPED | KCSAN_ACCESS_WRITE | KCSAN_ACCESS_ASSERT,
 				  &assert_page_exclusive);
 
-	if (CONFIG_KFENCE_STRESS_TEST_FAULTS)
-		kfence_unprotect((unsigned long)addr); /* To check canary bytes. */
+	if (CONFIG_KFENCE_STRESS_TEST_FAULTS &&
+	    !kfence_unprotect((unsigned long)addr)) {
+		raw_spin_unlock_irqrestore(&meta->lock, flags);
+		kcsan_end_scoped_access(&assert_page_exclusive);
+		return;
+	}
 
 	/* Restore page protection if there was an OOB access. */
 	if (meta->unprotected_page) {
@@ -578,15 +610,21 @@ static void kfence_guarded_free(void *addr, struct kfence_metadata *meta, bool z
 		memzero_explicit(addr, meta->size);
 
 	/* Protect to detect use-after-frees. */
-	kfence_protect((unsigned long)addr);
+	protected = kfence_protect((unsigned long)addr);
 
 	kcsan_end_scoped_access(&assert_page_exclusive);
 	if (!zombie) {
 		/* Add it to the tail of the freelist for reuse. */
 		raw_spin_lock_irqsave(&kfence_freelist_lock, flags);
-		KFENCE_WARN_ON(!list_empty(&meta->list));
-		list_add_tail(&meta->list, &kfence_freelist);
+		bad_freelist = !list_empty(&meta->list);
+		if (unlikely(bad_freelist))
+			kfence_disable_broken();
+		else if (protected && !READ_ONCE(disabled_by_warn))
+			list_add_tail(&meta->list, &kfence_freelist);
 		raw_spin_unlock_irqrestore(&kfence_freelist_lock, flags);
+
+		if (unlikely(bad_freelist))
+			kfence_report_broken("freed object is already on a freelist");
 
 		atomic_long_dec(&counters[KFENCE_COUNTER_ALLOCATED]);
 		atomic_long_inc(&counters[KFENCE_COUNTER_FREES]);
@@ -1273,8 +1311,14 @@ bool kfence_handle_page_fault(unsigned long addr, bool is_write, struct pt_regs 
 	if (!is_kfence_address((void *)addr))
 		return false;
 
-	if (!READ_ONCE(kfence_enabled)) /* If disabled at runtime ... */
+	if (unlikely(READ_ONCE(disabled_by_warn)))
+		return false;
+
+	if (!smp_load_acquire(&kfence_enabled)) {
+		if (unlikely(READ_ONCE(disabled_by_warn)))
+			return false;
 		return kfence_unprotect(addr); /* ... unprotect and proceed. */
+	}
 
 	atomic_long_inc(&counters[KFENCE_COUNTER_BUGS]);
 
