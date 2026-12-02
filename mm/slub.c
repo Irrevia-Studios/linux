@@ -909,6 +909,33 @@ static inline unsigned long get_orig_size(struct kmem_cache *s, void *object)
 	return orig_size;
 }
 
+static inline bool slab_want_verify_zero(struct kmem_cache *s)
+{
+	return IS_ENABLED(CONFIG_SLAB_VERIFY_ZERO_ON_REUSE) &&
+	       slab_want_init_on_free(s);
+}
+
+static void slab_verify_zero(struct kmem_cache *s, void *object)
+{
+	unsigned long size = s->object_size;
+	bool dirty;
+
+	if (!slab_want_verify_zero(s) || !object || is_kfence_address(object))
+		return;
+
+	/* Use the size from the previous allocation when redzones need it. */
+	if (slub_debug_orig_size(s))
+		size = get_orig_size(s, object);
+	if (unlikely(!size || size > s->object_size))
+		panic("SLUB: %s: invalid payload size during zero verification\n", s->name);
+
+	metadata_access_enable();
+	dirty = memchr_inv(kasan_reset_tag(object), 0, size) != NULL;
+	metadata_access_disable();
+	if (unlikely(dirty))
+		panic("SLUB: %s: cleared payload changed before reuse\n", s->name);
+}
+
 #ifdef CONFIG_SLAB_OBJ_EXT
 
 /*
@@ -1879,6 +1906,8 @@ static noinline bool alloc_debug_processing(struct kmem_cache *s,
 		if (!alloc_consistency_checks(s, slab, object))
 			goto bad;
 	}
+
+	slab_verify_zero(s, object);
 
 	/* Success. Perform special debug activities for allocs */
 	trace(s, slab, object, 1);
@@ -2956,6 +2985,13 @@ bool slab_free_freelist_hook(struct kmem_cache *s, struct slab *slab,
 static inline void *setup_object(struct kmem_cache *s, void *object)
 {
 	unsigned long *slot;
+
+	if (slab_want_verify_zero(s)) {
+		metadata_access_enable();
+		memset_no_sanitize_memory(kasan_reset_tag(object), 0, s->object_size);
+		set_orig_size(s, object, s->object_size);
+		metadata_access_disable();
+	}
 
 	setup_object_debug(s, object);
 	object = kasan_init_slab_obj(s, object);
@@ -4858,6 +4894,9 @@ bool slab_post_alloc_hook(struct kmem_cache *s, gfp_t flags, size_t size,
 	}
 
 	for (size_t i = 0; i < size; i++) {
+		/* Debug caches verify before their redzones are initialized. */
+		if (IS_ENABLED(CONFIG_SLAB_VERIFY_ZERO_ON_REUSE) && !kmem_cache_debug(s))
+			slab_verify_zero(s, p[i]);
 		slab_canary_transition(s, p[i], true);
 		p[i] = kasan_slab_alloc(s, p[i], init_flags, kasan_init);
 
@@ -8559,7 +8598,8 @@ static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)
 	if (IS_ENABLED(CONFIG_SLAB_CANARIES))
 		size += sizeof(unsigned long);
 
-	if (((flags & SLAB_TYPESAFE_BY_RCU) && !args->use_freeptr_offset) ||
+	if (slab_want_verify_zero(s) ||
+	    ((flags & SLAB_TYPESAFE_BY_RCU) && !args->use_freeptr_offset) ||
 	    (flags & SLAB_POISON) ||
 	    (s->ctor && !args->use_freeptr_offset) ||
 	    ((flags & SLAB_RED_ZONE) &&
@@ -8573,7 +8613,8 @@ static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)
 		 * poisoning the objects, or are redzoning an object smaller
 		 * than sizeof(void *) or are redzoning an object with
 		 * slub_debug_orig_size() enabled, in which case the right
-		 * redzone may be extended.
+		 * redzone may be extended. Checking zeroed payloads on reuse
+		 * likewise requires the freelist word to be outside the object.
 		 *
 		 * The assumption that s->offset >= s->inuse means free
 		 * pointer is outside of the object is used in the
