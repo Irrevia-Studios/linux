@@ -1838,6 +1838,25 @@ static inline bool should_skip_init(gfp_t flags)
 	return (flags & __GFP_SKIP_ZERO);
 }
 
+static void verify_zeroed_pages(struct page *page, unsigned int order)
+{
+	unsigned int i;
+
+	kasan_disable_current();
+	for (i = 0; i < (1U << order); i++) {
+		void *addr = kmap_local_page(page + i);
+		bool dirty = memchr_inv(addr, 0, PAGE_SIZE) != NULL;
+
+		kunmap_local(addr);
+		if (unlikely(dirty)) {
+			kasan_enable_current();
+			panic("page allocator: cleared page changed before reuse (PFN %#lx)\n",
+			      page_to_pfn(page + i));
+		}
+	}
+	kasan_enable_current();
+}
+
 inline void post_alloc_hook(struct page *page, unsigned int order,
 				gfp_t gfp_flags, unsigned int alloc_flags)
 {
@@ -1850,6 +1869,9 @@ inline void post_alloc_hook(struct page *page, unsigned int order,
 
 	arch_alloc_page(page, order);
 	debug_pagealloc_map_pages(page, 1 << order);
+
+	if (IS_ENABLED(CONFIG_PAGE_VERIFY_ZERO_ON_REUSE) && want_init_on_free())
+		verify_zeroed_pages(page, order);
 
 	/*
 	 * Page unpoisoning must happen before memory initialization.

@@ -267,6 +267,17 @@ config INIT_ON_FREE_DEFAULT_ON
 	  touching "cold" memory areas. Most cases see 3-5% impact. Some
 	  synthetic workloads have measured as high as 8%.
 
+config PAGE_VERIFY_ZERO_ON_REUSE
+	bool "Verify cleared pages before reuse"
+	depends on !KASAN_HW_TAGS && !KMSAN
+	help
+	  When init_on_free is active, verify the full extent returned
+	  by the page allocator before any allocation-time initialization.
+	  This includes accepted boot and hotplug memory after it has
+	  passed through the allocator's release path.
+
+	  This adds a read pass over each applicable allocation.
+
 config CC_HAS_ZERO_CALL_USED_REGS
 	# supported by gcc-11 or newer and all supported versions of clang
 	def_bool $(cc-option,-fzero-call-used-regs=used-gpr)
