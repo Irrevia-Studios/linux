@@ -20,7 +20,11 @@ New device admission
 can set it to 1 to reject new connections before port reset and descriptor
 reads. The kernel logs the denied hub port with rate limiting. Root hubs
 and unchanged connections to registered devices retain normal operation.
-Setting it back to 0 allows subsequent enumeration.
+
+The same setting gates new USB gadget attachments, including software and
+VBUS-driven reconnects. An attached gadget can continue its current session
+until disconnect. Setting the switch back to 0 allows subsequent host
+enumeration and gadget attachment.
 
 Usage
 =====

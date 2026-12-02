@@ -2659,7 +2659,7 @@ int usb_new_device(struct usb_device *udev)
 	int err;
 
 	if (udev->parent) {
-		if (READ_ONCE(usb_deny_new_devices)) {
+		if (!usb_device_admission_begin()) {
 			dev_warn_ratelimited(&udev->parent->dev,
 					     "new USB device on port %d denied\n",
 					     udev->portnum);
@@ -2688,6 +2688,8 @@ int usb_new_device(struct usb_device *udev)
 	usb_disable_autosuspend(udev);
 
 	err = usb_enumerate_device(udev);	/* Read descriptors */
+	if (udev->parent)
+		usb_device_admission_end();
 	if (err < 0)
 		goto fail;
 	dev_dbg(&udev->dev, "udev %d, busnum %d, minor = %d\n",
@@ -5415,7 +5417,7 @@ static int descriptors_changed(struct usb_device *udev,
 static bool hub_port_denies_new_device(const struct usb_device *udev,
 				      u16 portchange)
 {
-	return READ_ONCE(usb_deny_new_devices) &&
+	return usb_new_devices_denied() &&
 		(!udev || udev->state == USB_STATE_NOTATTACHED ||
 		 (portchange & USB_PORT_STAT_C_CONNECTION));
 }
@@ -5431,6 +5433,7 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 	struct usb_port *port_dev = hub->ports[port1 - 1];
 	struct usb_device *udev = port_dev->child;
 	static int unreliable_port = -1;
+	bool probing = false;
 	bool retry_locked;
 
 	/* Disconnect any existing devices under this port */
@@ -5440,7 +5443,7 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 		usb_disconnect(&port_dev->child);
 	}
 
-	if (deny || READ_ONCE(usb_deny_new_devices)) {
+	if (deny || usb_new_devices_denied()) {
 		if (portstatus & USB_PORT_STAT_CONNECTION)
 			dev_warn_ratelimited(&port_dev->dev, "new USB device denied\n");
 		return;
@@ -5495,7 +5498,7 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 	status = 0;
 
 	for (i = 0; i < PORT_INIT_TRIES; i++) {
-		if (READ_ONCE(usb_deny_new_devices)) {
+		if (usb_new_devices_denied()) {
 			dev_warn_ratelimited(&port_dev->dev, "new USB device denied\n");
 			return;
 		}
@@ -5536,6 +5539,12 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 		}
 
 		/* reset (non-USB 3.0 devices) and get descriptor */
+		probing = usb_device_admission_begin();
+		if (!probing) {
+			dev_warn_ratelimited(&port_dev->dev, "new USB device denied\n");
+			status = -ENOTCONN;
+			goto loop;
+		}
 		status = hub_port_init(hub, udev, port1, i, NULL);
 		if (status < 0)
 			goto loop;
@@ -5585,6 +5594,9 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 				&& highspeed_hubs != 0)
 			check_highspeed(hub, udev, port1);
 
+		usb_device_admission_end();
+		probing = false;
+
 		/* Store the parent's children[] pointer.  At this point
 		 * udev becomes globally accessible, although presumably
 		 * no one will look at it until hdev is unlocked.
@@ -5633,6 +5645,10 @@ static void hub_port_connect(struct usb_hub *hub, int port1, u16 portstatus,
 loop_disable:
 		hub_port_disable(hub, port1, 1);
 loop:
+		if (probing) {
+			usb_device_admission_end();
+			probing = false;
+		}
 		usb_ep0_reinit(udev);
 		release_devnum(udev);
 		hub_free_dev(udev);

@@ -500,10 +500,14 @@ static void ci_otg_loc_conn(struct otg_fsm *fsm, int on)
 {
 	struct ci_hdrc	*ci = container_of(fsm, struct ci_hdrc, fsm);
 
-	if (on)
+	if (on) {
+		if (!usb_device_admission_begin())
+			return;
 		hw_write(ci, OP_USBCMD, USBCMD_RS, USBCMD_RS);
-	else
+		usb_device_admission_end();
+	} else {
 		hw_write(ci, OP_USBCMD, USBCMD_RS, 0);
+	}
 }
 
 /*

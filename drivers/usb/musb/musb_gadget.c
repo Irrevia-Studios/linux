@@ -1593,21 +1593,29 @@ musb_gadget_set_self_powered(struct usb_gadget *gadget, int is_selfpowered)
 	return 0;
 }
 
-static void musb_pullup(struct musb *musb, int is_on)
+static int musb_pullup(struct musb *musb, int is_on)
 {
 	u8 power;
 
 	power = musb_readb(musb->mregs, MUSB_POWER);
-	if (is_on)
+	if (is_on) {
+		if (power & MUSB_POWER_SOFTCONN)
+			return 0;
+		if (!usb_device_admission_begin())
+			return -EACCES;
 		power |= MUSB_POWER_SOFTCONN;
-	else
+	} else {
 		power &= ~MUSB_POWER_SOFTCONN;
+	}
 
 	/* FIXME if on, HdrcStart; if off, HdrcStop */
 
 	musb_dbg(musb, "gadget D+ pullup %s",
 		str_on_off(is_on));
 	musb_writeb(musb->mregs, MUSB_POWER, power);
+	if (is_on)
+		usb_device_admission_end();
+	return 0;
 }
 
 #if 0
@@ -1639,7 +1647,10 @@ static void musb_gadget_work(struct work_struct *work)
 	musb = container_of(work, struct musb, gadget_work.work);
 	pm_runtime_get_sync(musb->controller);
 	spin_lock_irqsave(&musb->lock, flags);
-	musb_pullup(musb, musb->softconnect);
+	if (musb_pullup(musb, musb->softconnect)) {
+		musb->softconnect = false;
+		usb_gadget_end_session(&musb->g);
+	}
 	spin_unlock_irqrestore(&musb->lock, flags);
 	pm_runtime_put_autosuspend(musb->controller);
 }
@@ -1986,6 +1997,12 @@ void musb_g_disconnect(struct musb *musb)
 	u8	devctl = musb_readb(mregs, MUSB_DEVCTL);
 
 	musb_dbg(musb, "musb_g_disconnect: devctl %02x", devctl);
+
+	if (musb->gadget_driver && usb_new_devices_denied()) {
+		musb_pullup(musb, 0);
+		musb->softconnect = false;
+		usb_gadget_end_session(&musb->g);
+	}
 
 	/* clear HR */
 	musb_writeb(mregs, MUSB_DEVCTL, devctl & MUSB_DEVCTL_SESSION);

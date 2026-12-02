@@ -179,7 +179,6 @@ extern bool is_usb_device_driver(const struct device_driver *drv);
 
 /* for labeling diagnostics */
 extern const char *usbcore_name;
-extern int usb_deny_new_devices;
 
 /* sysfs stuff */
 extern const struct attribute_group *usb_device_groups[];

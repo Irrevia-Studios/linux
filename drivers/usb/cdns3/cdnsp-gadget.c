@@ -19,6 +19,7 @@
 #include <linux/pci.h>
 #include <linux/irq.h>
 #include <linux/dmi.h>
+#include <linux/usb.h>
 
 #include "core.h"
 #include "gadget-export.h"
@@ -1289,6 +1290,9 @@ static int cdnsp_run(struct cdnsp_device *pdev,
 	u32 temp;
 	int ret;
 
+	if (!usb_device_admission_begin())
+		return -EACCES;
+
 	temp = readl(&pdev->ir_set->irq_control);
 	temp &= ~IMOD_INTERVAL_MASK;
 	temp |= ((IMOD_DEFAULT_INTERVAL / 250) & IMOD_INTERVAL_MASK);
@@ -1352,9 +1356,11 @@ static int cdnsp_run(struct cdnsp_device *pdev,
 	writel(IMAN_IE_SET(temp), &pdev->ir_set->irq_pending);
 
 	trace_cdnsp_init("Controller ready to work");
+	usb_device_admission_end();
 	return 0;
 err:
 	cdnsp_halt(pdev);
+	usb_device_admission_end();
 	return ret;
 }
 
@@ -1372,6 +1378,8 @@ static int cdnsp_gadget_udc_start(struct usb_gadget *g,
 	/* limit speed if necessary */
 	max_speed = min(driver->max_speed, g->max_speed);
 	ret = cdnsp_run(pdev, max_speed);
+	if (ret)
+		pdev->gadget_driver = NULL;
 
 	spin_unlock_irqrestore(&pdev->lock, flags);
 
@@ -1587,7 +1595,9 @@ static int cdnsp_gadget_pullup(struct usb_gadget *gadget, int is_on)
 {
 	struct cdnsp_device *pdev = gadget_to_cdnsp(gadget);
 	struct cdns *cdns = dev_get_drvdata(pdev->dev);
+	enum usb_device_speed max_speed;
 	unsigned long flags;
+	int ret = 0;
 
 	trace_cdnsp_pullup(is_on);
 
@@ -1599,16 +1609,22 @@ static int cdnsp_gadget_pullup(struct usb_gadget *gadget, int is_on)
 	spin_lock_irqsave(&pdev->lock, flags);
 
 	if (!is_on) {
-		cdnsp_reset_device(pdev);
+		if (!(pdev->cdnsp_state & CDNSP_STATE_HALTED))
+			cdnsp_reset_device(pdev);
 		cdns_clear_vbus(cdns);
 	} else {
-		cdns_set_vbus(cdns);
+		if (pdev->cdnsp_state & CDNSP_STATE_HALTED) {
+			max_speed = min(pdev->gadget_driver->max_speed, gadget->max_speed);
+			ret = cdnsp_run(pdev, max_speed);
+		}
+		if (!ret)
+			cdns_set_vbus(cdns);
 	}
 
 	spin_unlock_irqrestore(&pdev->lock, flags);
 	enable_irq(cdns->dev_irq);
 
-	return 0;
+	return ret;
 }
 
 static const struct usb_gadget_ops cdnsp_gadget_ops = {
@@ -2111,6 +2127,7 @@ static int cdnsp_gadget_suspend(struct cdns *cdns, bool do_wakeup)
 	spin_lock_irqsave(&pdev->lock, flags);
 	cdnsp_disconnect_gadget(pdev);
 	cdnsp_stop(pdev);
+	usb_gadget_end_session(&pdev->gadget);
 	spin_unlock_irqrestore(&pdev->lock, flags);
 
 	return 0;
@@ -2159,6 +2176,10 @@ static int cdnsp_gadget_resume(struct cdns *cdns, bool lost_power)
 	max_speed = min(max_speed, pdev->gadget.max_speed);
 
 	ret = cdnsp_run(pdev, max_speed);
+	if (ret == -EACCES) {
+		ret = 0;
+		goto unlock;
+	}
 
 	if (!context_lost && pdev->link_state == XDEV_U3)
 		__cdnsp_gadget_wakeup(pdev);

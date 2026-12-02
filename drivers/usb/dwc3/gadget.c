@@ -19,6 +19,7 @@
 #include <linux/list.h>
 #include <linux/dma-mapping.h>
 
+#include <linux/usb.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/gadget.h>
 
@@ -2832,6 +2833,9 @@ static int dwc3_gadget_soft_connect(struct dwc3 *dwc)
 {
 	int ret;
 
+	if (!usb_device_admission_begin())
+		return -EACCES;
+
 	/*
 	 * In the Synopsys DWC_usb31 1.90a programming guide section
 	 * 4.1.9, it specifies that for a reconnect after a
@@ -2840,11 +2844,14 @@ static int dwc3_gadget_soft_connect(struct dwc3 *dwc)
 	 */
 	ret = dwc3_core_soft_reset(dwc);
 	if (ret)
-		return ret;
+		goto out;
 
 	dwc3_event_buffers_setup(dwc);
 	__dwc3_gadget_start(dwc);
-	return dwc3_gadget_run_stop(dwc, true);
+	ret = dwc3_gadget_run_stop(dwc, true);
+out:
+	usb_device_admission_end();
+	return ret;
 }
 
 static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
@@ -2868,15 +2875,14 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	}
 
 	/*
-	 * Check the return value for successful resume, or error.  For a
-	 * successful resume, the DWC3 runtime PM resume routine will handle
-	 * the run stop sequence, so avoid duplicate operations here.
+	 * A runtime resume may already have handled the run/stop sequence.
+	 * Check the actual pull-up below: PM can succeed with the gadget
+	 * left disconnected by the admission policy.
 	 */
 	ret = pm_runtime_get_sync(dwc->dev);
-	if (!ret || ret < 0) {
+	if (ret < 0) {
 		pm_runtime_put(dwc->dev);
-		if (ret < 0)
-			pm_runtime_set_suspended(dwc->dev);
+		pm_runtime_set_suspended(dwc->dev);
 		return ret;
 	}
 
@@ -4867,7 +4873,7 @@ static void dwc3_err_recovery_work(struct work_struct *work)
 			goto err_unrecoverable;
 
 		ret = dwc3_gadget_soft_connect(dwc);
-		if (ret)
+		if (ret && ret != -EACCES)
 			goto err_unrecoverable;
 	}
 	mutex_unlock(&dwc->connect_mutex);
@@ -5060,8 +5066,15 @@ int dwc3_gadget_suspend(struct dwc3 *dwc)
 
 int dwc3_gadget_resume(struct dwc3 *dwc)
 {
+	int ret;
+
 	if (!dwc->gadget_driver || !dwc->softconnect)
 		return 0;
 
-	return dwc3_gadget_soft_connect(dwc);
+	ret = dwc3_gadget_soft_connect(dwc);
+	if (ret == -EACCES) {
+		usb_gadget_end_session(dwc->gadget);
+		return 0;
+	}
+	return ret;
 }

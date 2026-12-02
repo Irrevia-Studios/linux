@@ -57,6 +57,7 @@
  */
 
 #include <linux/dma-mapping.h>
+#include <linux/usb.h>
 #include <linux/usb/gadget.h>
 #include <linux/module.h>
 #include <linux/dmapool.h>
@@ -1859,6 +1860,10 @@ __must_hold(&priv_dev->lock)
 
 	/* Disconnection detected */
 	if (usb_ists & (USB_ISTS_DIS2I | USB_ISTS_DISI)) {
+		if (usb_new_devices_denied()) {
+			writel(USB_CONF_DEVDS, &priv_dev->regs->usb_conf);
+			usb_gadget_end_session(&priv_dev->gadget);
+		}
 		spin_unlock(&priv_dev->lock);
 		cdns3_disconnect_gadget(priv_dev);
 		spin_lock(&priv_dev->lock);
@@ -2940,7 +2945,10 @@ static int cdns3_gadget_pullup(struct usb_gadget *gadget, int is_on)
 	struct cdns3_device *priv_dev = gadget_to_cdns3_device(gadget);
 
 	if (is_on) {
+		if (!usb_device_admission_begin())
+			return -EACCES;
 		writel(USB_CONF_DEVEN, &priv_dev->regs->usb_conf);
+		usb_device_admission_end();
 	} else {
 		writel(~0, &priv_dev->regs->ep_ists);
 		writel(~0, &priv_dev->regs->usb_ists);
@@ -3495,8 +3503,8 @@ static int cdns3_gadget_resume(struct cdns *cdns, bool lost_power)
 		return 0;
 
 	cdns3_gadget_config(priv_dev);
-	if (lost_power)
-		writel(USB_CONF_DEVEN, &priv_dev->regs->usb_conf);
+	if (lost_power && cdns3_gadget_pullup(&priv_dev->gadget, 1))
+		usb_gadget_end_session(&priv_dev->gadget);
 
 	return 0;
 }
