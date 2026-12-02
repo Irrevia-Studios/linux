@@ -940,6 +940,33 @@ static inline unsigned long get_orig_size(struct kmem_cache *s, void *object)
 	return orig_size;
 }
 
+static inline bool slab_want_verify_zero(struct kmem_cache *s)
+{
+	return IS_ENABLED(CONFIG_SLAB_VERIFY_ZERO_ON_REUSE) &&
+	       slab_want_init_on_free(s);
+}
+
+static void slab_verify_zero(struct kmem_cache *s, void *object)
+{
+	unsigned long size = s->object_size;
+	bool dirty;
+
+	if (!slab_want_verify_zero(s) || !object || is_kfence_address(object))
+		return;
+
+	/* Use the size from the previous allocation when redzones need it. */
+	if (slub_debug_orig_size(s))
+		size = get_orig_size(s, object);
+	if (unlikely(!size || size > s->object_size))
+		panic("SLUB: %s: invalid payload size during zero verification\n", s->name);
+
+	metadata_access_enable();
+	dirty = memchr_inv(kasan_reset_tag(object), 0, size) != NULL;
+	metadata_access_disable();
+	if (unlikely(dirty))
+		panic("SLUB: %s: cleared payload changed before reuse\n", s->name);
+}
+
 #ifdef CONFIG_SLAB_OBJ_EXT
 
 /*
@@ -1910,6 +1937,8 @@ static noinline bool alloc_debug_processing(struct kmem_cache *s,
 		if (!alloc_consistency_checks(s, slab, object))
 			goto bad;
 	}
+
+	slab_verify_zero(s, object);
 
 	/* Success. Perform special debug activities for allocs */
 	trace(s, slab, object, 1);
@@ -2987,6 +3016,13 @@ bool slab_free_freelist_hook(struct kmem_cache *s, struct slab *slab,
 static inline void *setup_object(struct kmem_cache *s, void *object)
 {
 	unsigned long *slot;
+
+	if (slab_want_verify_zero(s)) {
+		metadata_access_enable();
+		memset_no_sanitize_memory(kasan_reset_tag(object), 0, s->object_size);
+		set_orig_size(s, object, s->object_size);
+		metadata_access_disable();
+	}
 
 	setup_object_debug(s, object);
 	object = kasan_init_slab_obj(s, object);
@@ -4889,6 +4925,9 @@ bool slab_post_alloc_hook(struct kmem_cache *s, gfp_t flags, size_t size,
 	}
 
 	for (size_t i = 0; i < size; i++) {
+		/* Debug caches verify before their redzones are initialized. */
+		if (IS_ENABLED(CONFIG_SLAB_VERIFY_ZERO_ON_REUSE) && !kmem_cache_debug(s))
+			slab_verify_zero(s, p[i]);
 		slab_canary_transition(s, p[i], true);
 		p[i] = kasan_slab_alloc(s, p[i], init_flags, kasan_init);
 
@@ -6771,20 +6810,20 @@ no_empty:
 	return 0;
 }
 
-static noinline void warn_free_bad_cache(struct kmem_cache *s,
+static noinline void report_free_bad_cache(struct kmem_cache *s,
 				       struct slab *slab, void *object)
 {
 	struct kmem_cache *owner;
 
-	if (WARN_ONCE(!slab,
-		      "kmem_cache_free(%s, %p): object is not in a slab page\n",
-		      s->name, object))
-		return;
-
-	owner = slab->slab_cache;
-	WARN_ONCE(1,
-		  "kmem_cache_free(%s, %p): object belongs to different cache %s\n",
-		  s->name, object, owner ? owner->name : "(NULL)");
+	if (!slab) {
+		pr_err("kmem_cache_free(%s, %p): object is not in a slab page\n",
+		       s->name, object);
+	} else {
+		owner = slab->slab_cache;
+		pr_err("kmem_cache_free(%s, %p): object belongs to different cache %s\n",
+		       s->name, object, owner ? owner->name : "(NULL)");
+	}
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 }
 
 static __always_inline bool slab_free_valid_cache(struct kmem_cache *s,
@@ -6799,7 +6838,7 @@ static __always_inline bool slab_free_valid_cache(struct kmem_cache *s,
 	if (likely(slab && slab->slab_cache == s))
 		return true;
 
-	warn_free_bad_cache(s, slab, object);
+	report_free_bad_cache(s, slab, object);
 	return false;
 }
 
@@ -6826,13 +6865,13 @@ static __always_inline bool slab_object_is_start(struct kmem_cache *s,
 			s->size;
 }
 
-static noinline void warn_free_bad_object(struct kmem_cache *s, void *object)
+static noinline void report_free_bad_object(struct kmem_cache *s, void *object)
 {
 	if (kasan_slab_pre_free(s, object, false))
 		return;
 
-	WARN_ONCE(1, "SLUB: %s: invalid object start on free: %p\n",
-		  s->name, object);
+	pr_err("SLUB: %s: invalid object start on free: %p\n", s->name, object);
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 }
 
 static __always_inline bool slab_check_object_start(const struct kmem_cache *s)
@@ -6849,7 +6888,7 @@ static __always_inline bool slab_free_valid_object(struct kmem_cache *s,
 	    likely(slab_object_is_start(s, slab, object)))
 		return true;
 
-	warn_free_bad_object(s, object);
+	report_free_bad_object(s, object);
 	return false;
 }
 
@@ -7221,22 +7260,28 @@ static void free_large_kmalloc(struct page *page, void *object)
 {
 	unsigned int order;
 
-	if (WARN_ON_ONCE(!PageLargeKmalloc(page))) {
-		dump_page(page, "Not a kmalloc allocation");
+	if (unlikely(!PageLargeKmalloc(page))) {
+		pr_err("SLUB: free of a non-kmalloc page: %p\n", object);
+		add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 		return;
 	}
 
 	if (unlikely(kasan_reset_tag(object) != page_address(page))) {
 		if (kasan_enabled())
 			kasan_kfree_large(object);
-		else
-			WARN_ONCE(1, "SLUB: invalid large kmalloc base: %p\n", object);
+		else {
+			pr_err("SLUB: invalid large kmalloc base: %p\n", object);
+			add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+		}
 		return;
 	}
 
 	order = compound_order(page);
-	if (WARN_ON_ONCE(!order || order > KMALLOC_MAX_ORDER))
+	if (unlikely(!order || order > KMALLOC_MAX_ORDER)) {
+		pr_err("SLUB: invalid large kmalloc order %u on free: %p\n", order, object);
+		add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 		return;
+	}
 
 	kmemleak_free(object);
 	kasan_kfree_large(object);
@@ -7317,6 +7362,7 @@ EXPORT_SYMBOL(kfree);
  */
 void kfree_nolock(const void *object)
 {
+	struct page *page;
 	struct slab *slab;
 	struct kmem_cache *s;
 	void *x = (void *)object;
@@ -7325,9 +7371,17 @@ void kfree_nolock(const void *object)
 	if (unlikely(ZERO_OR_NULL_PTR(object)))
 		return;
 
-	slab = virt_to_slab(object);
+	page = virt_to_page(object);
+	slab = page_slab(page);
 	if (unlikely(!slab)) {
-		WARN_ONCE(1, "large_kmalloc is not supported by kfree_nolock()");
+		if (PageLargeKmalloc(page) &&
+		    kasan_reset_tag(object) == page_address(page)) {
+			WARN_ONCE(1, "%s() does not support large kmalloc\n", __func__);
+			return;
+		}
+
+		pr_err("SLUB: %s(): invalid non-slab object %p\n", __func__, object);
+		add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 		return;
 	}
 
@@ -7389,6 +7443,13 @@ struct kmalloc_resize_info {
 	size_t requested;
 };
 
+static __cold bool reject_kmalloc_resize(const void *object, const char *reason)
+{
+	pr_err("SLUB: cannot resize %p: %s\n", object, reason);
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+	return false;
+}
+
 static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *info)
 {
 	struct page *page;
@@ -7401,27 +7462,32 @@ static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *i
 		return false;
 
 	if (is_kfence_address(p)) {
-		if (WARN_ON_ONCE(kfence_object_start(p) != p))
-			return false;
+		if (unlikely(kfence_object_start(p) != p))
+			return reject_kmalloc_resize(p, "invalid KFENCE object start");
 		info->requested = info->capacity = kfence_ksize(p);
+		if (unlikely(!info->capacity))
+			return reject_kmalloc_resize(p, "missing KFENCE object size");
 #ifdef CONFIG_SLAB_BUCKETS
 		slab = virt_to_slab(p);
-		if (slab && slab->slab_cache)
-			info->buckets = slab->slab_cache->kmalloc_buckets;
+		if (unlikely(!slab || !slab->slab_cache))
+			return reject_kmalloc_resize(p, "missing KFENCE slab cache");
+		info->buckets = slab->slab_cache->kmalloc_buckets;
 #endif
-		return info->capacity != 0;
+		return true;
 	}
 
-	if (WARN_ON_ONCE(!virt_addr_valid(kasan_reset_tag(p))))
-		return false;
+	if (unlikely(!virt_addr_valid(kasan_reset_tag(p))))
+		return reject_kmalloc_resize(p, "address outside the direct map");
 
 	page = virt_to_page(p);
 	slab = page_slab(page);
 	if (!slab) {
-		if (WARN_ON_ONCE(!PageLargeKmalloc(page) ||
-				 kasan_reset_tag(p) != page_address(page) ||
-				 !compound_order(page)))
-			return false;
+		if (unlikely(!PageLargeKmalloc(page)))
+			return reject_kmalloc_resize(p, "non-kmalloc page");
+		if (unlikely(kasan_reset_tag(p) != page_address(page)))
+			return reject_kmalloc_resize(p, "invalid large kmalloc base");
+		if (unlikely(!compound_order(page)))
+			return reject_kmalloc_resize(p, "invalid large kmalloc order");
 		info->capacity = large_kmalloc_size(page);
 		info->requested = large_kmalloc_requested_size(page, info->capacity);
 		if (IS_ENABLED(CONFIG_SLAB_BUCKETS))
@@ -7432,8 +7498,10 @@ static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *i
 	}
 
 	info->cache = slab->slab_cache;
-	if (WARN_ON_ONCE(!slab_object_is_start(info->cache, slab, p)))
-		return false;
+	if (unlikely(!info->cache))
+		return reject_kmalloc_resize(p, "missing slab cache");
+	if (unlikely(!slab_object_is_start(info->cache, slab, p)))
+		return reject_kmalloc_resize(p, "invalid slab object start");
 
 	slab_canary_check(info->cache, p, true);
 #ifdef CONFIG_SLAB_BUCKETS
@@ -7441,8 +7509,9 @@ static bool get_kmalloc_resize_info(const void *p, struct kmalloc_resize_info *i
 #endif
 	info->capacity = info->cache->object_size;
 	info->requested = get_orig_size(info->cache, (void *)p);
-	return !WARN_ON_ONCE(!info->requested ||
-			     info->requested > info->capacity);
+	if (unlikely(!info->requested || info->requested > info->capacity))
+		return reject_kmalloc_resize(p, "invalid slab request size");
+	return true;
 }
 
 static void copy_kmalloc_for_resize(void *dst, const void *src, size_t new_size,
@@ -7645,8 +7714,10 @@ void *__kvmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), unsigned long 
 	if (ret && buckets) {
 		struct vm_struct *vm = find_vm_area(ret);
 
-		if (WARN_ON_ONCE(!vm)) {
-			vfree(ret);
+		if (unlikely(!vm)) {
+			pr_err("SLUB: missing vmalloc area for bucket allocation %p\n", ret);
+			/* Releasing the mapping requires its area descriptor. */
+			add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 			return NULL;
 		}
 		vm->kmalloc_buckets = buckets;
@@ -8599,7 +8670,8 @@ static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)
 	if (IS_ENABLED(CONFIG_SLAB_CANARIES))
 		size += sizeof(unsigned long);
 
-	if (((flags & SLAB_TYPESAFE_BY_RCU) && !args->use_freeptr_offset) ||
+	if (slab_want_verify_zero(s) ||
+	    ((flags & SLAB_TYPESAFE_BY_RCU) && !args->use_freeptr_offset) ||
 	    (flags & SLAB_POISON) ||
 	    (s->ctor && !args->use_freeptr_offset) ||
 	    ((flags & SLAB_RED_ZONE) &&
@@ -8613,7 +8685,8 @@ static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)
 		 * poisoning the objects, or are redzoning an object smaller
 		 * than sizeof(void *) or are redzoning an object with
 		 * slub_debug_orig_size() enabled, in which case the right
-		 * redzone may be extended.
+		 * redzone may be extended. Checking zeroed payloads on reuse
+		 * likewise requires the freelist word to be outside the object.
 		 *
 		 * The assumption that s->offset >= s->inuse means free
 		 * pointer is outside of the object is used in the

@@ -23,6 +23,7 @@
 #include <linux/kallsyms.h>
 #include <linux/list.h>
 #include <linux/notifier.h>
+#include <linux/panic.h>
 #include <linux/rbtree.h>
 #include <linux/xarray.h>
 #include <linux/io.h>
@@ -4520,8 +4521,10 @@ need_realloc:
 	if (vm && vm->kmalloc_buckets) {
 		struct vm_struct *replacement = find_vm_area(n);
 
-		if (WARN_ON_ONCE(!replacement)) {
-			vfree(n);
+		if (unlikely(!replacement)) {
+			pr_err("vmalloc: missing area for kmalloc bucket replacement %p\n", n);
+			/* Releasing the mapping requires its area descriptor. */
+			add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 			return NULL;
 		}
 		replacement->kmalloc_buckets = vm->kmalloc_buckets;

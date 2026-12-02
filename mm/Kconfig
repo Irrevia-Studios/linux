@@ -250,6 +250,18 @@ config SLAB_QUARANTINE
 	  memory offlining releases queued objects. Frees that cannot enqueue
 	  continue immediately.
 
+config SLAB_VERIFY_ZERO_ON_REUSE
+	bool "Verify cleared slab payloads before reuse"
+	depends on !SLUB_TINY && !KASAN_GENERIC && !KASAN_HW_TAGS
+	help
+	  When init_on_free is active, verify the cleared payload before
+	  an allocation can initialize it. Keep freelist metadata outside
+	  the checked payload and initialize new slots to the same state.
+	  Caches excluded from init_on_free and KFENCE keep their own
+	  initialization policies.
+
+	  This scans the payload on each applicable reuse.
+
 config SLAB_BUCKETS
 	bool "Support allocation from separate kmalloc buckets"
 	depends on !SLUB_TINY
