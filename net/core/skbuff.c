@@ -3048,7 +3048,7 @@ int skb_copy_bits(const struct sk_buff *skb, int offset, void *to, int len)
 	struct sk_buff *frag_iter;
 	int i, copy;
 
-	if (offset > (int)skb->len - len)
+	if (len < 0 || offset > (int)skb->len - len)
 		goto fault;
 
 	/* Copy header. */
@@ -3485,7 +3485,7 @@ int skb_store_bits(struct sk_buff *skb, int offset, const void *from, int len)
 	struct sk_buff *frag_iter;
 	int i, copy;
 
-	if (offset > (int)skb->len - len)
+	if (len < 0 || offset > (int)skb->len - len)
 		goto fault;
 
 	if ((copy = start - offset) > 0) {
