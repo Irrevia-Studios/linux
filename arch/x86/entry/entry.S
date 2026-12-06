@@ -43,10 +43,15 @@ EXPORT_SYMBOL(__WARN_trap)
 .popsection
 
 /*
- * Define the VERW operand that is disguised as entry code so that
- * it can be referenced with KPTI enabled. This ensures VERW can be
- * used late in exit-to-user path after page tables are switched.
+ * Keep the VERW operand in the shared entry mapping for use after
+ * switching to the user page tables. The x86-64 PTI entry relocator
+ * needs to distinguish it from instructions.
  */
+#if defined(CONFIG_X86_64) && defined(CONFIG_MITIGATION_PAGE_TABLE_ISOLATION)
+.pushsection .entry.rodata, "a"
+.balign L1_CACHE_BYTES
+SYM_DATA(x86_verw_sel, .word __KERNEL_DS)
+#else
 .pushsection .entry.text, "ax"
 
 .align L1_CACHE_BYTES, 0xcc
@@ -56,6 +61,7 @@ SYM_CODE_START_NOALIGN(x86_verw_sel)
 	.word __KERNEL_DS
 .align L1_CACHE_BYTES, 0xcc
 SYM_CODE_END(x86_verw_sel);
+#endif
 EXPORT_SYMBOL_FOR_KVM(x86_verw_sel);
 
 .popsection

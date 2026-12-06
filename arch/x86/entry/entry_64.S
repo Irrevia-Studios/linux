@@ -25,6 +25,7 @@
 #include <asm/cache.h>
 #include <asm/errno.h>
 #include <asm/asm-offsets.h>
+#include <asm/pgtable_64_types.h>
 #include <asm/msr.h>
 #include <asm/unistd.h>
 #include <asm/thread_info.h>
@@ -90,7 +91,12 @@ SYM_CODE_START(entry_SYSCALL_64)
 
 	swapgs
 	/* tss.sp2 is scratch space. */
+#if defined(CONFIG_MITIGATION_PAGE_TABLE_ISOLATION) && !defined(CONFIG_SMP)
+	ALTERNATIVE __stringify(movq %rsp, PER_CPU_VAR(cpu_tss_rw + TSS_sp2)), \
+		    __stringify(movq %rsp, PTI_ENTRY_TSS + TSS_sp2), X86_FEATURE_PTI
+#else
 	movq	%rsp, PER_CPU_VAR(cpu_tss_rw + TSS_sp2)
+#endif
 	SWITCH_TO_KERNEL_CR3 scratch_reg=%rsp
 	movq	PER_CPU_VAR(cpu_current_top_of_stack), %rsp
 
@@ -251,6 +257,8 @@ SYM_CODE_START(ret_from_fork_asm)
 	 */
 	UNWIND_HINT_REGS
 
+SYM_INNER_LABEL(ret_from_fork_iret, SYM_L_GLOBAL)
+	ANNOTATE_NOENDBR
 #ifdef CONFIG_X86_FRED
 	ALTERNATIVE "jmp swapgs_restore_regs_and_return_to_usermode", \
 		    "jmp asm_fred_exit_user", X86_FEATURE_FRED
@@ -1260,10 +1268,10 @@ SYM_CODE_START(asm_exc_nmi)
 	 * the outer NMI.
 	 */
 
-	movq	$repeat_nmi, %rdx
+	leaq	repeat_nmi(%rip), %rdx
 	cmpq	8(%rsp), %rdx
 	ja	1f
-	movq	$end_repeat_nmi, %rdx
+	leaq	end_repeat_nmi(%rip), %rdx
 	cmpq	8(%rsp), %rdx
 	ja	nested_nmi_out
 1:
@@ -1317,7 +1325,8 @@ nested_nmi:
 	pushq	%rdx
 	pushfq
 	pushq	$__KERNEL_CS
-	pushq	$repeat_nmi
+	leaq	repeat_nmi(%rip), %rdx
+	pushq	%rdx
 
 	/* Put stack back */
 	addq	$(6*8), %rsp
@@ -1356,7 +1365,9 @@ first_nmi:
 	addq	$8, (%rsp)	/* Fix up RSP */
 	pushfq			/* RFLAGS */
 	pushq	$__KERNEL_CS	/* CS */
-	pushq	$1f		/* RIP */
+	pushq	%rdx
+	leaq	1f(%rip), %rdx
+	xchgq	%rdx, (%rsp)	/* RIP */
 	iretq			/* continues at repeat_nmi below */
 	UNWIND_HINT_IRET_REGS
 1:

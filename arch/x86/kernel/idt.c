@@ -12,6 +12,7 @@
 #include <asm/hw_irq.h>
 #include <asm/ia32.h>
 #include <asm/idtentry.h>
+#include <asm/pti.h>
 
 #define DPL0		0x0
 #define DPL3		0x3
@@ -287,6 +288,49 @@ static void __init idt_map_in_cea(void)
 		    PAGE_KERNEL_RO);
 	idt_descr.address = CPU_ENTRY_AREA_RO_IDT;
 }
+
+#if defined(CONFIG_X86_64) && defined(CONFIG_MITIGATION_PAGE_TABLE_ISOLATION)
+void __init idt_setup_pti(void)
+{
+	gate_desc *idt = (gate_desc *)get_zeroed_page(GFP_KERNEL);
+
+	if (!idt)
+		panic("Cannot allocate PTI IDT");
+
+	memcpy(idt, idt_table, IDT_TABLE_SIZE);
+	for (unsigned int i = 0; i < IDT_ENTRIES; i++) {
+		unsigned long original, alias;
+
+		if (!idt[i].bits.p)
+			continue;
+
+		original = gate_offset(&idt[i]);
+		/* Reserved vectors can still point to the early boot handlers. */
+		if (i < NUM_EXCEPTION_VECTORS &&
+		    original == (unsigned long)early_idt_handler_array[i]) {
+			memset(&idt[i], 0, sizeof(idt[i]));
+			continue;
+		}
+
+		alias = pti_entry_addr(original);
+		if (alias == original)
+			panic("IDT vector %u is outside the PTI entry text", i);
+
+		idt[i].offset_low = alias;
+		idt[i].offset_middle = alias >> 16;
+		idt[i].offset_high = alias >> 32;
+	}
+
+	if (set_memory_ro((unsigned long)idt, 1))
+		panic("Cannot protect PTI IDT backing page");
+
+	/*
+	 * Replace the page behind the live IDT only after all gates are
+	 * ready. An NMI can arrive during the switch on the boot CPU.
+	 */
+	cea_set_pte(CPU_ENTRY_AREA_RO_IDT_VADDR, __pa(idt), PAGE_KERNEL_RO);
+}
+#endif
 
 /**
  * idt_setup_apic_and_irq_gates - Setup APIC/SMP and normal interrupt gates

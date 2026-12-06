@@ -270,6 +270,11 @@ static inline bool within_cpu_entry(unsigned long addr, unsigned long end)
 			CPU_ENTRY_AREA_MAP_SIZE))
 		return true;
 
+#if defined(CONFIG_X86_64) && defined(CONFIG_MITIGATION_PAGE_TABLE_ISOLATION)
+	if (within_area(addr, end, PTI_ENTRY_AREA_BASE, PMD_SIZE))
+		return true;
+#endif
+
 	/*
 	 * When FSGSBASE is enabled, paranoid_entry() fetches the per-CPU
 	 * GSBASE value via __per_cpu_offset or pcpu_unit_offsets.

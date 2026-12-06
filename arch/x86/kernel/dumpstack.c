@@ -137,7 +137,8 @@ void show_ip(struct pt_regs *regs, const char *loglvl)
 #ifdef CONFIG_X86_32
 	printk("%sEIP: %pS\n", loglvl, (void *)regs->ip);
 #else
-	printk("%sRIP: %04x:%pS\n", loglvl, (int)regs->cs, (void *)regs->ip);
+	printk("%sRIP: %04x:%pS\n", loglvl, (int)regs->cs,
+	       (void *)pti_entry_ip(regs->ip));
 #endif
 	show_opcodes(regs, loglvl);
 }
@@ -249,7 +250,7 @@ static void __show_trace_log_lvl(struct task_struct *task, struct pt_regs *regs,
 		for (; stack < stack_info.end; stack++) {
 			unsigned long real_addr;
 			int reliable = 0;
-			unsigned long addr = READ_ONCE_NOCHECK(*stack);
+			unsigned long addr = pti_entry_ip(READ_ONCE_NOCHECK(*stack));
 			unsigned long *ret_addr_p =
 				unwind_get_return_address_ptr(&state);
 

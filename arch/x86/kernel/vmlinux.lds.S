@@ -143,7 +143,16 @@ SECTIONS
 		_stext = .;
 		ALIGN_ENTRY_TEXT_BEGIN
 		*(.text..__x86.rethunk_untrain)
+#if defined(CONFIG_X86_64) && defined(CONFIG_MITIGATION_PAGE_TABLE_ISOLATION)
+		ALIGN_FUNCTION();
+		__entry_text_start = .;
+		*(.entry.text)
+		__entry_text_code_end = .;
+		*(.entry.rodata)
+		__entry_text_end = .;
+#else
 		ENTRY_TEXT
+#endif
 
 #ifdef CONFIG_MITIGATION_SRSO
 		/*
