@@ -623,7 +623,7 @@ DEFINE_IDTENTRY_DF(exc_double_fault)
 	 */
 	if (((long)regs->sp >> P4D_SHIFT) == ESPFIX_PGD_ENTRY &&
 		regs->cs == __KERNEL_CS &&
-		regs->ip == (unsigned long)native_irq_return_iret)
+		pti_entry_ip(regs->ip) == (unsigned long)native_irq_return_iret)
 	{
 		struct pt_regs *gpregs = (struct pt_regs *)this_cpu_read(cpu_tss_rw.x86_tss.sp0) - 1;
 		unsigned long *p = (unsigned long *)regs->sp;
@@ -652,7 +652,7 @@ DEFINE_IDTENTRY_DF(exc_double_fault)
 		 * which is what the stub expects, given that the faulting
 		 * RIP will be the IRET instruction.
 		 */
-		regs->ip = (unsigned long)asm_exc_general_protection;
+		regs->ip = pti_entry_addr((unsigned long)asm_exc_general_protection);
 		regs->sp = (unsigned long)&gpregs->orig_ax;
 
 		return;
@@ -1135,7 +1135,7 @@ static bool is_sysenter_singlestep(struct pt_regs *regs)
 		(unsigned long)__end_SYSENTER_singlestep_region -
 		(unsigned long)__begin_SYSENTER_singlestep_region;
 #elif defined(CONFIG_IA32_EMULATION)
-	return (regs->ip - (unsigned long)entry_SYSENTER_compat) <
+	return (pti_entry_ip(regs->ip) - (unsigned long)entry_SYSENTER_compat) <
 		(unsigned long)__end_entry_SYSENTER_compat -
 		(unsigned long)entry_SYSENTER_compat;
 #else

@@ -429,28 +429,33 @@ static void noinline optimize_nops(const u8 * const instr, u8 *buf, size_t len)
 
 #define apply_reloc_n(n_, p_, d_)				\
 	do {							\
-		s32 v = *(s##n_ *)(p_);				\
+		s64 v = *(s##n_ *)(p_);				\
 		v += (d_);					\
-		BUG_ON((v >> 31) != (v >> (n_-1)));		\
+		if (v != (s##n_)v)				\
+			return false;				\
 		*(s##n_ *)(p_) = (s##n_)v;			\
+		return true;					\
 	} while (0)
 
 
-static __always_inline
-void apply_reloc(int n, void *ptr, uintptr_t diff)
+static __always_inline bool apply_reloc(int n, void *ptr, long diff)
 {
 	switch (n) {
-	case 1: apply_reloc_n(8, ptr, diff); break;
-	case 2: apply_reloc_n(16, ptr, diff); break;
-	case 4: apply_reloc_n(32, ptr, diff); break;
-	default: BUG();
+	case 1:
+		apply_reloc_n(8, ptr, diff);
+	case 2:
+		apply_reloc_n(16, ptr, diff);
+	case 4:
+		apply_reloc_n(32, ptr, diff);
+	default:
+		return false;
 	}
 }
 
 static __always_inline
-bool need_reloc(unsigned long offset, u8 *src, size_t src_len)
+bool need_reloc(unsigned long offset, const u8 *src, size_t src_len)
 {
-	u8 *target = src + offset;
+	const u8 *target = src + offset;
 	/*
 	 * If the target is inside the patched block, it's relative to the
 	 * block itself and does not need relocation.
@@ -458,15 +463,20 @@ bool need_reloc(unsigned long offset, u8 *src, size_t src_len)
 	return (target < src || target > src + src_len);
 }
 
-static void __apply_relocation(u8 *buf, const u8 * const instr, size_t instrlen, u8 *repl, size_t repl_len)
+static int __apply_relocation(u8 *buf, const u8 *instr, size_t instrlen,
+			      const u8 *repl, size_t repl_len, bool optimize_jmp)
 {
+	long diff = repl - instr;
+
 	for (int next, i = 0; i < instrlen; i = next) {
 		struct insn insn;
 
-		if (WARN_ON_ONCE(insn_decode_kernel(&insn, &buf[i])))
-			return;
+		if (insn_decode_kernel(&insn, &buf[i]))
+			return -EINVAL;
 
 		next = i + insn.length;
+		if (next > instrlen)
+			return -EINVAL;
 
 		switch (insn.opcode.bytes[0]) {
 		case 0x0f:
@@ -476,21 +486,21 @@ static void __apply_relocation(u8 *buf, const u8 * const instr, size_t instrlen,
 
 			fallthrough;	/* Jcc.d32 */
 		case 0x70 ... 0x7f:	/* Jcc.d8 */
+		case 0xe0 ... 0xe3:	/* LOOPcc/JCXZ.d8 */
 		case JMP8_INSN_OPCODE:
 		case JMP32_INSN_OPCODE:
 		case CALL_INSN_OPCODE:
-			if (need_reloc(next + insn.immediate.value, repl, repl_len)) {
-				apply_reloc(insn.immediate.nbytes,
-					    buf + i + insn_offset_immediate(&insn),
-					    repl - instr);
-			}
+			if (need_reloc(next + insn.immediate.value, repl, repl_len) &&
+			    !apply_reloc(insn.immediate.nbytes,
+					 buf + i + insn_offset_immediate(&insn), diff))
+				return -ERANGE;
 
 			/*
 			 * Where possible, convert JMP.d32 into JMP.d8.
 			 */
-			if (insn.opcode.bytes[0] == JMP32_INSN_OPCODE) {
+			if (optimize_jmp && insn.opcode.bytes[0] == JMP32_INSN_OPCODE) {
 				s32 imm = insn.immediate.value;
-				imm += repl - instr;
+				imm += diff;
 				imm += JMP32_INSN_SIZE - JMP8_INSN_SIZE;
 				if ((imm >> 31) == (imm >> 7)) {
 					buf[i+0] = JMP8_INSN_OPCODE;
@@ -502,20 +512,37 @@ static void __apply_relocation(u8 *buf, const u8 * const instr, size_t instrlen,
 			break;
 		}
 
-		if (insn_rip_relative(&insn)) {
-			if (need_reloc(next + insn.displacement.value, repl, repl_len)) {
-				apply_reloc(insn.displacement.nbytes,
-					    buf + i + insn_offset_displacement(&insn),
-					    repl - instr);
-			}
-		}
+		if (insn_rip_relative(&insn) &&
+		    need_reloc(next + insn.displacement.value, repl, repl_len) &&
+		    !apply_reloc(insn.displacement.nbytes,
+				 buf + i + insn_offset_displacement(&insn), diff))
+			return -ERANGE;
 	}
+
+	return 0;
+}
+
+static void apply_alternative_relocation(u8 *buf, const u8 *instr, size_t instrlen,
+					 const u8 *repl, size_t repl_len)
+{
+	int ret = __apply_relocation(buf, instr, instrlen, repl, repl_len, true);
+
+	if (ret == -ERANGE)
+		panic("x86: Alternative instruction relocation is out of range");
+	WARN_ON_ONCE(ret);
 }
 
 void text_poke_apply_relocation(u8 *buf, const u8 * const instr, size_t instrlen, u8 *repl, size_t repl_len)
 {
-	__apply_relocation(buf, instr, instrlen, repl, repl_len);
+	apply_alternative_relocation(buf, instr, instrlen, repl, repl_len);
 	optimize_nops(instr, buf, instrlen);
+}
+
+int __init text_relocate_entry(u8 *buf, const u8 *dst, size_t code_len,
+			       const u8 *src, size_t len)
+{
+	/* Preserve instruction offsets for the original ORC and exception tables. */
+	return __apply_relocation(buf, dst, code_len, src, len, false);
 }
 
 /* Low-level backend functions usable from alternative code replacements. */
@@ -648,7 +675,8 @@ static void __init_or_module prep_patch_site(struct patch_site *ps)
 	for (; buff_sz < ps->len; buff_sz++)
 		ps->buff[buff_sz] = 0x90;
 
-	__apply_relocation(ps->buff, ps->instr, ps->len, repl, alt->replacementlen);
+	apply_alternative_relocation(ps->buff, ps->instr, ps->len, repl,
+				     alt->replacementlen);
 
 	DUMP_BYTES(ALT, ps->instr, ps->len, "%px:   old_insn: ", ps->instr);
 	DUMP_BYTES(ALT, repl, alt->replacementlen, "%px:   rpl_insn: ", repl);

@@ -71,6 +71,9 @@ enum address_markers_idx {
 	EFI_END_NR,
 #endif
 	HIGH_KERNEL_NR,
+#ifdef CONFIG_MITIGATION_PAGE_TABLE_ISOLATION
+	PTI_ENTRY_NR,
+#endif
 	MODULES_VADDR_NR,
 	MODULES_END_NR,
 	FIXADDR_START_NR,
@@ -102,6 +105,9 @@ static struct addr_marker address_markers[] = {
 	[EFI_END_NR]		= { EFI_VA_END,		"EFI Runtime Services" },
 #endif
 	[HIGH_KERNEL_NR]	= { __START_KERNEL_map,	"High Kernel Mapping" },
+#ifdef CONFIG_MITIGATION_PAGE_TABLE_ISOLATION
+	[PTI_ENTRY_NR]		= { PTI_ENTRY_AREA_BASE,	"PTI Entry Text" },
+#endif
 	[MODULES_VADDR_NR]	= { MODULES_VADDR,	"Modules" },
 	[MODULES_END_NR]	= { MODULES_END,	"End Modules" },
 	[FIXADDR_START_NR]	= { FIXADDR_START,	"Fixmap Area" },

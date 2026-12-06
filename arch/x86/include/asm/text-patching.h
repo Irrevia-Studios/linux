@@ -16,6 +16,8 @@
 extern void text_poke_early(void *addr, const void *opcode, size_t len);
 
 extern void text_poke_apply_relocation(u8 *buf, const u8 * const instr, size_t instrlen, u8 *repl, size_t repl_len);
+int text_relocate_entry(u8 *buf, const u8 *dst, size_t code_len,
+			const u8 *src, size_t len);
 
 /*
  * Clear and restore the kernel write-protection flag on the local CPU.

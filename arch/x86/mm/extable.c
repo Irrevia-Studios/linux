@@ -33,12 +33,16 @@ ex_fixup_addr(const struct exception_table_entry *x)
 static bool ex_handler_default(const struct exception_table_entry *e,
 			       struct pt_regs *regs)
 {
+	unsigned long fixup = ex_fixup_addr(e);
+
 	if (e->data & EX_FLAG_CLEAR_AX)
 		regs->ax = 0;
 	if (e->data & EX_FLAG_CLEAR_DX)
 		regs->dx = 0;
 
-	regs->ip = ex_fixup_addr(e);
+	if (pti_entry_ip(regs->ip) != regs->ip)
+		fixup = pti_entry_addr(fixup);
+	regs->ip = fixup;
 	return true;
 }
 
@@ -64,7 +68,7 @@ static bool ex_handler_zeropad(const struct exception_table_entry *e,
 	unsigned long *reg;
 
 	next_ip = ex_fixup_addr(e);
-	len = next_ip - regs->ip;
+	len = next_ip - pti_entry_ip(regs->ip);
 	if (len > MAX_INSN_SIZE)
 		return false;
 
@@ -291,7 +295,7 @@ static bool ex_handler_eretu(const struct exception_table_entry *fixup,
 
 int ex_get_fixup_type(unsigned long ip)
 {
-	const struct exception_table_entry *e = search_exception_tables(ip);
+	const struct exception_table_entry *e = search_exception_tables(pti_entry_ip(ip));
 
 	return e ? FIELD_GET(EX_DATA_TYPE_MASK, e->data) : EX_TYPE_NONE;
 }
@@ -316,7 +320,7 @@ int fixup_exception(struct pt_regs *regs, int trapnr, unsigned long error_code,
 	}
 #endif
 
-	e = search_exception_tables(regs->ip);
+	e = search_exception_tables(pti_entry_ip(regs->ip));
 	if (!e)
 		return 0;
 

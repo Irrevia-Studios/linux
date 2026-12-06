@@ -18,11 +18,15 @@ page tables are switched to the full "kernel" copy.  When the system
 switches back to user mode, the user copy is used again.
 
 The userspace page tables contain only a minimal amount of kernel
-data: only what is needed to enter/exit the kernel such as the
-entry/exit functions themselves and the interrupt descriptor table
-(IDT).  There are a few strictly unnecessary things that get mapped
-such as the first C function when entering an interrupt (see
-comments in pti.c).
+data, including the entry/exit code and the interrupt descriptor
+table (IDT).
+
+On x86-64, PTI uses a supervisor-only, read-only executable copy of
+the entry text at an address chosen independently of the kernel
+image slide. The CPU's interrupt and syscall entry points use the
+copy. The original kernel image is absent from the user page
+tables, so the placement of the shared entry pages does not reveal
+the image slide (EntryBleed, CVE-2022-4543).
 
 This approach helps to ensure that side-channel attacks leveraging
 the paging structures do not function when PTI is enabled.  It can be
@@ -43,10 +47,11 @@ crippled by setting the NX bit in the top level.  This ensures
 that any missed kernel->user CR3 switch will immediately crash
 userspace upon executing its first instruction.
 
-The userspace page tables map only the kernel data needed to enter
-and exit the kernel.  This data is entirely contained in the 'struct
-cpu_entry_area' structure which is placed in the fixmap which gives
-each CPU's copy of the area a compile-time-fixed virtual address.
+The userspace page tables map the code and data needed to enter and
+exit the kernel. Most data lives in the CPU entry area, including
+the read-only IDT and the per-CPU entry stacks. The 64-bit SYSCALL
+entry also needs a writable TSS scratch slot. On 64-bit UP builds,
+the user page tables use a separate mapping for the scratch page.
 
 For new userspace mappings, the kernel makes the entries in its
 page tables like normal.  The only difference is when the kernel

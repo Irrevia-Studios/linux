@@ -28,6 +28,7 @@
 #include <linux/mm.h>
 #include <linux/uaccess.h>
 #include <linux/cpu.h>
+#include <linux/random.h>
 
 #include <asm/cpufeature.h>
 #include <asm/hypervisor.h>
@@ -40,6 +41,8 @@
 #include <asm/sections.h>
 #include <asm/set_memory.h>
 #include <asm/bugs.h>
+#include <asm/proto.h>
+#include <asm/text-patching.h>
 
 #undef pr_fmt
 #define pr_fmt(fmt)     "Kernel/User page tables isolation: " fmt
@@ -47,16 +50,6 @@
 /* Backporting helper */
 #ifndef __GFP_NOTRACK
 #define __GFP_NOTRACK	0
-#endif
-
-/*
- * Define the page-table levels we clone for user-space on 32
- * and 64 bit.
- */
-#ifdef CONFIG_X86_64
-#define	PTI_LEVEL_KERNEL_IMAGE	PTI_CLONE_PMD
-#else
-#define	PTI_LEVEL_KERNEL_IMAGE	PTI_CLONE_PTE
 #endif
 
 static void __init pti_print_if_insecure(const char *reason)
@@ -312,6 +305,7 @@ static void __init pti_setup_vsyscall(void)
 static void __init pti_setup_vsyscall(void) { }
 #endif
 
+#ifdef CONFIG_X86_32
 enum pti_clone_level {
 	PTI_CLONE_PMD,
 	PTI_CLONE_PTE,
@@ -427,7 +421,97 @@ pti_clone_pgtable(unsigned long start, unsigned long end,
 	}
 }
 
+#endif /* CONFIG_X86_32 */
+
 #ifdef CONFIG_X86_64
+unsigned long pti_entry_base __ro_after_init;
+
+static void __init pti_map_entry_page(unsigned long addr, unsigned long pfn,
+				      pgprot_t prot)
+{
+	pte_t *kernel_pte = populate_extra_pte(addr);
+	pte_t *user_pte = pti_user_pagetable_walk_pte(addr, false);
+	pte_t pte = pfn_pte(pfn, prot);
+
+	if (!user_pte || !pte_none(*user_pte) || !pte_none(*kernel_pte))
+		panic("Cannot install PTI entry mapping");
+
+	set_pte(kernel_pte, pte);
+	set_pte(user_pte, pte);
+}
+
+/*
+ * The user CR3 must never translate the entry code at its kernel image
+ * address. Copy the entry code after alternatives have finished, and
+ * rebase its PC-relative references for an independently placed mapping.
+ * Keep instruction offsets identical for unwinding and exception fixups.
+ */
+void __init pti_init_entry_text(void)
+{
+	unsigned long code_len = __entry_text_code_end - __entry_text_start;
+	unsigned long len = __entry_text_end - __entry_text_start;
+	unsigned long entry_offset = offset_in_page(__entry_text_start);
+	unsigned long nr_pages = PFN_UP(entry_offset + len);
+	unsigned long addr, size = nr_pages << PAGE_SHIFT;
+	unsigned long return_entry = (unsigned long)swapgs_restore_regs_and_return_to_usermode;
+	u8 insn[JMP32_INSN_SIZE];
+	unsigned int slots;
+	u8 *pages;
+	int ret;
+
+	if (!boot_cpu_has(X86_FEATURE_PTI))
+		return;
+
+	if (!nr_pages || size > PTI_ENTRY_TSS - PTI_ENTRY_AREA_BASE)
+		panic("PTI entry text does not fit in its reserved area");
+
+	slots = ((PTI_ENTRY_TSS - PTI_ENTRY_AREA_BASE - size) >> PAGE_SHIFT) + 1;
+	addr = PTI_ENTRY_AREA_BASE;
+	if (kaslr_enabled())
+		addr += (unsigned long)get_random_u32_below(slots) << PAGE_SHIFT;
+
+	pages = alloc_pages_exact(size, GFP_KERNEL);
+	if (!pages)
+		panic("Cannot allocate PTI entry text");
+
+	/*
+	 * Keep all original within-page offsets. In particular, ITS return
+	 * alternatives rely on the instruction's position in its cache line.
+	 */
+	memset(pages, INT3_INSN_OPCODE, size);
+	memcpy(pages + entry_offset, __entry_text_start, len);
+	ret = text_relocate_entry(pages + entry_offset, (u8 *)(addr + entry_offset),
+				  code_len, __entry_text_start, len);
+	if (ret)
+		panic("Cannot relocate PTI entry text: %d", ret);
+
+	if (set_memory_ro((unsigned long)pages, nr_pages))
+		panic("Cannot protect PTI entry text backing pages");
+
+	for (unsigned long offset = 0; offset < size; offset += PAGE_SIZE)
+		pti_map_entry_page(addr + offset, PFN_DOWN(__pa(pages + offset)),
+				   PAGE_KERNEL_ROX);
+
+	if (!IS_ENABLED(CONFIG_SMP)) {
+		/* UP percpu data is part of the image. Share only its TSS alias. */
+		pti_map_entry_page(PTI_ENTRY_TSS, PFN_DOWN(__pa_symbol(&cpu_tss_rw)),
+				   PAGE_KERNEL);
+	}
+
+	pti_entry_base = addr + entry_offset;
+
+	/* All hardware entry points now use the new mapping. */
+	idt_setup_pti();
+	syscall_init();
+
+	/* A first return to userspace is reached straight from kernel text. */
+	if (*ret_from_fork_iret != (char)JMP32_INSN_OPCODE)
+		panic("Cannot redirect the first user return to the PTI entry text");
+	__text_gen_insn(insn, JMP32_INSN_OPCODE, ret_from_fork_iret,
+			(void *)pti_entry_addr(return_entry), sizeof(insn));
+	text_poke_early(ret_from_fork_iret, insn, sizeof(insn));
+}
+
 /*
  * Clone a single p4d (i.e. a top-level entry on 4-level systems and a
  * next-level entry on 5-level systems.
@@ -456,6 +540,9 @@ static void __init pti_clone_user_shared(void)
 
 	pti_clone_p4d(CPU_ENTRY_AREA_BASE);
 
+	if (!IS_ENABLED(CONFIG_SMP))
+		return;
+
 	for_each_possible_cpu(cpu) {
 		/*
 		 * The SYSCALL64 entry code needs one word of scratch space
@@ -474,7 +561,7 @@ static void __init pti_clone_user_shared(void)
 		if (WARN_ON(!target_pte))
 			return;
 
-		*target_pte = pfn_pte(pa >> PAGE_SHIFT, PAGE_KERNEL);
+		set_pte(target_pte, pfn_pte(pa >> PAGE_SHIFT, PAGE_KERNEL));
 	}
 }
 
@@ -507,14 +594,13 @@ static void __init pti_setup_espfix64(void)
 #endif
 }
 
-/*
- * Clone the populated PMDs of the entry text and force it RO.
- */
+/* The 32-bit entry paths use the original entry text mapping. */
+#ifdef CONFIG_X86_32
 static void pti_clone_entry_text(bool late)
 {
 	pti_clone_pgtable((unsigned long) __entry_text_start,
 			  (unsigned long) __entry_text_end,
-			  PTI_LEVEL_KERNEL_IMAGE, late);
+			  PTI_CLONE_PTE, late);
 }
 
 /*
@@ -589,7 +675,7 @@ static void pti_clone_kernel_text(void)
 	 * pti_set_kernel_image_nonglobal() did to clear the
 	 * global bit.
 	 */
-	pti_clone_pgtable(start, end_clone, PTI_LEVEL_KERNEL_IMAGE, false);
+	pti_clone_pgtable(start, end_clone, PTI_CLONE_PTE, false);
 
 	/*
 	 * pti_clone_pgtable() will set the global bit in any PMDs
@@ -600,6 +686,7 @@ static void pti_clone_kernel_text(void)
 	/* Set the global bit for normal non-__init kernel text: */
 	set_memory_global(start, (end_global - start) >> PAGE_SHIFT);
 }
+#endif /* CONFIG_X86_32 */
 
 static void pti_set_kernel_image_nonglobal(void)
 {
@@ -657,7 +744,7 @@ void __init pti_init(void)
 	/* Undo all global bits from the init pagetables in head_64.S: */
 	pti_set_kernel_image_nonglobal();
 
-	/* Replace some of the global bits just for shared entry text: */
+#ifdef CONFIG_X86_32
 	/*
 	 * This is very early in boot. Device and Late initcalls can do
 	 * modprobe before free_initmem() and mark_readonly(). This
@@ -665,6 +752,7 @@ void __init pti_init(void)
 	 * but notably the text is still RW.
 	 */
 	pti_clone_entry_text(false);
+#endif
 	pti_setup_espfix64();
 	pti_setup_vsyscall();
 }
@@ -680,6 +768,7 @@ void pti_finalize(void)
 {
 	if (!boot_cpu_has(X86_FEATURE_PTI))
 		return;
+#ifdef CONFIG_X86_32
 	/*
 	 * This is after free_initmem() (all initcalls are done) and we've done
 	 * mark_readonly(). Text is now NX which might've split some PMDs
@@ -687,6 +776,7 @@ void pti_finalize(void)
 	 */
 	pti_clone_entry_text(true);
 	pti_clone_kernel_text();
+#endif
 
 	debug_checkwx_user();
 }

@@ -13,10 +13,13 @@
 
 unsigned long unwind_get_return_address(struct unwind_state *state)
 {
+	unsigned long ip;
+
 	if (unwind_done(state))
 		return 0;
 
-	return __kernel_text_address(state->ip) ? state->ip : 0;
+	ip = pti_entry_ip(state->ip);
+	return __kernel_text_address(ip) ? ip : 0;
 }
 EXPORT_SYMBOL_GPL(unwind_get_return_address);
 
@@ -72,7 +75,7 @@ static void unwind_dump(struct unwind_state *state)
 
 static bool in_entry_code(unsigned long ip)
 {
-	char *addr = (char *)ip;
+	char *addr = (char *)pti_entry_ip(ip);
 
 	return addr >= __entry_text_start && addr < __entry_text_end;
 }

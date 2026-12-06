@@ -75,6 +75,7 @@
 #include <asm/virt.h>
 #include <asm/posted_intr.h>
 #include <asm/runtime-const.h>
+#include <asm/pti.h>
 
 #include "cpu.h"
 
@@ -2284,10 +2285,10 @@ static void wrmsrq_cstar(unsigned long val)
 
 static inline void idt_syscall_init(void)
 {
-	wrmsrq(MSR_LSTAR, (unsigned long)entry_SYSCALL_64);
+	wrmsrq(MSR_LSTAR, pti_entry_addr((unsigned long)entry_SYSCALL_64));
 
 	if (ia32_enabled()) {
-		wrmsrq_cstar((unsigned long)entry_SYSCALL_compat);
+		wrmsrq_cstar(pti_entry_addr((unsigned long)entry_SYSCALL_compat));
 		/*
 		 * This only works on Intel CPUs.
 		 * On AMD CPUs these MSRs are 32-bit, CPU truncates MSR_IA32_SYSENTER_EIP.
@@ -2297,9 +2298,10 @@ static inline void idt_syscall_init(void)
 		wrmsrq_safe(MSR_IA32_SYSENTER_CS, (u64)__KERNEL_CS);
 		wrmsrq_safe(MSR_IA32_SYSENTER_ESP,
 			    (unsigned long)(cpu_entry_stack(smp_processor_id()) + 1));
-		wrmsrq_safe(MSR_IA32_SYSENTER_EIP, (u64)entry_SYSENTER_compat);
+		wrmsrq_safe(MSR_IA32_SYSENTER_EIP,
+			    pti_entry_addr((unsigned long)entry_SYSENTER_compat));
 	} else {
-		wrmsrq_cstar((unsigned long)entry_SYSCALL32_ignore);
+		wrmsrq_cstar(pti_entry_addr((unsigned long)entry_SYSCALL32_ignore));
 		wrmsrq_safe(MSR_IA32_SYSENTER_CS, (u64)GDT_ENTRY_INVALID_SEG);
 		wrmsrq_safe(MSR_IA32_SYSENTER_ESP, 0ULL);
 		wrmsrq_safe(MSR_IA32_SYSENTER_EIP, 0ULL);
@@ -2652,6 +2654,7 @@ void __init arch_cpu_finalize_init(void)
 	c->initialized = true;
 
 	alternative_instructions();
+	pti_init_entry_text();
 
 	if (IS_ENABLED(CONFIG_X86_64)) {
 		USER_PTR_MAX = TASK_SIZE_MAX;

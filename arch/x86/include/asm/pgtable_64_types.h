@@ -168,7 +168,18 @@ extern unsigned int ptrs_per_p4d;
 #define KMSAN_MODULES_ORIGIN_START	(KMSAN_MODULES_SHADOW_START + MODULES_LEN)
 #endif /* CONFIG_KMSAN */
 
+#ifdef CONFIG_MITIGATION_PAGE_TABLE_ISOLATION
+/*
+ * Keep the PTI entry copy within reach of rel32 instructions in the
+ * kernel image. Its address must be independent of the image's slide.
+ */
+#define PTI_ENTRY_AREA_BASE	(__START_KERNEL_map + KERNEL_IMAGE_SIZE)
+#define PTI_ENTRY_AREA_END	(PTI_ENTRY_AREA_BASE + PMD_SIZE)
+#define PTI_ENTRY_TSS		(PTI_ENTRY_AREA_END - PAGE_SIZE)
+#define MODULES_VADDR		PTI_ENTRY_AREA_END
+#else
 #define MODULES_VADDR		(__START_KERNEL_map + KERNEL_IMAGE_SIZE)
+#endif
 /* The module sections ends with the start of the fixmap */
 #ifndef CONFIG_DEBUG_KMAP_LOCAL_FORCE_MAP
 # define MODULES_END		_AC(0xffffffffff000000, UL)
