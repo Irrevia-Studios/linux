@@ -1003,6 +1003,16 @@ static fmode_t map_get_sys_perms(struct bpf_map *map, struct fd f)
 	return mode;
 }
 
+static int bpf_map_write_begin(struct bpf_map *map, struct fd f)
+{
+	/* Admit writers under the same lock that makes freezing permanent. */
+	guard(mutex)(&map->freeze_mutex);
+	if (!(map_get_sys_perms(map, f) & FMODE_CAN_WRITE))
+		return -EPERM;
+	bpf_map_write_active_inc(map);
+	return 0;
+}
+
 #ifdef CONFIG_PROC_FS
 /* Show the memory usage of a bpf map */
 static u64 bpf_map_memory_usage(const struct bpf_map *map)
@@ -1868,11 +1878,9 @@ static int map_update_elem(union bpf_attr *attr, bpfptr_t uattr)
 	map = __bpf_map_get(f);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
-	bpf_map_write_active_inc(map);
-	if (!(map_get_sys_perms(map, f) & FMODE_CAN_WRITE)) {
-		err = -EPERM;
-		goto err_put;
-	}
+	err = bpf_map_write_begin(map, f);
+	if (err)
+		return err;
 
 	err = bpf_map_check_op_flags(map, attr->flags, ~0);
 	if (err)
@@ -1919,11 +1927,9 @@ static int map_delete_elem(union bpf_attr *attr, bpfptr_t uattr)
 	map = __bpf_map_get(f);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
-	bpf_map_write_active_inc(map);
-	if (!(map_get_sys_perms(map, f) & FMODE_CAN_WRITE)) {
-		err = -EPERM;
-		goto err_put;
-	}
+	err = bpf_map_write_begin(map, f);
+	if (err)
+		return err;
 
 	key = ___bpf_copy_key(ukey, map->key_size);
 	if (IS_ERR(key)) {
@@ -2240,12 +2246,11 @@ static int map_lookup_and_delete_elem(union bpf_attr *attr)
 	map = __bpf_map_get(f);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
-	bpf_map_write_active_inc(map);
-	if (!(map_get_sys_perms(map, f) & FMODE_CAN_READ) ||
-	    !(map_get_sys_perms(map, f) & FMODE_CAN_WRITE)) {
-		err = -EPERM;
-		goto err_put;
-	}
+	if (!(map_get_sys_perms(map, f) & FMODE_CAN_READ))
+		return -EPERM;
+	err = bpf_map_write_begin(map, f);
+	if (err)
+		return err;
 
 	if (attr->flags &&
 	    (map->map_type == BPF_MAP_TYPE_QUEUE ||
@@ -5830,15 +5835,12 @@ static int bpf_map_do_batch(const union bpf_attr *attr,
 	map = __bpf_map_get(f);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
-	if (has_write)
-		bpf_map_write_active_inc(map);
-	if (has_read && !(map_get_sys_perms(map, f) & FMODE_CAN_READ)) {
-		err = -EPERM;
-		goto err_put;
-	}
-	if (has_write && !(map_get_sys_perms(map, f) & FMODE_CAN_WRITE)) {
-		err = -EPERM;
-		goto err_put;
+	if (has_read && !(map_get_sys_perms(map, f) & FMODE_CAN_READ))
+		return -EPERM;
+	if (has_write) {
+		err = bpf_map_write_begin(map, f);
+		if (err)
+			return err;
 	}
 
 	if (cmd == BPF_MAP_LOOKUP_BATCH)
