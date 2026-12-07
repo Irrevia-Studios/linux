@@ -162,7 +162,10 @@ int __init ima_init(void)
 	if (rc != 0)
 		return rc;
 
-	ima_init_key_queue();
+	if (IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY))
+		ima_process_queued_keys();
+	else
+		ima_init_key_queue();
 
 	ima_init_reboot_notifier();
 

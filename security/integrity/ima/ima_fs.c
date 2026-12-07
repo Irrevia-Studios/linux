@@ -708,6 +708,10 @@ static int __init create_securityfs_staging_links(void)
  */
 static int ima_open_policy(struct inode *inode, struct file *filp)
 {
+	if (IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY) &&
+	    (filp->f_flags & O_ACCMODE) != O_RDONLY)
+		return -EPERM;
+
 	if (!(filp->f_flags & O_WRONLY)) {
 #ifndef	CONFIG_IMA_READ_POLICY
 		return -EACCES;
@@ -735,7 +739,8 @@ static int ima_release_policy(struct inode *inode, struct file *file)
 {
 	const char *cause = valid_policy ? "completed" : "failed";
 
-	if ((file->f_flags & O_ACCMODE) == O_RDONLY)
+	if (IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY) ||
+	    (file->f_flags & O_ACCMODE) == O_RDONLY)
 		return seq_release(inode, file);
 
 	if (valid_policy && ima_check_policy() < 0) {
@@ -771,7 +776,7 @@ static int ima_release_policy(struct inode *inode, struct file *file)
 
 static const struct file_operations ima_measure_policy_ops = {
 	.open = ima_open_policy,
-	.write = ima_write_policy,
+	.write = IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY) ? NULL : ima_write_policy,
 	.read = seq_read,
 	.release = ima_release_policy,
 	.llseek = generic_file_llseek,
@@ -780,6 +785,7 @@ static const struct file_operations ima_measure_policy_ops = {
 int __init ima_fs_init(void)
 {
 	struct dentry *dentry;
+	umode_t policy_mode = 0;
 	int ret;
 
 	ret = integrity_fs_init();
@@ -838,12 +844,18 @@ int __init ima_fs_init(void)
 		goto out;
 	}
 
-	dentry = securityfs_create_file("policy", POLICY_FILE_FLAGS,
-					    ima_dir, NULL,
-					    &ima_measure_policy_ops);
-	if (IS_ERR(dentry)) {
-		ret = PTR_ERR(dentry);
-		goto out;
+	if (IS_ENABLED(CONFIG_IMA_READ_POLICY))
+		policy_mode |= 0400;
+	if (!IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY))
+		policy_mode |= 0200;
+
+	if (policy_mode) {
+		dentry = securityfs_create_file("policy", policy_mode, ima_dir,
+						NULL, &ima_measure_policy_ops);
+		if (IS_ERR(dentry)) {
+			ret = PTR_ERR(dentry);
+			goto out;
+		}
 	}
 
 	return 0;

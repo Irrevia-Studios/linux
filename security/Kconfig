@@ -113,6 +113,10 @@ config SECURITY_LSM_ENFORCING_ONLY
 	  exceptions retain their normal behavior. Authenticate the boot
 	  configuration that selects the active LSMs.
 
+	  With IMA enabled, select the full policy at authenticated boot.
+	  Keep that policy for the entire boot. Policy readback remains
+	  available with IMA_READ_POLICY.
+
 	  LoadPin requires in-kernel decompression when module compression
 	  is enabled.
 
