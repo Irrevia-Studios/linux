@@ -135,19 +135,26 @@ static inline pud_t native_pudp_get_and_clear(pud_t *xp)
 #endif
 }
 
+#if defined(CONFIG_X86_RO_PGD) && !defined(__DISABLE_EXPORTS)
+void native_write_pgd(pgd_t *pgdp, pgd_t pgd);
+#else
+static inline void native_write_pgd(pgd_t *pgdp, pgd_t pgd)
+{
+	WRITE_ONCE(*pgdp, pgd);
+}
+#endif
+
 static inline void native_set_p4d(p4d_t *p4dp, p4d_t p4d)
 {
 	pgd_t pgd;
 
-	if (pgtable_l5_enabled() ||
-	    !IS_ENABLED(CONFIG_MITIGATION_PAGE_TABLE_ISOLATION)) {
+	if (pgtable_l5_enabled()) {
 		WRITE_ONCE(*p4dp, p4d);
 		return;
 	}
 
 	pgd = native_make_pgd(native_p4d_val(p4d));
-	pgd = pti_set_user_pgtbl((pgd_t *)p4dp, pgd);
-	WRITE_ONCE(*p4dp, native_make_p4d(native_pgd_val(pgd)));
+	native_write_pgd((pgd_t *)p4dp, pti_set_user_pgtbl((pgd_t *)p4dp, pgd));
 }
 
 static inline void native_p4d_clear(p4d_t *p4d)
@@ -157,7 +164,7 @@ static inline void native_p4d_clear(p4d_t *p4d)
 
 static inline void native_set_pgd(pgd_t *pgdp, pgd_t pgd)
 {
-	WRITE_ONCE(*pgdp, pti_set_user_pgtbl(pgdp, pgd));
+	native_write_pgd(pgdp, pti_set_user_pgtbl(pgdp, pgd));
 }
 
 static inline void native_pgd_clear(pgd_t *pgd)
