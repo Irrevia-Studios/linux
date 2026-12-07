@@ -85,6 +85,9 @@ unsigned long __must_check copy_mc_to_user(void __user *dst, const void *src, un
 {
 	unsigned long ret;
 
+	if (!check_vmalloc_usercopy(src, len, true))
+		return len;
+
 	if (copy_mc_fragile_enabled) {
 		instrument_copy_to_user(dst, src, len);
 		__uaccess_begin();

@@ -100,6 +100,8 @@ __copy_from_user_inatomic(void *to, const void __user *from, unsigned long n)
 {
 	unsigned long res;
 
+	if (!check_vmalloc_usercopy(to, n, false))
+		return n;
 	instrument_copy_from_user_before(to, from, n);
 	check_object_size(to, n, false);
 	res = raw_copy_from_user(to, from, n);
@@ -114,6 +116,8 @@ __copy_from_user(void *to, const void __user *from, unsigned long n)
 	unsigned long res;
 
 	might_fault();
+	if (!check_vmalloc_usercopy(to, n, false))
+		return n;
 	instrument_copy_from_user_before(to, from, n);
 	if (should_fail_usercopy())
 		return n;
@@ -142,6 +146,8 @@ __copy_to_user_inatomic(void __user *to, const void *from, unsigned long n)
 {
 	if (should_fail_usercopy())
 		return n;
+	if (!check_vmalloc_usercopy(from, n, true))
+		return n;
 	instrument_copy_to_user(to, from, n);
 	check_object_size(from, n, true);
 	return raw_copy_to_user(to, from, n);
@@ -152,6 +158,8 @@ __copy_to_user(void __user *to, const void *from, unsigned long n)
 {
 	might_fault();
 	if (should_fail_usercopy())
+		return n;
+	if (!check_vmalloc_usercopy(from, n, true))
 		return n;
 	instrument_copy_to_user(to, from, n);
 	check_object_size(from, n, true);
@@ -407,6 +415,8 @@ copy_struct_from_user(void *dst, size_t ksize, const void __user *src,
 	/* Double check if ksize is larger than a known object size. */
 	if (WARN_ON_ONCE(ksize > __builtin_object_size(dst, 1)))
 		return -E2BIG;
+	if (!check_vmalloc_usercopy(dst, ksize, false))
+		return -EFAULT;
 
 	/* Deal with trailing bytes. */
 	if (usize < ksize) {
@@ -504,6 +514,8 @@ copy_struct_to_user(void __user *dst, size_t usize, const void *src,
 	/* Double check if ksize is larger than a known object size. */
 	if (WARN_ON_ONCE(ksize > __builtin_object_size(src, 1)))
 		return -E2BIG;
+	if (!check_vmalloc_usercopy(src, ksize, true))
+		return -EFAULT;
 
 	/* Deal with trailing bytes. */
 	if (usize > ksize) {
