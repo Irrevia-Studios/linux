@@ -412,11 +412,43 @@ out:
 	cr4_clear_bits(X86_CR4_UMIP);
 }
 
+bool x86_cpu_has_lass(const struct cpuinfo_x86 *c)
+{
+	u32 eax, ebx, ecx, edx;
+
+	if (!cpu_has(c, X86_FEATURE_LASS) || c->cpuid_level < 7 ||
+	    cpuid_eax(7) < 1)
+		return false;
+
+	/* A forced capability cannot make CR4.LASS available. */
+	cpuid_count(7, 1, &eax, &ebx, &ecx, &edx);
+	return eax & BIT(X86_FEATURE_LASS % 32);
+}
+
 static int enable_lass(unsigned int cpu)
 {
+	if (pti_requires_lass && !x86_cpu_has_lass(&cpu_data(cpu))) {
+		pr_err("CPU %u cannot provide LASS required by the PTI policy\n", cpu);
+		return -ENODEV;
+	}
+
 	cr4_set_bits(X86_CR4_LASS);
 
+	if (pti_requires_lass && !(__read_cr4() & X86_CR4_LASS)) {
+		pr_err("CPU %u failed to enable CR4.LASS\n", cpu);
+		return -EIO;
+	}
+
 	return 0;
+}
+
+static int __init init_lass(void)
+{
+	int ret;
+
+	ret = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "x86/lass:enable",
+				enable_lass, NULL);
+	return ret < 0 ? ret : 0;
 }
 
 /*
@@ -424,15 +456,13 @@ static int enable_lass(unsigned int cpu)
  * userspace. Note that this only runs on a single CPU. Use appropriate
  * callbacks if all the CPUs need to reflect the same change.
  */
-static int cpu_finalize_pre_userspace(void)
+static int __init cpu_finalize_pre_userspace(void)
 {
-	if (!cpu_feature_enabled(X86_FEATURE_LASS))
+	if (pti_requires_lass || !cpu_feature_enabled(X86_FEATURE_LASS))
 		return 0;
 
 	/* Runs on all online CPUs and future CPUs that come online. */
-	cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "x86/lass:enable", enable_lass, NULL);
-
-	return 0;
+	return init_lass();
 }
 late_initcall(cpu_finalize_pre_userspace);
 
@@ -2476,6 +2506,8 @@ void __init cpu_init_replace_early_idt(void)
 		cpu_init_fred_exceptions();
 	else
 		idt_setup_early_pf();
+
+	pti_check_fred();
 }
 
 /*
@@ -2655,6 +2687,15 @@ void __init arch_cpu_finalize_init(void)
 
 	alternative_instructions();
 	pti_init_entry_text();
+
+	/*
+	 * PTI selection and the entry alternatives are fixed by now.
+	 * When relying on LASS, enable it before user-mode helpers and
+	 * register the hotplug check before secondary CPUs are brought up.
+	 */
+	if (pti_requires_lass &&
+	    (!cpu_feature_enabled(X86_FEATURE_LASS) || init_lass()))
+		panic("Cannot enable LASS required by the PTI policy");
 
 	if (IS_ENABLED(CONFIG_X86_64)) {
 		USER_PTR_MAX = TASK_SIZE_MAX;

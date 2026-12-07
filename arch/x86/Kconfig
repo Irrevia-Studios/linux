@@ -2277,6 +2277,16 @@ config MITIGATION_PAGE_TABLE_ISOLATION
 
 	  See Documentation/arch/x86/pti.rst for more details.
 
+config MITIGATION_PTI_PREFER_LASS
+	bool "Prefer LASS or FRED to page table isolation"
+	depends on X86_64 && MITIGATION_PAGE_TABLE_ISOLATION
+	help
+	  Prefer Linear Address Space Separation (LASS) to PTI when
+	  available, including on CPUs affected by Meltdown. When LASS is
+	  unavailable, prefer enabled FRED only on CPUs unaffected by
+	  Meltdown and warn about losing PTI's prefetch side-channel
+	  protection. This policy overrides pti=on on supported CPUs.
+
 config MITIGATION_RETPOLINE
 	bool "Avoid speculative indirect branches in kernel"
 	select OBJTOOL if HAVE_OBJTOOL

@@ -22,6 +22,7 @@ extern void soft_restart_cpu(void);
 extern void ap_init_aperfmperf(void);
 
 int mwait_usable(const struct cpuinfo_x86 *);
+bool x86_cpu_has_lass(const struct cpuinfo_x86 *c);
 
 unsigned int x86_family(unsigned int sig);
 unsigned int x86_model(unsigned int sig);

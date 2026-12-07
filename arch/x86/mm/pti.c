@@ -31,6 +31,7 @@
 #include <linux/random.h>
 
 #include <asm/cpufeature.h>
+#include <asm/cpu.h>
 #include <asm/hypervisor.h>
 #include <asm/cpuid/api.h>
 #include <asm/vsyscall.h>
@@ -64,11 +65,39 @@ static void __init pti_print_if_secure(const char *reason)
 		pr_info("%s\n", reason);
 }
 
-/* Assume mode is auto unless overridden via cmdline below. */
+#ifdef CONFIG_MITIGATION_PTI_PREFER_LASS
+bool pti_requires_lass __ro_after_init;
+static bool pti_disabled_for_fred __initdata;
+
+static bool __init pti_fred_available(void)
+{
+	u32 eax;
+
+	if (!cpu_feature_enabled(X86_FEATURE_FRED) || boot_cpu_data.cpuid_level < 7 ||
+	    cpuid_eax(7) < 1)
+		return false;
+
+	cpuid_subleaf_reg(7, 1, CPUID_EAX, &eax);
+	return eax & BIT(X86_FEATURE_FRED % 32);
+}
+
+void __init pti_check_fred(void)
+{
+	if (!pti_disabled_for_fred)
+		return;
+
+	if (!(__read_cr4() & X86_CR4_FRED))
+		panic("Cannot enable FRED required by the PTI policy");
+
+	pr_warn("FRED enabled without LASS. PTI prefetch side-channel protection is lost\n");
+}
+#endif
+
+/* The boot command line can override the configured default. */
 static enum pti_mode {
 	PTI_AUTO = 0,
 	PTI_FORCE_OFF,
-	PTI_FORCE_ON
+	PTI_FORCE_ON,
 } pti_mode;
 
 void __init pti_check_boottime_disable(void)
@@ -86,6 +115,19 @@ void __init pti_check_boottime_disable(void)
 		pti_print_if_insecure("disabled on command line.");
 		return;
 	}
+
+#ifdef CONFIG_MITIGATION_PTI_PREFER_LASS
+	if (x86_cpu_has_lass(&boot_cpu_data)) {
+		pti_requires_lass = true;
+		pr_info("using LASS in place of PTI\n");
+		return;
+	}
+
+	if (!boot_cpu_has_bug(X86_BUG_CPU_MELTDOWN) && pti_fred_available()) {
+		pti_disabled_for_fred = true;
+		return;
+	}
+#endif
 
 	if (pti_mode == PTI_FORCE_ON)
 		pti_print_if_secure("force enabled on command line.");
