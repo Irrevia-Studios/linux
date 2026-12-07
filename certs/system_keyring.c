@@ -17,15 +17,15 @@
 #include <keys/system_keyring.h>
 #include <crypto/pkcs7.h>
 
-static struct key *builtin_trusted_keys;
+static struct key *builtin_trusted_keys __ro_after_init;
 #ifdef CONFIG_SECONDARY_TRUSTED_KEYRING
-static struct key *secondary_trusted_keys;
+static struct key *secondary_trusted_keys __ro_after_init;
 #endif
 #ifdef CONFIG_INTEGRITY_MACHINE_KEYRING
-static struct key *machine_trusted_keys;
+static struct key *machine_trusted_keys __ro_after_init;
 #endif
 #ifdef CONFIG_INTEGRITY_PLATFORM_KEYRING
-static struct key *platform_trusted_keys;
+static struct key *platform_trusted_keys __ro_after_init;
 #endif
 
 extern __initconst const u8 system_certificate_list[];
