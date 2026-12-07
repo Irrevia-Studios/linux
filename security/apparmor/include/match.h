@@ -13,6 +13,9 @@
 
 #include <linux/kref.h>
 #include <linux/overflow.h>
+#ifdef CONFIG_SECURITY_APPARMOR_SEAL_DFA
+#include <linux/workqueue.h>
+#endif
 
 #define DFA_NOMATCH			0
 #define DFA_START			1
@@ -102,7 +105,13 @@ struct aa_dfa {
 	struct kref count;
 	u16 flags;
 	u32 max_oob;
+#ifdef CONFIG_SECURITY_APPARMOR_SEAL_DFA
+	struct table_header **tables;
+	struct table_header *staged_tables[YYTD_ID_TSIZE];
+	struct work_struct free_work;
+#else
 	struct table_header *tables[YYTD_ID_TSIZE];
+#endif
 };
 
 #define UNPACK_ARRAY(TABLE, BLOB, LEN, TTYPE, BTYPE, NTOHX)	\
@@ -135,6 +144,14 @@ static inline size_t table_size(size_t len, size_t el_size)
 #define aa_state_t unsigned int
 
 struct aa_dfa *aa_dfa_unpack(const void *blob, size_t size, int flags);
+#ifdef CONFIG_SECURITY_APPARMOR_SEAL_DFA
+int aa_seal_dfa(struct aa_dfa *dfa);
+#else
+static inline int aa_seal_dfa(struct aa_dfa *dfa)
+{
+	return 0;
+}
+#endif
 aa_state_t aa_dfa_match_len(const struct aa_dfa *dfa, aa_state_t start,
 			    const char *str, int len);
 aa_state_t aa_dfa_match(const struct aa_dfa *dfa, aa_state_t start,

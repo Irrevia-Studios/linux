@@ -15,6 +15,15 @@ config SECURITY_APPARMOR
 
 	  If you are unsure how to answer this question, answer N.
 
+config SECURITY_APPARMOR_SEAL_DFA
+	bool "Protect immutable AppArmor DFA tables"
+	depends on SECURITY_APPARMOR && STRICT_KERNEL_RWX
+	depends on X86_64 || ARM64
+	help
+	  Seal finite automaton tables after validating each policy.
+	  Authorized replacements publish fresh read-only tables.
+	  On arm64 this requires full linear-map read-only protection.
+
 config SECURITY_APPARMOR_DEBUG
 	bool "Build AppArmor with debug code"
 	depends on SECURITY_APPARMOR
