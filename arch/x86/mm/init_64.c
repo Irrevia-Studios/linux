@@ -21,6 +21,7 @@
 #include <linux/init.h>
 #include <linux/initrd.h>
 #include <linux/pagemap.h>
+#include <linux/panic.h>
 #include <linux/memblock.h>
 #include <linux/proc_fs.h>
 #include <linux/pci.h>
@@ -1365,12 +1366,13 @@ void mark_rodata_ro(void)
 	unsigned long text_end = PFN_ALIGN(_etext);
 	unsigned long rodata_end = PFN_ALIGN(__end_rodata);
 	unsigned long all_end;
+	int ret;
 
-	printk(KERN_INFO "Write protecting the kernel read-only data: %luk\n",
-	       (end - start) >> 10);
-	set_memory_ro(start, (end - start) >> PAGE_SHIFT);
-
-	kernel_set_to_readonly = 1;
+	ret = set_memory_ro(start, (end - start) >> PAGE_SHIFT);
+	if (ret) {
+		pr_err("Failed to write-protect the kernel image: %d\n", ret);
+		goto protection_failed;
+	}
 
 	/*
 	 * The rodata/data/bss/brk section (but not the kernel text!)
@@ -1385,7 +1387,15 @@ void mark_rodata_ro(void)
 	 * has been zapped already via cleanup_highmem().
 	 */
 	all_end = roundup((unsigned long)_brk_end, PMD_SIZE);
-	set_memory_nx(text_end, (all_end - text_end) >> PAGE_SHIFT);
+	ret = set_memory_nx(text_end, (all_end - text_end) >> PAGE_SHIFT);
+	if (ret) {
+		pr_err("Failed to NX-protect kernel data: %d\n", ret);
+		goto protection_failed;
+	}
+
+	kernel_set_to_readonly = 1;
+	pr_info("Write protecting the kernel read-only data: %luk\n",
+		(end - start) >> 10);
 
 	set_ftrace_ops_ro();
 
@@ -1394,13 +1404,22 @@ void mark_rodata_ro(void)
 	set_memory_rw(start, (end-start) >> PAGE_SHIFT);
 
 	printk(KERN_INFO "Testing CPA: again\n");
-	set_memory_ro(start, (end-start) >> PAGE_SHIFT);
+	ret = set_memory_ro(start, (end - start) >> PAGE_SHIFT);
+	if (ret) {
+		pr_err("Failed to restore kernel write protection: %d\n", ret);
+		goto protection_failed;
+	}
 #endif
 
 	free_kernel_image_pages("unused kernel image (text/rodata gap)",
 				(void *)text_end, (void *)rodata_start);
 	free_kernel_image_pages("unused kernel image (rodata/data gap)",
 				(void *)rodata_end, (void *)_sdata);
+	return;
+
+protection_failed:
+	kernel_set_to_readonly = 0;
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 }
 
 /*
