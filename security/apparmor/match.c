@@ -246,13 +246,78 @@ static void dfa_free(struct aa_dfa *dfa)
 	if (dfa) {
 		int i;
 
-		for (i = 0; i < ARRAY_SIZE(dfa->tables); i++) {
+		for (i = 0; i < YYTD_ID_TSIZE; i++) {
 			kvfree(dfa->tables[i]);
 			dfa->tables[i] = NULL;
 		}
 		kfree(dfa);
 	}
 }
+
+#ifdef CONFIG_SECURITY_APPARMOR_SEAL_DFA
+static void free_sealed_dfa(struct work_struct *work)
+{
+	struct aa_dfa *dfa = container_of(work, struct aa_dfa, free_work);
+
+	vfree(dfa->tables);
+	kfree(dfa);
+}
+
+/*
+ * All table conversion and validation must finish before sealing. The DFA
+ * must still be private to the policy being assembled, or already sealed.
+ */
+int aa_seal_dfa(struct aa_dfa *dfa)
+{
+	struct table_header **tables;
+	size_t size = sizeof(dfa->staged_tables);
+	void *next;
+	int ret;
+	int i;
+
+	if (!dfa || dfa->tables != dfa->staged_tables)
+		return 0;
+
+	for (i = 0; i < YYTD_ID_TSIZE; i++) {
+		struct table_header *table = dfa->staged_tables[i];
+		size_t bytes;
+
+		if (!table)
+			continue;
+		bytes = table_size(table->td_lolen, table->td_flags);
+		if (!bytes || check_add_overflow(size, bytes, &size))
+			return -EOVERFLOW;
+	}
+
+	tables = vzalloc_nousercopy(size);
+	if (!tables)
+		return -ENOMEM;
+	next = tables + YYTD_ID_TSIZE;
+	for (i = 0; i < YYTD_ID_TSIZE; i++) {
+		struct table_header *table = dfa->staged_tables[i];
+		size_t bytes;
+
+		if (!table)
+			continue;
+		bytes = table_size(table->td_lolen, table->td_flags);
+		tables[i] = memcpy(next, table, bytes);
+		next += bytes;
+	}
+	ret = vmalloc_seal_nousercopy(tables);
+	if (ret) {
+		vfree(tables);
+		return ret;
+	}
+
+	for (i = 0; i < YYTD_ID_TSIZE; i++) {
+		kvfree(dfa->staged_tables[i]);
+		dfa->staged_tables[i] = NULL;
+	}
+	INIT_WORK(&dfa->free_work, free_sealed_dfa);
+	dfa->tables = tables;
+	return 0;
+}
+#endif
 
 /**
  * aa_dfa_free_kref - free aa_dfa by kref (called by aa_put_dfa)
@@ -261,6 +326,14 @@ static void dfa_free(struct aa_dfa *dfa)
 void aa_dfa_free_kref(struct kref *kref)
 {
 	struct aa_dfa *dfa = container_of(kref, struct aa_dfa, count);
+
+#ifdef CONFIG_SECURITY_APPARMOR_SEAL_DFA
+	if (dfa->tables != dfa->staged_tables) {
+		/* Resetting the vmalloc and direct-map permissions may sleep. */
+		schedule_work(&dfa->free_work);
+		return;
+	}
+#endif
 	dfa_free(dfa);
 }
 
@@ -326,6 +399,9 @@ struct aa_dfa *aa_dfa_unpack(const void *blob, size_t size, int flags)
 	if (!dfa)
 		goto fail;
 
+#ifdef CONFIG_SECURITY_APPARMOR_SEAL_DFA
+	dfa->tables = dfa->staged_tables;
+#endif
 	kref_init(&dfa->count);
 
 	error = -EPROTO;

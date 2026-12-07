@@ -1773,6 +1773,23 @@ int aa_unpack(struct aa_loaddata *udata, struct list_head *lh,
 		if (error)
 			goto fail_profile;
 
+		if (IS_ENABLED(CONFIG_SECURITY_APPARMOR_SEAL_DFA)) {
+			struct aa_ruleset *rules = profile->label.rules[0];
+
+			if (rules)
+				error = aa_seal_dfa(rules->file->dfa);
+			if (!error && rules)
+				error = aa_seal_dfa(rules->policy->dfa);
+			if (!error && profile->attach.xmatch)
+				error = aa_seal_dfa(profile->attach.xmatch->dfa);
+			if (error == -EACCES) {
+				pr_err("AppArmor: DFA table mapping or direct-map alias is unprotected\n");
+				add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+			}
+			if (error)
+				goto fail_profile;
+		}
+
 		if (aa_g_hash_policy)
 			error = aa_calc_profile_hash(profile, e.version, start,
 						     e.pos - start);

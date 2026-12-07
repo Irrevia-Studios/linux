@@ -2569,6 +2569,12 @@ static int __init aa_setup_dfa_engine(void)
 		goto fail;
 	}
 
+	error = aa_seal_dfa(nulldfa);
+	if (!error)
+		error = aa_seal_dfa(stacksplitdfa);
+	if (error)
+		panic("AppArmor: failed to protect built-in DFA tables (%d)", error);
+
 	return 0;
 
 fail:
