@@ -14,7 +14,11 @@
 
 #define IPE_EVAL_CTX_INIT ((struct ipe_eval_ctx){ 0 })
 
+#ifdef CONFIG_SECURITY_IPE_LOCKDOWN
+extern const struct ipe_policy __rcu *ipe_active_policy;
+#else
 extern struct ipe_policy __rcu *ipe_active_policy;
+#endif
 extern bool success_audit;
 extern bool enforce;
 extern bool ipe_boot_verified_disabled;

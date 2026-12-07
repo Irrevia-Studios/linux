@@ -32,6 +32,35 @@ config IPE_BOOT_POLICY
 
 	  If unsure, leave blank.
 
+config SECURITY_IPE_LOCKDOWN
+	bool "Lock IPE to the embedded boot policy"
+	depends on (X86_64 || ARM64) && STRICT_KERNEL_RWX
+	depends on IPE_BOOT_POLICY != ""
+	help
+	  Enforce the embedded IPE policy for the life of the boot.
+	  Include IPE in the authenticated LSM list and supply a policy
+	  covering initramfs and the real root. IPE protects the parsed
+	  policy and its backing pages before installing it.
+
+	  Policy status remains readable. The boot_verified cutoff
+	  remains available at real-root handoff. Change the policy by
+	  booting an authenticated kernel containing the new rules.
+
+config SECURITY_IPE_SEAL_POLICY
+	bool "Seal the embedded IPE policy for the life of the boot"
+	depends on (X86_64 || ARM64) && STRICT_KERNEL_RWX
+	depends on IPE_BOOT_POLICY != ""
+	select SECURITY_IPE_LOCKDOWN
+	help
+	  Enable IPE lockdown and use the policy embedded through
+	  IPE_BOOT_POLICY for the entire boot. Runtime policy installation,
+	  updates, activation and deletion are disabled, including for
+	  valid signed policies. Change the policy by building and booting
+	  an authenticated kernel with a new embedded policy.
+
+config IPE_ENFORCING_ONLY
+	def_bool SECURITY_LSM_ENFORCING_ONLY || SECURITY_IPE_LOCKDOWN
+
 config IPE_POLICY_SIG_SECONDARY_KEYRING
 	bool "IPE policy update verification with secondary keyring"
 	default y

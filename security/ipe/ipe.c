@@ -2,6 +2,7 @@
 /*
  * Copyright (C) 2020-2024 Microsoft Corporation. All rights reserved.
  */
+#include <linux/init.h>
 #include <uapi/linux/lsm.h>
 
 #include "ipe.h"
@@ -80,17 +81,46 @@ static int __init ipe_init(void)
 	security_add_hooks(ipe_hooks, ARRAY_SIZE(ipe_hooks), &ipe_lsmid);
 	ipe_enabled = true;
 
+	if (IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN) &&
+	    (!ipe_boot_policy || !*ipe_boot_policy || !rodata_enabled))
+		panic("IPE lockdown requires an embedded policy and kernel read-only data");
+
 	if (ipe_boot_policy) {
 		p = ipe_new_policy(ipe_boot_policy, strlen(ipe_boot_policy),
 				   NULL, 0);
-		if (IS_ERR(p))
+		if (IS_ERR(p)) {
+			if (IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN))
+				panic("IPE lockdown: failed to parse boot policy (%ld)",
+				      PTR_ERR(p));
 			return PTR_ERR(p);
+		}
 
-		rcu_assign_pointer(ipe_active_policy, p);
+		if (IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN)) {
+			const struct ipe_policy *sealed = ipe_seal_boot_policy(p);
+
+			if (IS_ERR(sealed))
+				panic("IPE lockdown: failed to seal boot policy (%ld)",
+				      PTR_ERR(sealed));
+			ipe_free_policy(p);
+			rcu_assign_pointer(ipe_active_policy, sealed);
+		} else {
+			rcu_assign_pointer(ipe_active_policy, p);
+		}
 	}
 
 	return 0;
 }
+
+#ifdef CONFIG_SECURITY_IPE_LOCKDOWN
+static int __init ipe_check_lockdown_stack(void)
+{
+	if (!ipe_enabled)
+		panic("IPE lockdown requires IPE in the active LSM stack");
+
+	return 0;
+}
+early_initcall(ipe_check_lockdown_stack);
+#endif
 
 DEFINE_LSM(ipe) = {
 	.id = &ipe_lsmid,

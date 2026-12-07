@@ -6,9 +6,11 @@
 #
 
 quiet_cmd_polgen = IPE_POL $(2)
-      cmd_polgen = scripts/ipe/polgen/polgen security/ipe/boot_policy.c $(2)
+      cmd_polgen = scripts/ipe/polgen/polgen $@ \
+		   $(if $(CONFIG_SECURITY_IPE_LOCKDOWN),--require-policy) $(2)
 
 targets += boot_policy.c
+obj-$(CONFIG_SECURITY_IPE_LOCKDOWN) += policy_lockdown.o
 
 $(obj)/boot_policy.c: scripts/ipe/polgen/polgen $(CONFIG_IPE_BOOT_POLICY) FORCE
 	$(call if_changed,polgen,$(CONFIG_IPE_BOOT_POLICY))

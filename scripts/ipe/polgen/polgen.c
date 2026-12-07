@@ -4,14 +4,16 @@
  */
 
 #include <stdlib.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include <errno.h>
 
 static void usage(const char *const name)
 {
-	printf("Usage: %s OutputFile (PolicyFile)\n", name);
+	printf("Usage: %s OutputFile [--require-policy] [PolicyFile]\n", name);
 	exit(EINVAL);
 }
 
@@ -114,6 +116,8 @@ static int write_boot_policy(const char *pathname, const char *buf, size_t size)
 
 int main(int argc, const char *const argv[])
 {
+	bool require_policy = argc > 2 && !strcmp(argv[2], "--require-policy");
+	int policy_arg = require_policy ? 3 : 2;
 	char *policy = NULL;
 	size_t len = 0;
 	int rc = 0;
@@ -121,10 +125,16 @@ int main(int argc, const char *const argv[])
 	if (argc < 2)
 		usage(argv[0]);
 
-	if (argc > 2) {
-		rc = policy_to_buffer(argv[2], &policy, &len);
+	if (argc > policy_arg) {
+		rc = policy_to_buffer(argv[policy_arg], &policy, &len);
 		if (rc != 0)
 			goto cleanup;
+	}
+
+	if (require_policy && (!len || memchr(policy, '\0', len))) {
+		fprintf(stderr, "IPE lockdown requires a nonempty text policy file\n");
+		free(policy);
+		return EXIT_FAILURE;
 	}
 
 	rc = write_boot_policy(argv[1], policy, len);

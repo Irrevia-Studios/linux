@@ -306,6 +306,12 @@ static inline void lsmprop_init(struct lsm_prop *prop)
 	memset(prop, 0, sizeof(*prop));
 }
 
+#ifdef CONFIG_SECURITY_IPE_LOCKDOWN
+void ipe_check_boot_policy_sealed(void);
+#else
+static inline void ipe_check_boot_policy_sealed(void) { }
+#endif
+
 #ifdef CONFIG_SECURITY
 
 /**

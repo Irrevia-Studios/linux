@@ -1649,6 +1649,7 @@ static int __ref kernel_init(void *unused)
 	 * to finalize PTI.
 	 */
 	pti_finalize();
+	ipe_check_boot_policy_sealed();
 
 	system_state = SYSTEM_RUNNING;
 	numa_default_policy();

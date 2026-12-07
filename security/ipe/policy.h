@@ -44,10 +44,12 @@ enum ipe_prop_type {
 
 #define IPE_PROP_INVALID __IPE_PROP_MAX
 
+struct digest_info;
+
 struct ipe_prop {
 	struct list_head next;
 	enum ipe_prop_type type;
-	void *value;
+	struct digest_info *value;
 };
 
 struct ipe_rule {
@@ -90,6 +92,7 @@ struct ipe_policy {
 struct ipe_policy *ipe_new_policy(const char *text, size_t textlen,
 				  const char *pkcs7, size_t pkcs7len);
 void ipe_free_policy(struct ipe_policy *pol);
+const struct ipe_policy *ipe_seal_boot_policy(const struct ipe_policy *policy);
 int ipe_update_policy(struct inode *root, const char *text, size_t textlen,
 		      const char *pkcs7, size_t pkcs7len);
 int ipe_set_active_pol(const struct ipe_policy *p);

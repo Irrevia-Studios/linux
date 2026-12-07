@@ -18,9 +18,13 @@
 #include "audit.h"
 #include "digest.h"
 
+#ifdef CONFIG_SECURITY_IPE_LOCKDOWN
+const struct ipe_policy __rcu *ipe_active_policy __ro_after_init;
+#else
 struct ipe_policy __rcu *ipe_active_policy;
+#endif
 bool success_audit;
-#ifdef CONFIG_SECURITY_LSM_ENFORCING_ONLY
+#ifdef CONFIG_IPE_ENFORCING_ONLY
 bool enforce __ro_after_init = true;
 #else
 bool enforce = true;
@@ -420,7 +424,7 @@ int ipe_evaluate_event(const struct ipe_eval_ctx *const ctx)
 
 module_param(success_audit, bool, 0400);
 MODULE_PARM_DESC(success_audit, "Start IPE with success auditing enabled");
-#ifndef CONFIG_SECURITY_LSM_ENFORCING_ONLY
+#ifndef CONFIG_IPE_ENFORCING_ONLY
 module_param(enforce, bool, 0400);
 MODULE_PARM_DESC(enforce, "Start IPE in enforce or permissive mode");
 #endif
