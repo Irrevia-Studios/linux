@@ -44,7 +44,11 @@ static void report_load(const char *origin, struct file *file, char *operation)
 	kfree(pathname);
 }
 
+#ifdef CONFIG_SECURITY_LSM_ENFORCING_ONLY
+static const int enforce = 1;
+#else
 static int enforce = IS_ENABLED(CONFIG_SECURITY_LOADPIN_ENFORCE);
+#endif
 static char *exclude_read_files[READING_MAX_ID];
 static int ignore_read_file_id[READING_MAX_ID] __ro_after_init;
 static struct super_block *pinned_root;
@@ -55,7 +59,7 @@ static bool deny_reading_verity_digests;
 
 // initialized to false
 static bool loadpin_root_writable;
-#ifdef CONFIG_SYSCTL
+#if defined(CONFIG_SYSCTL) && !defined(CONFIG_SECURITY_LSM_ENFORCING_ONLY)
 
 static int proc_handler_loadpin(const struct ctl_table *table, int dir,
 				void *buffer, size_t *lenp, loff_t *ppos)
@@ -256,7 +260,7 @@ static int __init loadpin_init(void)
 	pr_info("ready to pin (currently %senforcing)\n",
 		enforce ? "" : "not ");
 	parse_exclude();
-#ifdef CONFIG_SYSCTL
+#if defined(CONFIG_SYSCTL) && !defined(CONFIG_SECURITY_LSM_ENFORCING_ONLY)
 	if (!register_sysctl("kernel/loadpin", loadpin_sysctl_table))
 		pr_notice("sysctl registration failed!\n");
 #endif
@@ -441,8 +445,10 @@ DEFINE_LSM(loadpin) = {
 #endif /* CONFIG_SECURITY_LOADPIN_VERITY */
 };
 
-/* Should not be mutable after boot, so not listed in sysfs (perm == 0). */
+#ifndef CONFIG_SECURITY_LSM_ENFORCING_ONLY
+/* Settable at boot, with runtime changes handled by the sysctl. */
 module_param(enforce, int, 0);
 MODULE_PARM_DESC(enforce, "Enforce module/firmware pinning");
+#endif
 module_param_array_named(exclude, exclude_read_files, charp, NULL, 0);
 MODULE_PARM_DESC(exclude, "Exclude pinning specific read file types");

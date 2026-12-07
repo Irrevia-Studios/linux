@@ -66,6 +66,7 @@ static ssize_t getaudit(struct file *f, char __user *data,
 	return simple_read_from_buffer(data, len, offset, result, 1);
 }
 
+#ifndef CONFIG_SECURITY_LSM_ENFORCING_ONLY
 /**
  * setenforce() - Write handler for the securityfs node, "ipe/enforce"
  * @f: Supplies a file structure representing the securityfs node.
@@ -98,6 +99,7 @@ static ssize_t setenforce(struct file *f, const char __user *data,
 
 	return len;
 }
+#endif
 
 /**
  * getenforce() - Read handler for the securityfs node, "ipe/enforce"
@@ -222,7 +224,9 @@ static const struct file_operations audit_fops = {
 };
 
 static const struct file_operations enforce_fops = {
+#ifndef CONFIG_SECURITY_LSM_ENFORCING_ONLY
 	.write = setenforce,
+#endif
 	.read = getenforce,
 };
 
@@ -239,6 +243,7 @@ static const struct file_operations one_way_control_fops = {
  */
 int __init ipe_init_securityfs(void)
 {
+	umode_t enforce_mode = IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY) ? 0400 : 0600;
 	int rc = 0;
 	struct ipe_policy *ap;
 	struct dentry *dentry;
@@ -257,8 +262,8 @@ int __init ipe_init_securityfs(void)
 		goto err;
 	}
 
-	dentry = securityfs_create_file("enforce", 0600, root, NULL,
-					      &enforce_fops);
+	dentry = securityfs_create_file("enforce", enforce_mode, root, NULL,
+					&enforce_fops);
 	if (IS_ERR(dentry)) {
 		rc = PTR_ERR(dentry);
 		goto err;

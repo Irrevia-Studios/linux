@@ -20,7 +20,11 @@
 
 struct ipe_policy __rcu *ipe_active_policy;
 bool success_audit;
+#ifdef CONFIG_SECURITY_LSM_ENFORCING_ONLY
+bool enforce __ro_after_init = true;
+#else
 bool enforce = true;
+#endif
 bool ipe_boot_verified_disabled;
 #define INO_BLOCK_DEV(ino) ((ino)->i_sb->s_bdev)
 
@@ -416,5 +420,7 @@ int ipe_evaluate_event(const struct ipe_eval_ctx *const ctx)
 
 module_param(success_audit, bool, 0400);
 MODULE_PARM_DESC(success_audit, "Start IPE with success auditing enabled");
+#ifndef CONFIG_SECURITY_LSM_ENFORCING_ONLY
 module_param(enforce, bool, 0400);
 MODULE_PARM_DESC(enforce, "Start IPE in enforce or permissive mode");
+#endif

@@ -99,6 +99,23 @@ config SECURITY
 
 	  If you are unsure how to answer this question, answer N.
 
+config SECURITY_LSM_ENFORCING_ONLY
+	bool "Fix global LSM modes to enforcing"
+	depends on SECURITY
+	depends on !SECURITY_LOADPIN || !MODULE_COMPRESS || MODULE_DECOMPRESS
+	select SECURITY_YAMA_RESTRICT_SCOPE if SECURITY_YAMA
+	help
+	  Use enforcing modes for the LSMs selected at boot. Disable the
+	  global permissive controls in SELinux, IPE, AppArmor and LoadPin.
+	  Allow Yama to move from admin-only attach to no attach.
+
+	  Policy-defined permissive domains, profile modes and explicit
+	  exceptions retain their normal behavior. Authenticate the boot
+	  configuration that selects the active LSMs.
+
+	  LoadPin requires in-kernel decompression when module compression
+	  is enabled.
+
 config HAS_SECURITY_AUDIT
 	def_bool y
 	depends on AUDIT
