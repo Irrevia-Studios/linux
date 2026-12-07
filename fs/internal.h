@@ -135,6 +135,7 @@ void fput_close(struct file *);
  * super.c
  */
 extern int reconfigure_super(struct fs_context *);
+extern spinlock_t sb_noflush_lock;
 extern bool super_trylock_shared(struct super_block *sb);
 struct super_block *user_get_super(dev_t, bool excl);
 void put_super(struct super_block *sb);

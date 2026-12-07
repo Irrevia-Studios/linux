@@ -47,6 +47,7 @@ static int thaw_super_locked(struct super_block *sb, enum freeze_holder who,
 
 static LIST_HEAD(super_blocks);
 static DEFINE_SPINLOCK(sb_lock);
+DEFINE_SPINLOCK(sb_noflush_lock);
 
 static char *sb_writers_name[SB_FREEZE_LEVELS] = {
 	"sb_writers",
@@ -1040,6 +1041,7 @@ int reconfigure_super(struct fs_context *fc)
 	bool remount_ro = false;
 	bool remount_rw = false;
 	bool force = fc->sb_flags & SB_FORCE;
+	bool clear_noflush;
 
 	if (fc->sb_flags_mask & ~(MS_RMT_MASK | SB_RO_NOFLUSH))
 		return -EINVAL;
@@ -1080,6 +1082,17 @@ int reconfigure_super(struct fs_context *fc)
 			remount_ro = !sb_rdonly(sb);
 		}
 	}
+
+	clear_noflush = (sb->s_flags & SB_RO_NOFLUSH) &&
+			(fc->sb_flags_mask & SB_RO_NOFLUSH) &&
+			!(fc->sb_flags & SB_RO_NOFLUSH);
+	if (clear_noflush) {
+		guard(spinlock)(&sb_noflush_lock);
+		if (sb->s_ro_noflush_locked)
+			return -EPERM;
+		sb->s_ro_noflush_clearing = true;
+	}
+
 	shrink_dcache_sb(sb);
 
 	/* If we are reconfiguring to RDONLY and current sb is read/write,
@@ -1091,7 +1104,7 @@ int reconfigure_super(struct fs_context *fc)
 		} else {
 			retval = sb_prepare_remount_readonly(sb);
 			if (retval)
-				return retval;
+				goto out_noflush;
 		}
 	} else if (remount_rw) {
 		/*
@@ -1126,10 +1139,16 @@ int reconfigure_super(struct fs_context *fc)
 	 */
 	if (remount_ro && sb->s_bdev)
 		invalidate_bdev(sb->s_bdev);
-	return 0;
+	retval = 0;
+	goto out_noflush;
 
 cancel_readonly:
 	sb_end_ro_state_change(sb);
+out_noflush:
+	if (clear_noflush) {
+		guard(spinlock)(&sb_noflush_lock);
+		sb->s_ro_noflush_clearing = false;
+	}
 	return retval;
 }
 

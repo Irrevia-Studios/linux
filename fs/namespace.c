@@ -102,6 +102,7 @@ LIST_HEAD(notify_list); /* protected by namespace_sem */
 enum mount_kattr_flags_t {
 	MOUNT_KATTR_RECURSE		= (1 << 0),
 	MOUNT_KATTR_IDMAP_REPLACE	= (1 << 1),
+	MOUNT_KATTR_LOCK_RESTRICTIONS	= (1 << 2),
 };
 
 struct mount_kattr {
@@ -2497,26 +2498,45 @@ struct vfsmount *clone_private_mount(const struct path *path)
 }
 EXPORT_SYMBOL_GPL(clone_private_mount);
 
+static unsigned int lock_mount_restrictions(unsigned int flags)
+{
+	if (flags & MNT_READONLY)
+		flags |= MNT_LOCK_READONLY;
+	if (flags & MNT_NODEV)
+		flags |= MNT_LOCK_NODEV;
+	if (flags & MNT_NOSUID)
+		flags |= MNT_LOCK_NOSUID;
+	if (flags & MNT_NOEXEC)
+		flags |= MNT_LOCK_NOEXEC;
+	return flags;
+}
+
+static void commit_noflush_lock(struct super_block *sb)
+{
+	lockdep_assert_held(&sb_noflush_lock);
+	if (READ_ONCE(sb->s_flags) & SB_RO_NOFLUSH)
+		sb->s_ro_noflush_locked = true;
+}
+
+static int lock_super_noflush(struct super_block *sb)
+{
+	guard(spinlock)(&sb_noflush_lock);
+	if (sb->s_ro_noflush_clearing)
+		return -EBUSY;
+
+	commit_noflush_lock(sb);
+	return 0;
+}
+
 static void lock_mnt_tree(struct mount *mnt)
 {
 	struct mount *p;
 
 	for (p = mnt; p; p = next_mnt(p, mnt)) {
-		int flags = p->mnt.mnt_flags;
+		int flags = lock_mount_restrictions(p->mnt.mnt_flags);
 		/* Don't allow unprivileged users to change mount flags */
 		flags |= MNT_LOCK_ATIME;
 
-		if (flags & MNT_READONLY)
-			flags |= MNT_LOCK_READONLY;
-
-		if (flags & MNT_NODEV)
-			flags |= MNT_LOCK_NODEV;
-
-		if (flags & MNT_NOSUID)
-			flags |= MNT_LOCK_NOSUID;
-
-		if (flags & MNT_NOEXEC)
-			flags |= MNT_LOCK_NOEXEC;
 		/* Don't allow unprivileged users to reveal what is under a mount */
 		if (list_empty(&p->mnt_expire) && p != mnt)
 			flags |= MNT_LOCKED;
@@ -4614,7 +4634,7 @@ out_type:
 #define FSMOUNT_VALID_FLAGS                                                    \
 	(MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV |            \
 	 MOUNT_ATTR_NOEXEC | MOUNT_ATTR__ATIME | MOUNT_ATTR_NODIRATIME |       \
-	 MOUNT_ATTR_NOSYMFOLLOW)
+	 MOUNT_ATTR_NOSYMFOLLOW | MOUNT_ATTR_LOCK_RESTRICTIONS)
 
 #define MOUNT_SETATTR_VALID_FLAGS (FSMOUNT_VALID_FLAGS | MOUNT_ATTR_IDMAP)
 
@@ -4649,6 +4669,7 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 		unsigned int, attr_flags)
 {
 	struct path new_path __free(path_put) = {};
+	bool lock_restrictions = attr_flags & MOUNT_ATTR_LOCK_RESTRICTIONS;
 	struct mnt_namespace *ns;
 	struct fs_context *fc;
 	struct vfsmount *new_mnt;
@@ -4668,6 +4689,9 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 
 	if (attr_flags & ~FSMOUNT_VALID_FLAGS)
 		return -EINVAL;
+
+	if (lock_restrictions && !capable(CAP_SYS_ADMIN))
+		return -EPERM;
 
 	mnt_flags = attr_flags_to_mnt_flags(attr_flags);
 
@@ -4723,6 +4747,8 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 		mntput(new_mnt);
 		return -EINVAL;
 	}
+	if (lock_restrictions)
+		mnt_flags = lock_mount_restrictions(mnt_flags);
 	new_mnt->mnt_flags = mnt_flags;
 
 	new_path.dentry = dget(fc->root);
@@ -4735,9 +4761,18 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 	 */
 	vfs_clean_context(fc);
 
-	if (flags & FSMOUNT_NAMESPACE)
-		return FD_ADD((flags & FSMOUNT_CLOEXEC) ? O_CLOEXEC : 0,
-			      open_new_namespace(&new_path, MOUNT_COPY_NEW));
+	if (flags & FSMOUNT_NAMESPACE) {
+		FD_PREPARE(fdf, (flags & FSMOUNT_CLOEXEC) ? O_CLOEXEC : 0,
+			   open_new_namespace(&new_path, MOUNT_COPY_NEW));
+		if (fdf.err)
+			return fdf.err;
+		if (lock_restrictions) {
+			ret = lock_super_noflush(new_mnt->mnt_sb);
+			if (ret)
+				return ret;
+		}
+		return fd_publish(fdf);
+	}
 
 	ns = alloc_mnt_ns(current->nsproxy->mnt_ns->user_ns, true);
 	if (IS_ERR(ns))
@@ -4760,6 +4795,11 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 	 * need to unmount it, not just simply put it.
 	 */
 	fd_prepare_file(fdf)->f_mode |= FMODE_NEED_UNMOUNT;
+	if (lock_restrictions) {
+		ret = lock_super_noflush(new_mnt->mnt_sb);
+		if (ret)
+			return ret;
+	}
 	return fd_publish(fdf);
 }
 
@@ -5074,6 +5114,11 @@ static int mount_setattr_prepare(struct mount_kattr *kattr, struct mount *mnt)
 	int err;
 
 	for (m = mnt; m; m = next_mnt(m, mnt)) {
+		if ((kattr->kflags & MOUNT_KATTR_LOCK_RESTRICTIONS) &&
+		    m->mnt.mnt_sb->s_ro_noflush_clearing) {
+			err = -EBUSY;
+			break;
+		}
 		if (!can_change_locked_flags(m, recalc_flags(kattr, m))) {
 			err = -EPERM;
 			break;
@@ -5126,6 +5171,10 @@ static void mount_setattr_commit(struct mount_kattr *kattr, struct mount *mnt)
 
 		do_idmap_mount(kattr, m);
 		flags = recalc_flags(kattr, m);
+		if (kattr->kflags & MOUNT_KATTR_LOCK_RESTRICTIONS) {
+			commit_noflush_lock(m->mnt.mnt_sb);
+			flags = lock_mount_restrictions(flags);
+		}
 		WRITE_ONCE(m->mnt.mnt_flags, flags);
 
 		/* If we had to hold writers unblock them. */
@@ -5188,9 +5237,13 @@ static int do_mount_setattr(const struct path *path, struct mount_kattr *kattr)
 	 * properties without failure. If we succeeded to do so we commit all
 	 * changes and if we failed we clean up.
 	 */
+	if (kattr->kflags & MOUNT_KATTR_LOCK_RESTRICTIONS)
+		spin_lock(&sb_noflush_lock);
 	err = mount_setattr_prepare(kattr, mnt);
 	if (!err)
 		mount_setattr_commit(kattr, mnt);
+	if (kattr->kflags & MOUNT_KATTR_LOCK_RESTRICTIONS)
+		spin_unlock(&sb_noflush_lock);
 
 out:
 	unlock_mount_hash();
@@ -5276,6 +5329,14 @@ static int build_mount_kattr(const struct mount_attr *attr, size_t usize,
 
 	if ((attr->attr_set | attr->attr_clr) & ~MOUNT_SETATTR_VALID_FLAGS)
 		return -EINVAL;
+
+	if (attr->attr_clr & MOUNT_ATTR_LOCK_RESTRICTIONS)
+		return -EINVAL;
+	if (attr->attr_set & MOUNT_ATTR_LOCK_RESTRICTIONS) {
+		if (!capable(CAP_SYS_ADMIN))
+			return -EPERM;
+		kattr->kflags |= MOUNT_KATTR_LOCK_RESTRICTIONS;
+	}
 
 	kattr->attr_set = attr_flags_to_mnt_flags(attr->attr_set);
 	kattr->attr_clr = attr_flags_to_mnt_flags(attr->attr_clr);
