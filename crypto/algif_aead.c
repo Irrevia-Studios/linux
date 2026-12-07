@@ -223,6 +223,9 @@ static int aead_recvmsg(struct socket *sock, struct msghdr *msg,
 	struct sock *sk = sock->sk;
 	int ret = 0;
 
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
+
 	lock_sock(sk);
 	while (msg_data_left(msg)) {
 		int err = _aead_recvmsg(sock, msg, ignored, flags);
@@ -277,6 +280,9 @@ static int aead_check_key(struct socket *sock)
 	struct crypto_aead *tfm;
 	struct sock *sk = sock->sk;
 	struct alg_sock *ask = alg_sk(sk);
+
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
 
 	lock_sock(sk);
 	if (!atomic_read(&ask->nokey_refcnt))

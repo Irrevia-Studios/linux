@@ -1345,6 +1345,15 @@ config CRYPTO_USER_API_ENABLE_OBSOLETE
 	  already been phased out from internal use by the kernel, and are
 	  only useful for userspace clients that still rely on them.
 
+config CRYPTO_USER_API_PRIVILEGED
+	bool "Require host network administration privilege for AF_ALG"
+	depends on CRYPTO_USER_API
+	help
+	  Require CAP_NET_ADMIN in the initial user namespace to open,
+	  configure, or use AF_ALG sockets, including sockets received
+	  from another process. The crypto.af_alg_restrict sysctl still
+	  controls algorithm availability.
+
 endmenu
 
 if !KMSAN # avoid false positives from assembly

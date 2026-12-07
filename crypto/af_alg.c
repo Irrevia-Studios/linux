@@ -211,6 +211,9 @@ static int alg_bind(struct socket *sock, struct sockaddr_unsized *uaddr, int add
 	void *private;
 	int err;
 
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
+
 	if (sock->state == SS_CONNECTED)
 		return -EINVAL;
 
@@ -416,6 +419,9 @@ static int alg_setsockopt(struct socket *sock, int level, int optname,
 	const struct af_alg_type *type;
 	int err = -EBUSY;
 
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
+
 	lock_sock(sk);
 	if (atomic_read(&ask->refcnt) != atomic_read(&ask->nokey_refcnt))
 		goto unlock;
@@ -469,6 +475,9 @@ int af_alg_accept(struct sock *sk, struct socket *newsock,
 	struct sock *sk2;
 	unsigned int nokey;
 	int err;
+
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
 
 	lock_sock(sk);
 	type = ask->type;
@@ -564,6 +573,9 @@ static int alg_create(struct net *net, struct socket *sock, int protocol,
 
 	if (READ_ONCE(af_alg_restrict) == 2)
 		return -EAFNOSUPPORT;
+
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
 
 	if (sock->type != SOCK_SEQPACKET)
 		return -ESOCKTNOSUPPORT;
@@ -980,6 +992,9 @@ int af_alg_sendmsg(struct socket *sock, struct msghdr *msg, size_t size,
 	bool init = false;
 	int err = 0;
 
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
+
 	if (msg->msg_controllen) {
 		err = af_alg_cmsg_send(msg, &con);
 		if (err)
@@ -1157,6 +1172,9 @@ __poll_t af_alg_poll(struct file *file, struct socket *sock,
 	struct alg_sock *ask = alg_sk(sk);
 	struct af_alg_ctx *ctx = ask->private;
 	__poll_t mask;
+
+	if (!af_alg_user_access_allowed())
+		return EPOLLERR;
 
 	sock_poll_wait(file, sock, wait);
 	mask = 0;
