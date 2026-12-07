@@ -11,6 +11,14 @@ extern void pti_finalize(void);
 static inline void pti_check_boottime_disable(void) { }
 #endif
 
+#ifdef CONFIG_MITIGATION_PTI_PREFER_LASS
+extern bool pti_requires_lass;
+extern void pti_check_fred(void);
+#else
+#define pti_requires_lass false
+static inline void pti_check_fred(void) { }
+#endif
+
 #if defined(CONFIG_X86_64) && defined(CONFIG_MITIGATION_PAGE_TABLE_ISOLATION)
 #include <asm-generic/sections.h>
 

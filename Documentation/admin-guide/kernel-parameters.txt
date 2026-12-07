@@ -5558,6 +5558,12 @@ Kernel parameters
 			       vulnerable to issues that PTI mitigates
 
 			Not specifying this option is equivalent to pti=auto.
+			With CONFIG_MITIGATION_PTI_PREFER_LASS, LASS takes
+			precedence over pti=on on supported CPUs, including
+			those affected by Meltdown. If LASS is unavailable,
+			enabled FRED takes precedence over pti=on only on CPUs
+			unaffected by Meltdown. The kernel then warns about
+			losing PTI's prefetch side-channel protection.
 
 	pty.legacy_count=
 			[KNL] Number of legacy pty's. Overwrites compiled-in
