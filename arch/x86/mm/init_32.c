@@ -21,6 +21,7 @@
 #include <linux/init.h>
 #include <linux/highmem.h>
 #include <linux/pagemap.h>
+#include <linux/panic.h>
 #include <linux/pci.h>
 #include <linux/pfn.h>
 #include <linux/poison.h>
@@ -720,7 +721,7 @@ void __init mem_init(void)
 
 int kernel_set_to_readonly __read_mostly;
 
-static void mark_nxdata_nx(void)
+static int mark_nxdata_nx(void)
 {
 	/*
 	 * When this called, init has already been executed and released,
@@ -731,29 +732,51 @@ static void mark_nxdata_nx(void)
 	 * This comes from is_x86_32_kernel_text upper limit. Also HPAGE where used:
 	 */
 	unsigned long size = (((unsigned long)__init_end + HPAGE_SIZE) & HPAGE_MASK) - start;
+	int ret;
 
+	ret = set_memory_nx(start, size >> PAGE_SHIFT);
+	if (ret)
+		return ret;
 	if (__supported_pte_mask & _PAGE_NX)
 		printk(KERN_INFO "NX-protecting the kernel data: %luk\n", size >> 10);
-	set_memory_nx(start, size >> PAGE_SHIFT);
+	return 0;
 }
 
 void mark_rodata_ro(void)
 {
 	unsigned long start = PFN_ALIGN(_text);
 	unsigned long size = (unsigned long)__end_rodata - start;
+	int ret;
 
-	set_pages_ro(virt_to_page(start), size >> PAGE_SHIFT);
-	pr_info("Write protecting kernel text and read-only data: %luk\n",
-		size >> 10);
+	ret = set_pages_ro(virt_to_page(start), size >> PAGE_SHIFT);
+	if (ret) {
+		pr_err("Failed to write-protect the kernel image: %d\n", ret);
+		goto protection_failed;
+	}
+	ret = mark_nxdata_nx();
+	if (ret) {
+		pr_err("Failed to NX-protect kernel data: %d\n", ret);
+		goto protection_failed;
+	}
 
 	kernel_set_to_readonly = 1;
+	pr_info("Write protecting kernel text and read-only data: %luk\n",
+		size >> 10);
 
 #ifdef CONFIG_CPA_DEBUG
 	pr_info("Testing CPA: Reverting %lx-%lx\n", start, start + size);
 	set_pages_rw(virt_to_page(start), size >> PAGE_SHIFT);
 
 	pr_info("Testing CPA: write protecting again\n");
-	set_pages_ro(virt_to_page(start), size >> PAGE_SHIFT);
+	ret = set_pages_ro(virt_to_page(start), size >> PAGE_SHIFT);
+	if (ret) {
+		pr_err("Failed to restore kernel write protection: %d\n", ret);
+		goto protection_failed;
+	}
 #endif
-	mark_nxdata_nx();
+	return;
+
+protection_failed:
+	kernel_set_to_readonly = 0;
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 }

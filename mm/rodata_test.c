@@ -10,6 +10,7 @@
 #include <linux/rodata_test.h>
 #include <linux/uaccess.h>
 #include <linux/mm.h>
+#include <linux/panic.h>
 #include <asm/sections.h>
 
 #define TEST_VALUE 0xC3
@@ -23,31 +24,35 @@ void rodata_test(void)
 	/* If this test fails, some previous testrun has clobbered the state */
 	if (unlikely(READ_ONCE(rodata_test_data) != TEST_VALUE)) {
 		pr_err("test 1 fails (start data)\n");
-		return;
+		goto protection_failed;
 	}
 
 	/* test 2: write to the variable; this should fault */
 	if (!copy_to_kernel_nofault((void *)&rodata_test_data,
 				(void *)&zero, sizeof(zero))) {
 		pr_err("test data was not read only\n");
-		return;
+		goto protection_failed;
 	}
 
 	/* test 3: check the value hasn't changed */
 	if (unlikely(READ_ONCE(rodata_test_data) != TEST_VALUE)) {
 		pr_err("test data was changed\n");
-		return;
+		goto protection_failed;
 	}
 
 	/* test 4: check if the rodata section is PAGE_SIZE aligned */
 	if (!PAGE_ALIGNED(__start_rodata)) {
 		pr_err("start of .rodata is not page size aligned\n");
-		return;
+		goto protection_failed;
 	}
 	if (!PAGE_ALIGNED(__end_rodata)) {
 		pr_err("end of .rodata is not page size aligned\n");
-		return;
+		goto protection_failed;
 	}
 
 	pr_info("all tests were successful\n");
+	return;
+
+protection_failed:
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
 }
