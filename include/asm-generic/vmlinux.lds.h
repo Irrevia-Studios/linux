@@ -475,11 +475,16 @@
 /*
  * Read only Data
  */
+#ifndef ARCH_RODATA_SEAL_BOUNDARY
+#define ARCH_RODATA_SEAL_BOUNDARY
+#endif
+
 #define RO_DATA(align)							\
 	. = ALIGN((align));						\
 	.rodata           : AT(ADDR(.rodata) - LOAD_OFFSET) {		\
 		__start_rodata = .;					\
 		*(.rodata) *(.rodata.*) *(.data.rel.ro*)		\
+		ARCH_RODATA_SEAL_BOUNDARY				\
 		SCHED_DATA						\
 		RO_AFTER_INIT_DATA	/* Read only after init */	\
 		. = ALIGN(8);						\
