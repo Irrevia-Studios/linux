@@ -4,6 +4,7 @@
  * Copyright (c) 2018 Lightbits Labs. All rights reserved.
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+#include <linux/capability.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/jiffies.h>
@@ -3358,6 +3359,10 @@ static struct nvme_ctrl *nvme_tcp_create_ctrl(struct device *dev,
 {
 	struct nvme_tcp_ctrl *ctrl;
 	int ret;
+
+	if (IS_ENABLED(CONFIG_TLS_PRIVILEGED) && (opts->tls || opts->concat) &&
+	    !capable(CAP_NET_ADMIN))
+		return ERR_PTR(-EPERM);
 
 	ctrl = nvme_tcp_alloc_ctrl(dev, opts);
 	if (IS_ERR(ctrl))

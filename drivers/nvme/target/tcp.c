@@ -4,6 +4,7 @@
  * Copyright (c) 2018 Lightbits Labs. All rights reserved.
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+#include <linux/capability.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/jiffies.h>
@@ -2132,6 +2133,11 @@ static int nvmet_tcp_add_port(struct nvmet_port *nport)
 	struct nvmet_tcp_port *port;
 	__kernel_sa_family_t af;
 	int ret;
+
+	if (IS_ENABLED(CONFIG_TLS_PRIVILEGED) &&
+	    nport->disc_addr.tsas.tcp.sectype == NVMF_TCP_SECTYPE_TLS13 &&
+	    !capable(CAP_NET_ADMIN))
+		return -EPERM;
 
 	port = kzalloc_obj(*port);
 	if (!port)

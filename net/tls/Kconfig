@@ -16,6 +16,16 @@ config TLS
 
 	If unsure, say N.
 
+config TLS_PRIVILEGED
+	bool "Require host network administration privilege for kTLS setup"
+	depends on TLS
+	help
+	  Require CAP_NET_ADMIN in the initial user namespace to attach TLS
+	  as a TCP upper layer protocol or access SOL_TLS socket options.
+	  This includes installing and querying record encryption keys.
+	  The same privilege is needed to set up NVMe/TCP TLS.
+	  Data I/O on a configured socket follows normal socket access rules.
+
 config TLS_DEVICE
 	bool "Transport Layer Security HW offload"
 	depends on TLS

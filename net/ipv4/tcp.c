@@ -245,6 +245,7 @@
 
 #include <crypto/md5.h>
 #include <crypto/utils.h>
+#include <linux/capability.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
@@ -3891,6 +3892,10 @@ int do_tcp_setsockopt(struct sock *sk, int level, int optname,
 		if (val < 0)
 			return -EFAULT;
 		name[val] = 0;
+
+		if (IS_ENABLED(CONFIG_TLS_PRIVILEGED) && !strcmp(name, "tls") &&
+		    !capable(CAP_NET_ADMIN))
+			return -EPERM;
 
 		sockopt_lock_sock(sk);
 		err = tcp_set_ulp(sk, name);
