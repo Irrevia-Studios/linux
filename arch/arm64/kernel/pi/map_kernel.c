@@ -43,6 +43,7 @@ static void __init map_kernel(u64 kaslr_offset, u64 va_offset, int root_level)
 	phys_addr_t pgdp = (phys_addr_t)init_pg_dir + PAGE_SIZE;
 	pgprot_t text_prot = PAGE_KERNEL_ROX;
 	pgprot_t data_prot = PAGE_KERNEL;
+	void *rodata_start = __start_rodata;
 	pgprot_t prot;
 
 	/*
@@ -86,7 +87,13 @@ static void __init map_kernel(u64 kaslr_offset, u64 va_offset, int root_level)
 		    false, root_level);
 	map_segment(init_pg_dir, &pgdp, va_offset, _stext, _etext, prot,
 		    !twopass, root_level);
-	map_segment(init_pg_dir, &pgdp, va_offset, __start_rodata,
+	if (IS_ENABLED(CONFIG_ARM64_EARLY_RODATA)) {
+		/* Keep a separate mapping boundary for the early seal. */
+		map_segment(init_pg_dir, &pgdp, va_offset, __start_rodata,
+			    __arm64_early_rodata_end, data_prot, false, root_level);
+		rodata_start = __arm64_early_rodata_end;
+	}
+	map_segment(init_pg_dir, &pgdp, va_offset, rodata_start,
 		    __inittext_begin, data_prot, false, root_level);
 	map_segment(init_pg_dir, &pgdp, va_offset, __inittext_begin,
 		    __inittext_end, prot, false, root_level);

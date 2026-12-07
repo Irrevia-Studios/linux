@@ -81,6 +81,13 @@
 #define RO_EXCEPTION_TABLE_ALIGN	4
 #define RUNTIME_DISCARD_EXIT
 
+#ifdef CONFIG_ARM64_EARLY_RODATA
+#define ARCH_RODATA_SEAL_BOUNDARY					\
+	. = ALIGN(PAGE_SIZE);						\
+	__arm64_early_rodata_end = .;					\
+	__pi___arm64_early_rodata_end = .;
+#endif
+
 #include <asm-generic/vmlinux.lds.h>
 #include <asm/cache.h>
 #include <asm/kernel-pgtable.h>

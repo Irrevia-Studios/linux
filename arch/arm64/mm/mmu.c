@@ -1094,6 +1094,16 @@ void __init mark_linear_text_alias_ro(void)
 			    PAGE_KERNEL_RO);
 
 	/*
+	 * Relocation and alternatives are complete. The linear alias is
+	 * read-only, so seal the constant part of the image mapping as well.
+	 */
+	if (IS_ENABLED(CONFIG_ARM64_EARLY_RODATA) && rodata_enabled)
+		update_mapping_prot(__pa_symbol(__start_rodata),
+				    (unsigned long)__start_rodata,
+				    __arm64_early_rodata_end - __start_rodata,
+				    PAGE_KERNEL_RO);
+
+	/*
 	 * Register a PM notifier to remap the linear alias of data/bss as
 	 * valid read/write before hibernation. This is needed because the
 	 * snapshot logic disregards PageReserved pages (such as the ones
