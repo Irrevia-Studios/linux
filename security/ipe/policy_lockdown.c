@@ -109,63 +109,10 @@ static void __init copy_policy_image(struct ipe_policy_image *image,
 	}
 }
 
-#ifdef CONFIG_X86_64
-static bool ipe_mapping_readonly(unsigned long addr)
-{
-	unsigned int level;
-	pte_t *pte = lookup_address(addr, &level);
-
-	return pte &&
-	       (pte_val(READ_ONCE(*pte)) & (_PAGE_PRESENT | _PAGE_RW)) == _PAGE_PRESENT;
-}
-#elif defined(CONFIG_ARM64)
-static bool ipe_arm64_entry_readonly(u64 entry)
-{
-	u64 mask = PTE_VALID | PTE_RDONLY | PTE_WRITE;
-
-	return (entry & mask) == (PTE_VALID | PTE_RDONLY);
-}
-
-static bool ipe_mapping_readonly(unsigned long addr)
-{
-	pgd_t *pgd = pgd_offset_k(addr);
-	p4d_t *p4d;
-	pud_t *pud;
-	pmd_t *pmd;
-	pud_t pud_entry;
-	pmd_t pmd_entry;
-
-	if (!pgd_present(READ_ONCE(*pgd)) || pgd_bad(READ_ONCE(*pgd)))
-		return false;
-	p4d = p4d_offset(pgd, addr);
-	if (!p4d_present(READ_ONCE(*p4d)) || p4d_bad(READ_ONCE(*p4d)))
-		return false;
-	pud = pud_offset(p4d, addr);
-	pud_entry = READ_ONCE(*pud);
-	if (!pud_present(pud_entry))
-		return false;
-	if (pud_leaf(pud_entry))
-		return ipe_arm64_entry_readonly(pud_val(pud_entry));
-	if (pud_bad(pud_entry))
-		return false;
-	pmd = pmd_offset(pud, addr);
-	pmd_entry = READ_ONCE(*pmd);
-	if (!pmd_present(pmd_entry))
-		return false;
-	if (pmd_leaf(pmd_entry))
-		return ipe_arm64_entry_readonly(pmd_val(pmd_entry));
-	if (pmd_bad(pmd_entry))
-		return false;
-
-	return ipe_arm64_entry_readonly(pte_val(ptep_get(pte_offset_kernel(pmd, addr))));
-}
-#endif
-
 const struct ipe_policy *__init ipe_seal_boot_policy(const struct ipe_policy *policy)
 {
 	struct ipe_policy_image *image;
 	size_t size = policy_image_size(policy);
-	unsigned long addr, end;
 	int ret;
 
 	if (size > SIZE_MAX - (PAGE_SIZE - 1) ||
@@ -177,20 +124,12 @@ const struct ipe_policy *__init ipe_seal_boot_policy(const struct ipe_policy *po
 		return ERR_PTR(-ENOMEM);
 	copy_policy_image(image, policy);
 
-	addr = (unsigned long)kasan_reset_tag(image);
-	end = addr + size;
-	/* The native implementation must also protect the direct-map aliases. */
-	ret = set_memory_ro(addr, size >> PAGE_SHIFT);
+	ret = vmalloc_seal_nousercopy(image);
+	if (ret == -EACCES)
+		panic("IPE lockdown: policy mapping or direct-map alias is unprotected");
 	if (ret)
 		panic("IPE lockdown: failed to write-protect policy pages (%d)", ret);
 
-	for (; addr < end; addr += PAGE_SIZE) {
-		struct page *page = vmalloc_to_page((void *)addr);
-
-		if (!page || !ipe_mapping_readonly(addr) ||
-		    !ipe_mapping_readonly((unsigned long)page_address(page)))
-			panic("IPE lockdown: policy mapping or direct-map alias is unprotected");
-	}
 	return &image->policy;
 }
 
@@ -201,7 +140,7 @@ void ipe_check_boot_policy_sealed(void)
 	bool sealed;
 
 	sealed = rcu_access_pointer(ipe_active_policy) &&
-		 ipe_mapping_readonly(pointer) && ipe_mapping_readonly(alias);
+		 kernel_mapping_readonly(pointer) && kernel_mapping_readonly(alias);
 #ifdef CONFIG_X86_64
 	sealed = sealed && kernel_set_to_readonly;
 #endif

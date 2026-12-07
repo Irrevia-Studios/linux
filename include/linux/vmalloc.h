@@ -159,6 +159,8 @@ extern void *vzalloc_noprof(unsigned long size) __alloc_size(1);
 #define vzalloc(...)		alloc_hooks(vzalloc_noprof(__VA_ARGS__))
 void *vzalloc_nousercopy_noprof(unsigned long size) __alloc_size(1);
 #define vzalloc_nousercopy(...)	alloc_hooks(vzalloc_nousercopy_noprof(__VA_ARGS__))
+int vmalloc_seal_nousercopy(void *ptr);
+bool kernel_mapping_readonly(unsigned long addr);
 
 extern void *vmalloc_user_noprof(unsigned long size) __alloc_size(1);
 #define vmalloc_user(...)	alloc_hooks(vmalloc_user_noprof(__VA_ARGS__))

@@ -877,6 +877,101 @@ struct page *vmalloc_to_page(const void *vmalloc_addr)
 }
 EXPORT_SYMBOL(vmalloc_to_page);
 
+#ifdef CONFIG_X86_64
+static bool kernel_mapping_permissions(unsigned long addr, bool writable)
+{
+	unsigned int level;
+	pte_t *pte = lookup_address(addr, &level);
+	pteval_t flags = pte ? pte_val(READ_ONCE(*pte)) : 0;
+
+	return (flags & _PAGE_PRESENT) && !!(flags & _PAGE_RW) == writable;
+}
+#elif defined(CONFIG_ARM64)
+static bool arm64_mapping_permissions(u64 entry, bool writable)
+{
+	u64 mask = PTE_VALID | PTE_RDONLY | PTE_WRITE;
+
+	return (entry & mask) == (PTE_VALID | (writable ? PTE_WRITE : PTE_RDONLY));
+}
+
+static bool kernel_mapping_permissions(unsigned long addr, bool writable)
+{
+	pgd_t *pgd = pgd_offset_k(addr);
+	p4d_t *p4d;
+	pud_t *pud;
+	pmd_t *pmd;
+	pud_t pud_entry;
+	pmd_t pmd_entry;
+
+	if (!pgd_present(READ_ONCE(*pgd)) || pgd_bad(READ_ONCE(*pgd)))
+		return false;
+	p4d = p4d_offset(pgd, addr);
+	if (!p4d_present(READ_ONCE(*p4d)) || p4d_bad(READ_ONCE(*p4d)))
+		return false;
+	pud = pud_offset(p4d, addr);
+	pud_entry = READ_ONCE(*pud);
+	if (!pud_present(pud_entry))
+		return false;
+	if (pud_leaf(pud_entry))
+		return arm64_mapping_permissions(pud_val(pud_entry), writable);
+	if (pud_bad(pud_entry))
+		return false;
+	pmd = pmd_offset(pud, addr);
+	pmd_entry = READ_ONCE(*pmd);
+	if (!pmd_present(pmd_entry))
+		return false;
+	if (pmd_leaf(pmd_entry))
+		return arm64_mapping_permissions(pmd_val(pmd_entry), writable);
+	if (pmd_bad(pmd_entry))
+		return false;
+
+	return arm64_mapping_permissions(pte_val(ptep_get(pte_offset_kernel(pmd, addr))),
+					 writable);
+}
+#endif
+
+#if defined(CONFIG_X86_64) || defined(CONFIG_ARM64)
+bool kernel_mapping_readonly(unsigned long addr)
+{
+	return kernel_mapping_permissions(addr, false);
+}
+
+/**
+ * vmalloc_seal_nousercopy - write-protect a kernel-only vmalloc allocation
+ * @ptr: base address of the allocation
+ *
+ * The caller owns the allocation and must wait until it has no readers
+ * before freeing it. Publish the data only after this operation succeeds.
+ * The vmalloc mapping and the direct-map aliases must all be read-only.
+ *
+ * Return: 0 on success, -EACCES on a permission mismatch, or another errno.
+ */
+int vmalloc_seal_nousercopy(void *ptr)
+{
+	unsigned long addr = (unsigned long)kasan_reset_tag(ptr);
+	const struct vm_struct *area = find_vm_area(ptr);
+	unsigned int i;
+	int ret;
+
+	if (!area || !(area->flags & VM_NO_USERCOPY) ||
+	    kasan_reset_tag(area->addr) != kasan_reset_tag(ptr))
+		return -EINVAL;
+	if (!area->nr_pages || area->nr_pages > INT_MAX)
+		return -E2BIG;
+	ret = set_memory_ro(addr, area->nr_pages);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < area->nr_pages; i++, addr += PAGE_SIZE) {
+		unsigned long alias = (unsigned long)page_address(area->pages[i]);
+
+		if (!kernel_mapping_readonly(addr) || !kernel_mapping_readonly(alias))
+			return -EACCES;
+	}
+	return 0;
+}
+#endif
+
 DEFINE_STATIC_KEY_FALSE(vmalloc_nousercopy_in_use);
 EXPORT_SYMBOL(vmalloc_nousercopy_in_use);
 
@@ -3449,6 +3544,17 @@ static void vm_reset_perms(struct vm_struct *area)
 	set_area_direct_map(area, set_direct_map_invalid_noflush);
 	_vm_unmap_aliases(start, end, flush_dmap);
 	set_area_direct_map(area, set_direct_map_default_noflush);
+
+#if defined(CONFIG_X86_64) || defined(CONFIG_ARM64)
+	if (area->flags & VM_NO_USERCOPY) {
+		for (i = 0; i < area->nr_pages; i++) {
+			unsigned long addr = (unsigned long)page_address(area->pages[i]);
+
+			if (!kernel_mapping_permissions(addr, true))
+				panic("vmalloc: could not restore a kernel-only backing page");
+		}
+	}
+#endif
 }
 
 static void delayed_vfree_work(struct work_struct *w)
