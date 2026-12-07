@@ -21,6 +21,8 @@ size_t copy_to_user_iter(void __user *iter_to, size_t progress,
 		return len;
 	if (access_ok(iter_to, len)) {
 		from += progress;
+		if (!check_vmalloc_usercopy(from, len, true))
+			return len;
 		if (IS_ENABLED(CONFIG_SLAB_CANARIES) || IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
 			check_object_size(from, len, true);
 		instrument_copy_to_user(iter_to, from, len);
@@ -65,6 +67,8 @@ size_t copy_from_user_iter(void __user *iter_from, size_t progress,
 		barrier_nospec();
 	}
 	to += progress;
+	if (!check_vmalloc_usercopy(to, len, false))
+		return len;
 	if (IS_ENABLED(CONFIG_SLAB_CANARIES) || IS_ENABLED(CONFIG_SLAB_KMALLOC_BOUNDS))
 		check_object_size(to, len, false);
 	instrument_copy_from_user_before(to, iter_from, len);

@@ -909,6 +909,7 @@ enum pagetype {
 	PGTY_zsmalloc		= 0xf6,
 	PGTY_unaccepted		= 0xf7,
 	PGTY_large_kmalloc	= 0xf8,
+	PGTY_vmalloc_nousercopy	= 0xf9,
 
 	PGTY_mapcount_underflow = 0xff
 };
@@ -1040,6 +1041,7 @@ PAGE_TYPE_OPS(Zsmalloc, zsmalloc, zsmalloc)
  */
 PAGE_TYPE_OPS(Unaccepted, unaccepted, unaccepted)
 PAGE_TYPE_OPS(LargeKmalloc, large_kmalloc, large_kmalloc)
+PAGE_TYPE_OPS(VmallocNoUsercopy, vmalloc_nousercopy, vmalloc_nousercopy)
 
 /**
  * PageHuge - Determine if the page belongs to hugetlbfs

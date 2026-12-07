@@ -35,6 +35,7 @@
 #include <linux/memcontrol.h>
 #include <linux/llist.h>
 #include <linux/uio.h>
+#include <linux/ucopysize.h>
 #include <linux/bitops.h>
 #include <linux/rbtree_augmented.h>
 #include <linux/overflow.h>
@@ -875,6 +876,50 @@ struct page *vmalloc_to_page(const void *vmalloc_addr)
 	return page;
 }
 EXPORT_SYMBOL(vmalloc_to_page);
+
+DEFINE_STATIC_KEY_FALSE(vmalloc_nousercopy_in_use);
+EXPORT_SYMBOL(vmalloc_nousercopy_in_use);
+
+/*
+ * Use the backing page type so that the vmalloc mapping, the linear
+ * mapping, and vmap aliases all have the same usercopy restrictions.
+ */
+bool __check_vmalloc_usercopy(const void *ptr, unsigned long n, bool to_user)
+{
+	unsigned long start = (unsigned long)kasan_reset_tag(ptr);
+	unsigned long end;
+
+	if (!n)
+		return true;
+	if (check_add_overflow(start, n - 1, &end))
+		return false;
+
+	start &= PAGE_MASK;
+	end &= PAGE_MASK;
+	for (;;) {
+		const void *addr = (const void *)start;
+		struct page *page;
+
+		if (is_vmalloc_or_module_addr(addr)) {
+			page = vmalloc_to_page(addr);
+			if (page && pfn_valid(page_to_pfn(page)) &&
+			    PageVmallocNoUsercopy(page))
+				break;
+		} else if (virt_addr_valid(addr) &&
+			   PageVmallocNoUsercopy(virt_to_page(addr))) {
+			break;
+		}
+		if (start == end)
+			return true;
+		start += PAGE_SIZE;
+	}
+
+	pr_err("Blocked usercopy %s kernel-only vmalloc pages (%lu bytes)\n",
+	       to_user ? "from" : "to", n);
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+	return false;
+}
+EXPORT_SYMBOL(__check_vmalloc_usercopy);
 
 /*
  * Map a vmalloc()-space virtual address to the physical page frame number.
@@ -3883,7 +3928,8 @@ static void *__vmalloc_area_node(struct vm_struct *area, gfp_t gfp_mask,
 	if (!gfpflags_allow_blocking(gfp_mask))
 		nofail = false;
 
-	if (!(gfp_mask & (GFP_DMA | GFP_DMA32)))
+	if (!(gfp_mask & (GFP_DMA | GFP_DMA32)) &&
+	    !(area->flags & VM_NO_USERCOPY))
 		gfp_mask |= __GFP_HIGHMEM;
 
 	/* Please note that the recursion is strictly bounded. */
@@ -4038,6 +4084,11 @@ void *__vmalloc_node_range_noprof(unsigned long size, unsigned long align,
 	if (WARN_ON_ONCE(!size))
 		return NULL;
 
+	if (WARN_ON_ONCE((vm_flags & VM_NO_USERCOPY) &&
+			 (vm_flags & (VM_ALLOW_HUGE_VMAP | VM_USERMAP |
+				      VM_DMA_COHERENT))))
+		return NULL;
+
 	if ((size >> PAGE_SHIFT) > totalram_pages()) {
 		warn_alloc(gfp_mask, NULL,
 			"vmalloc error: size %lu, exceeds total pages",
@@ -4105,6 +4156,15 @@ again:
 	ret = __vmalloc_area_node(area, gfp_mask, prot, shift, node);
 	if (!ret)
 		goto fail;
+
+	if (vm_flags & VM_NO_USERCOPY) {
+		unsigned long i;
+
+		for (i = 0; i < area->nr_pages; i++)
+			__SetPageVmallocNoUsercopy(area->pages[i]);
+		if (!static_branch_unlikely(&vmalloc_nousercopy_in_use))
+			static_branch_enable(&vmalloc_nousercopy_in_use);
+	}
 
 	/*
 	 * Mark the pages as accessible, now that they are mapped.
@@ -4202,6 +4262,25 @@ void *vmalloc_noprof(unsigned long size)
 				__builtin_return_address(0));
 }
 EXPORT_SYMBOL(vmalloc_noprof);
+
+/**
+ * vzalloc_nousercopy - allocate zeroed kernel-only vmalloc pages
+ * @size: allocation size
+ *
+ * The backing pages cannot be used directly as usercopy buffers. Use
+ * separate staging storage for data imported from or sent to userspace.
+ * Free with vfree() from a sleepable context.
+ *
+ * Return: the allocation, or %NULL on failure.
+ */
+void *vzalloc_nousercopy_noprof(unsigned long size)
+{
+	return __vmalloc_node_range_noprof(size, 1, VMALLOC_START, VMALLOC_END,
+					  GFP_KERNEL | __GFP_ZERO, PAGE_KERNEL,
+					  VM_NO_USERCOPY | VM_FLUSH_RESET_PERMS,
+					  NUMA_NO_NODE, __builtin_return_address(0));
+}
+EXPORT_SYMBOL_GPL(vzalloc_nousercopy_noprof);
 
 /**
  * vmalloc_huge_node - allocate virtually contiguous memory, allow huge pages
@@ -4855,7 +4934,8 @@ int remap_vmalloc_range_partial(struct vm_area_struct *vma, unsigned long uaddr,
 	if (!area)
 		return -EINVAL;
 
-	if (!(area->flags & (VM_USERMAP | VM_DMA_COHERENT)))
+	if (!(area->flags & (VM_USERMAP | VM_DMA_COHERENT)) ||
+	    (area->flags & VM_NO_USERCOPY))
 		return -EINVAL;
 
 	if (check_add_overflow(size, off, &end_index) ||

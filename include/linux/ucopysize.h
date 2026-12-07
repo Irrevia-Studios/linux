@@ -4,9 +4,28 @@
 #define __LINUX_UCOPYSIZE_H__
 
 #include <linux/bug.h>
+#include <linux/jump_label.h>
+
+#ifdef CONFIG_MMU
+DECLARE_STATIC_KEY_FALSE(vmalloc_nousercopy_in_use);
+bool __check_vmalloc_usercopy(const void *ptr, unsigned long n, bool to_user);
+
+static __always_inline bool check_vmalloc_usercopy(const void *ptr,
+						 unsigned long n, bool to_user)
+{
+	if (static_branch_unlikely(&vmalloc_nousercopy_in_use))
+		return __check_vmalloc_usercopy(ptr, n, to_user);
+	return true;
+}
+#else
+static __always_inline bool check_vmalloc_usercopy(const void *ptr,
+						 unsigned long n, bool to_user)
+{
+	return true;
+}
+#endif
 
 #ifdef CONFIG_HARDENED_USERCOPY
-#include <linux/jump_label.h>
 extern void __check_object_size(const void *ptr, unsigned long n,
 					bool to_user);
 
@@ -63,6 +82,8 @@ check_copy_size(const void *addr, size_t bytes, bool is_source)
 		return false;
 	}
 	if (WARN_ON_ONCE(bytes > INT_MAX))
+		return false;
+	if (!check_vmalloc_usercopy(addr, bytes, is_source))
 		return false;
 	check_object_size(addr, bytes, is_source);
 	return true;

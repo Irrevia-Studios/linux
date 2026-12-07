@@ -172,7 +172,7 @@ const struct ipe_policy *__init ipe_seal_boot_policy(const struct ipe_policy *po
 	    (PAGE_ALIGN(size) >> PAGE_SHIFT) > INT_MAX)
 		return ERR_PTR(-E2BIG);
 	size = PAGE_ALIGN(size);
-	image = vzalloc(size);
+	image = vzalloc_nousercopy(size);
 	if (!image)
 		return ERR_PTR(-ENOMEM);
 	copy_policy_image(image, policy);

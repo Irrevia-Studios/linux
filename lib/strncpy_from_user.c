@@ -119,6 +119,8 @@ long strncpy_from_user(char *dst, const char __user *src, long count)
 		return -EFAULT;
 	if (unlikely(count <= 0))
 		return 0;
+	if (!check_vmalloc_usercopy(dst, count, false))
+		return -EFAULT;
 
 	kasan_check_write(dst, count);
 	check_object_size(dst, count, false);

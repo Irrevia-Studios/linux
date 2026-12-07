@@ -39,6 +39,7 @@ struct iov_iter;		/* in uio.h */
 #endif
 #define VM_SPARSE		0x00001000	/* sparse vm_area. not all pages are present. */
 #define VM_KVMALLOC		0x00002000	/* kvmalloc fallback with requested-size bounds */
+#define VM_NO_USERCOPY		0x00004000	/* dedicated pages excluded from usercopy */
 
 /* bits [20..32] reserved for arch specific ioremap internals */
 
@@ -156,6 +157,8 @@ extern void *vmalloc_noprof(unsigned long size) __alloc_size(1);
 
 extern void *vzalloc_noprof(unsigned long size) __alloc_size(1);
 #define vzalloc(...)		alloc_hooks(vzalloc_noprof(__VA_ARGS__))
+void *vzalloc_nousercopy_noprof(unsigned long size) __alloc_size(1);
+#define vzalloc_nousercopy(...)	alloc_hooks(vzalloc_nousercopy_noprof(__VA_ARGS__))
 
 extern void *vmalloc_user_noprof(unsigned long size) __alloc_size(1);
 #define vmalloc_user(...)	alloc_hooks(vmalloc_user_noprof(__VA_ARGS__))

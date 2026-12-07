@@ -7,6 +7,8 @@
 #include <linux/types.h>
 #include <linux/dcache.h>
 #include <linux/security.h>
+#include <linux/slab.h>
+#include <linux/uaccess.h>
 
 #include "ipe.h"
 #include "policy.h"
@@ -28,6 +30,36 @@ struct ipefs_file {
 	umode_t access;
 	const struct file_operations *fops;
 };
+
+static ssize_t read_policy_data(char __user *data, size_t len, loff_t *offset,
+				const void *source, size_t size)
+{
+	loff_t pos = *offset;
+	size_t count;
+	void *staging;
+
+	if (!IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN))
+		return simple_read_from_buffer(data, len, offset, source, size);
+
+	if (pos < 0)
+		return -EINVAL;
+	if (!len || pos >= size)
+		return 0;
+
+	/* Report sealed data through a bounded usercopyable buffer. */
+	count = min3(len, size - (size_t)pos, (size_t)PAGE_SIZE);
+	staging = kmemdup(source + pos, count, GFP_KERNEL);
+	if (!staging)
+		return -ENOMEM;
+
+	count -= copy_to_user(data, staging, count);
+	kfree(staging);
+	if (!count)
+		return -EFAULT;
+
+	*offset = pos + count;
+	return count;
+}
 
 /**
  * read_pkcs7() - Read handler for "ipe/policies/$name/pkcs7".
@@ -103,7 +135,7 @@ static ssize_t read_policy(struct file *f, char __user *data,
 		goto out;
 	}
 
-	rc = simple_read_from_buffer(data, len, offset, p->text, p->textlen);
+	rc = read_policy_data(data, len, offset, p->text, p->textlen);
 
 out:
 	inode_unlock_shared(root);
@@ -140,8 +172,8 @@ static ssize_t read_name(struct file *f, char __user *data,
 		goto out;
 	}
 
-	rc = simple_read_from_buffer(data, len, offset, p->parsed->name,
-				     strlen(p->parsed->name));
+	rc = read_policy_data(data, len, offset, p->parsed->name,
+			      strlen(p->parsed->name));
 
 out:
 	inode_unlock_shared(root);
