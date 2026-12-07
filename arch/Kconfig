@@ -1550,6 +1550,15 @@ config VMAP_STACK
 	  backing virtual mappings with real shadow memory, and KASAN_VMALLOC
 	  must be enabled.
 
+config RANDOMIZE_VMAP_STACK
+	bool "Randomize the placement of virtually mapped kernel stacks"
+	depends on VMAP_STACK && X86_64
+	help
+	  Randomize kernel stack mappings. Sample a fresh
+	  placement on some cache hits, and choose among cached mappings
+	  in a randomized order on other hits. This trades additional
+	  cached stacks and mapping churn for address diversity.
+
 config HAVE_ARCH_RANDOMIZE_KSTACK_OFFSET
 	def_bool n
 	help

@@ -30,6 +30,7 @@
 #include <linux/unistd.h>
 #include <linux/module.h>
 #include <linux/vmalloc.h>
+#include <linux/random.h>
 #include <linux/completion.h>
 #include <linux/personality.h>
 #include <linux/mempolicy.h>
@@ -198,7 +199,7 @@ static inline void free_task_struct(struct task_struct *tsk)
  * vmalloc() is a bit slow, and calling vfree() enough times will force a TLB
  * flush.  Try to minimize the number of calls by caching stacks.
  */
-#define NR_CACHED_STACKS 2
+#define NR_CACHED_STACKS (IS_ENABLED(CONFIG_RANDOMIZE_VMAP_STACK) ? 8 : 2)
 static DEFINE_PER_CPU(struct vm_struct *, cached_stacks[NR_CACHED_STACKS]);
 /*
  * Allocated stacks are cached and later reused by new threads, so memcg
@@ -215,6 +216,7 @@ struct vm_stack {
 static struct vm_struct *alloc_thread_stack_node_from_cache(struct task_struct *tsk, int node)
 {
 	struct vm_struct *vm_area;
+	unsigned int first = 0;
 	unsigned int i;
 
 	/*
@@ -229,8 +231,16 @@ static struct vm_struct *alloc_thread_stack_node_from_cache(struct task_struct *
 		if (node != NUMA_NO_NODE && numa_node_id() != node)
 			return NULL;
 
+		if (IS_ENABLED(CONFIG_RANDOMIZE_VMAP_STACK)) {
+			first = get_random_u32_below(NR_CACHED_STACKS + 1);
+			if (first == NR_CACHED_STACKS)
+				return NULL;
+		}
+
 		for (i = 0; i < NR_CACHED_STACKS; i++) {
-			vm_area = this_cpu_xchg(cached_stacks[i], NULL);
+			unsigned int index = (first + i) % NR_CACHED_STACKS;
+
+			vm_area = this_cpu_xchg(cached_stacks[index], NULL);
 			if (vm_area)
 				return vm_area;
 		}
@@ -333,7 +343,7 @@ err:
 static int alloc_thread_stack_node(struct task_struct *tsk, int node)
 {
 	struct vm_struct *vm_area;
-	void *stack;
+	void *stack = NULL;
 
 	vm_area = alloc_thread_stack_node_from_cache(tsk, node);
 	if (vm_area) {
@@ -356,9 +366,18 @@ static int alloc_thread_stack_node(struct task_struct *tsk, int node)
 		return 0;
 	}
 
-	stack = __vmalloc_node(THREAD_SIZE, THREAD_ALIGN,
-				     GFP_VMAP_STACK,
-				     node, __builtin_return_address(0));
+	if (IS_ENABLED(CONFIG_RANDOMIZE_VMAP_STACK)) {
+		unsigned long span = VMALLOC_END - VMALLOC_START - THREAD_SIZE - PAGE_SIZE;
+		unsigned long slots = span / THREAD_ALIGN + 1;
+		unsigned long hint = VMALLOC_START + (get_random_long() % slots) * THREAD_ALIGN;
+
+		stack = __vmalloc_node_range(THREAD_SIZE, THREAD_ALIGN,
+					     hint, VMALLOC_END, GFP_VMAP_STACK | __GFP_NOWARN,
+					     PAGE_KERNEL, 0, node, __builtin_return_address(0));
+	}
+	if (!stack)
+		stack = __vmalloc_node(THREAD_SIZE, THREAD_ALIGN, GFP_VMAP_STACK,
+				       node, __builtin_return_address(0));
 	if (!stack)
 		return -ENOMEM;
 
