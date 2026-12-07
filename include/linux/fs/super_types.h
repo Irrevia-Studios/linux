@@ -245,6 +245,10 @@ struct super_block {
 	/* Read-only state of the superblock is being changed */
 	int					s_readonly_remount;
 
+	/* Protected by sb_noflush_lock. */
+	bool					s_ro_noflush_locked;
+	bool					s_ro_noflush_clearing;
+
 	/* per-sb errseq_t for reporting writeback errors via syncfs */
 	errseq_t s_wb_err;
 

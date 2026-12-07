@@ -59,6 +59,10 @@
 #define MOUNT_ATTR_NODIRATIME 0x00000080
 #endif
 
+#ifndef MOUNT_ATTR_LOCK_RESTRICTIONS
+#define MOUNT_ATTR_LOCK_RESTRICTIONS 0x00400000
+#endif
+
 #ifndef MOUNT_ATTR__ATIME
 #define MOUNT_ATTR__ATIME 0x00000070
 #endif
@@ -2135,6 +2139,116 @@ TEST_F(mount_setattr, detached_tree_propagation)
 	ASSERT_EQ(stx1.stx_dev_minor, stx4.stx_dev_minor);
 
 	EXPECT_EQ(close(fd_tree), 0);
+}
+
+TEST(lock_restrictions)
+{
+	const unsigned int restrictions = MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID |
+					  MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC;
+	const unsigned long legacy[] = { MS_RDONLY, MS_NOSUID, MS_NODEV, MS_NOEXEC };
+	const unsigned long all_legacy = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC;
+	const unsigned int attributes[] = { MOUNT_ATTR_RDONLY, MOUNT_ATTR_NOSUID,
+					    MOUNT_ATTR_NODEV, MOUNT_ATTR_NOEXEC };
+	const unsigned long stat_flags = ST_RDONLY | ST_NOSUID | ST_NODEV | ST_NOEXEC;
+	struct mount_attr attr = {};
+	struct statvfs st;
+	int context, tree, ret;
+
+	ret = unshare(CLONE_NEWNS);
+	if (ret && errno == EPERM)
+		SKIP(return, "mount namespace requires CAP_SYS_ADMIN");
+	ASSERT_EQ(ret, 0);
+	ASSERT_EQ(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL), 0);
+	ASSERT_EQ(mount("tmpfs", "/tmp", "tmpfs", 0, NULL), 0);
+	ASSERT_EQ(mkdir("/tmp/source", 0755), 0);
+	ASSERT_EQ(mkdir("/tmp/bind", 0755), 0);
+	ASSERT_EQ(mkdir("/tmp/shared", 0755), 0);
+	ASSERT_EQ(mkdir("/tmp/peer", 0755), 0);
+
+	context = sys_fsopen("tmpfs", FSOPEN_CLOEXEC);
+	ASSERT_GE(context, 0);
+	ASSERT_EQ(sys_fsconfig(context, FSCONFIG_SET_FLAG, "ro", NULL, 0), 0);
+	ASSERT_EQ(sys_fsconfig(context, FSCONFIG_SET_FLAG, "ro_noflush", NULL, 0), 0);
+	ASSERT_EQ(sys_fsconfig(context, FSCONFIG_CMD_CREATE, NULL, NULL, 0), 0);
+	tree = sys_fsmount(context, FSMOUNT_CLOEXEC,
+			   restrictions | MOUNT_ATTR_LOCK_RESTRICTIONS);
+	ASSERT_GE(tree, 0);
+	ASSERT_EQ(close(context), 0);
+	ASSERT_EQ(sys_move_mount(tree, "", AT_FDCWD, "/tmp/source",
+				 MOVE_MOUNT_F_EMPTY_PATH), 0);
+	ASSERT_EQ(close(tree), 0);
+	ASSERT_EQ(mount("/tmp/source", "/tmp/bind", NULL, MS_BIND, NULL), 0);
+	ASSERT_EQ(statvfs("/tmp/bind", &st), 0);
+	ASSERT_EQ(st.f_flag & stat_flags, stat_flags);
+	ASSERT_EQ(mount(NULL, "/tmp/bind", NULL, MS_REMOUNT | MS_RELATIME |
+			all_legacy, "ro_flush"), -1);
+	ASSERT_EQ(errno, EPERM);
+
+	for (size_t i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++) {
+		unsigned long flags = MS_REMOUNT | MS_BIND | MS_RELATIME |
+				      (all_legacy & ~legacy[i]);
+
+		ASSERT_EQ(mount(NULL, "/tmp/bind", NULL, flags, NULL), -1);
+		ASSERT_EQ(errno, EPERM);
+		attr.attr_clr = attributes[i];
+		ASSERT_EQ(sys_mount_setattr(AT_FDCWD, "/tmp/source", 0,
+					    &attr, sizeof(attr)), -1);
+		ASSERT_EQ(errno, EPERM);
+	}
+	attr.attr_clr = MOUNT_ATTR_LOCK_RESTRICTIONS;
+	ASSERT_EQ(sys_mount_setattr(AT_FDCWD, "/tmp/source", 0,
+				    &attr, sizeof(attr)), -1);
+	ASSERT_EQ(errno, EINVAL);
+
+	ASSERT_EQ(mount("tmpfs", "/tmp/shared", "tmpfs", 0, NULL), 0);
+	ASSERT_EQ(mkdir("/tmp/shared/child", 0755), 0);
+	ASSERT_EQ(mount(NULL, "/tmp/shared", NULL, MS_SHARED, NULL), 0);
+	ASSERT_EQ(mount("/tmp/shared", "/tmp/peer", NULL, MS_BIND, NULL), 0);
+
+	tree = sys_open_tree(AT_FDCWD, "/tmp", OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+	ASSERT_GE(tree, 0);
+	attr = (struct mount_attr){ .attr_set = restrictions | MOUNT_ATTR_LOCK_RESTRICTIONS };
+	ASSERT_EQ(sys_mount_setattr(tree, "", AT_EMPTY_PATH, &attr, sizeof(attr)), 0);
+	ASSERT_EQ(sys_move_mount(tree, "", AT_FDCWD, "/tmp/shared/child",
+				 MOVE_MOUNT_F_EMPTY_PATH), 0);
+	ASSERT_EQ(close(tree), 0);
+	ASSERT_EQ(statvfs("/tmp/peer/child", &st), 0);
+	ASSERT_EQ(st.f_flag & stat_flags, stat_flags);
+	attr = (struct mount_attr){ .attr_clr = restrictions };
+	ASSERT_EQ(sys_mount_setattr(AT_FDCWD, "/tmp/peer/child", 0,
+				    &attr, sizeof(attr)), -1);
+	ASSERT_EQ(errno, EPERM);
+}
+
+TEST(lock_ro_noflush)
+{
+	struct mount_attr attr = { .attr_set = MOUNT_ATTR_LOCK_RESTRICTIONS };
+	int ret;
+
+	ret = unshare(CLONE_NEWNS);
+	if (ret && errno == EPERM)
+		SKIP(return, "mount namespace requires CAP_SYS_ADMIN");
+	ASSERT_EQ(ret, 0);
+	ASSERT_EQ(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL), 0);
+	ASSERT_EQ(mount("tmpfs", "/tmp", "tmpfs", 0, NULL), 0);
+	ASSERT_EQ(mkdir("/tmp/source", 0755), 0);
+	ASSERT_EQ(mkdir("/tmp/alias", 0755), 0);
+	ASSERT_EQ(mount("tmpfs", "/tmp/source", "tmpfs", MS_RDONLY, "ro_noflush"), 0);
+	ASSERT_EQ(mount("/tmp/source", "/tmp/alias", NULL, MS_BIND, NULL), 0);
+	ASSERT_EQ(sys_mount_setattr(AT_FDCWD, "/tmp/source", 0, &attr, sizeof(attr)), 0);
+
+	ASSERT_EQ(mount(NULL, "/tmp/alias", NULL, MS_REMOUNT | MS_RDONLY, "ro_noflush"), 0);
+	ASSERT_EQ(mount(NULL, "/tmp/alias", NULL, MS_REMOUNT | MS_RDONLY, "ro_flush"), -1);
+	ASSERT_EQ(errno, EPERM);
+	ASSERT_EQ(mount(NULL, "/tmp/alias", NULL, MS_REMOUNT, NULL), -1);
+	ASSERT_EQ(errno, EPERM);
+
+	ret = syscall(__NR_fspick, AT_FDCWD, "/tmp/alias", FSPICK_CLOEXEC);
+	ASSERT_GE(ret, 0);
+	ASSERT_EQ(sys_fsconfig(ret, FSCONFIG_SET_FLAG, "ro_flush", NULL, 0), 0);
+	ASSERT_EQ(sys_fsconfig(ret, FSCONFIG_CMD_RECONFIGURE, NULL, NULL, 0), -1);
+	ASSERT_EQ(errno, EPERM);
+	ASSERT_EQ(close(ret), 0);
 }
 
 TEST_HARNESS_MAIN
