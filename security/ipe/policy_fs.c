@@ -277,6 +277,7 @@ static ssize_t getactive(struct file *f, char __user *data,
 	return rc;
 }
 
+#ifndef CONFIG_SECURITY_IPE_LOCKDOWN
 /**
  * update_policy() - Write handler for "ipe/policies/$name/update".
  * @f: Supplies a file structure representing the securityfs node.
@@ -390,6 +391,7 @@ static ssize_t delete_policy(struct file *f, const char __user *data,
 
 	return len;
 }
+#endif
 
 static const struct file_operations content_fops = {
 	.read = read_policy,
@@ -408,10 +410,11 @@ static const struct file_operations ver_fops = {
 };
 
 static const struct file_operations active_fops = {
-	.write = setactive,
+	.write = IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN) ? NULL : setactive,
 	.read = getactive,
 };
 
+#ifndef CONFIG_SECURITY_IPE_LOCKDOWN
 static const struct file_operations update_fops = {
 	.write = update_policy,
 };
@@ -419,6 +422,7 @@ static const struct file_operations update_fops = {
 static const struct file_operations delete_fops = {
 	.write = delete_policy,
 };
+#endif
 
 /*
  * policy_subdir - files under a policy subdirectory
@@ -428,9 +432,11 @@ static const struct ipefs_file policy_subdir[] = {
 	{ "policy", 0444, &content_fops },
 	{ "name", 0444, &name_fops },
 	{ "version", 0444, &ver_fops },
-	{ "active", 0600, &active_fops },
+	{ "active", IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN) ? 0400 : 0600, &active_fops },
+#ifndef CONFIG_SECURITY_IPE_LOCKDOWN
 	{ "update", 0200, &update_fops },
 	{ "delete", 0200, &delete_fops },
+#endif
 };
 
 /**
@@ -450,7 +456,11 @@ void ipe_del_policyfs_node(struct ipe_policy *p)
  * Return: %0 on success. If an error occurs, the function will return
  * the -errno.
  */
+#ifdef CONFIG_SECURITY_IPE_LOCKDOWN
+int ipe_new_policyfs_node(const struct ipe_policy *p)
+#else
 int ipe_new_policyfs_node(struct ipe_policy *p)
+#endif
 {
 	const struct ipefs_file *f = NULL;
 	struct dentry *policyfs = NULL;
@@ -481,11 +491,13 @@ int ipe_new_policyfs_node(struct ipe_policy *p)
 
 	inode_lock(root);
 	scoped_guard(mutex, &ipe_policy_lock) {
-		if (ipe_policy_locked) {
+		if (!IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN) && ipe_policy_locked) {
 			rc = -EPERM;
 		} else {
+#ifndef CONFIG_SECURITY_IPE_LOCKDOWN
 			p->policyfs = policyfs;
-			root->i_private = p;
+#endif
+			root->i_private = (void *)p;
 		}
 	}
 	/* Only audit signed policies from userspace */

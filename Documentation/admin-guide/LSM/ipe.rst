@@ -224,10 +224,22 @@ policy". A boot policy is a minimal policy which is compiled into the
 kernel. This policy is intended to get the system to a state where
 userspace is set up and ready to receive commands, at which point a more
 complex policy can be deployed via securityfs. The boot policy can be
-specified via ``SECURITY_IPE_BOOT_POLICY`` config option, which accepts
+specified via ``CONFIG_IPE_BOOT_POLICY`` config option, which accepts
 a path to a plain-text version of the IPE policy to apply. This policy
 will be compiled into the kernel. If not specified, IPE will be disabled
 until a policy is deployed and activated through securityfs.
+
+On x86-64 and arm64, ``CONFIG_SECURITY_IPE_LOCKDOWN`` requires an embedded
+policy and kernel read-only data protection. Use full linear-map read-only
+protection on arm64. Include IPE in the authenticated
+boot LSM list and embed the rules for both initramfs and the real root.
+The kernel protects the parsed policy before publishing it and stops
+boot if it cannot establish the required protections.
+
+Under lockdown, the embedded policy and enforcement status are
+read-only. A policy change requires booting an authenticated kernel
+with the new rules. Write to ``disable_boot_verified`` at real-root
+handoff to expire execution grants based on initramfs trust.
 
 Deploying Policies
 ~~~~~~~~~~~~~~~~~~

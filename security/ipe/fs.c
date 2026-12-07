@@ -66,7 +66,7 @@ static ssize_t getaudit(struct file *f, char __user *data,
 	return simple_read_from_buffer(data, len, offset, result, 1);
 }
 
-#ifndef CONFIG_SECURITY_LSM_ENFORCING_ONLY
+#ifndef CONFIG_IPE_ENFORCING_ONLY
 /**
  * setenforce() - Write handler for the securityfs node, "ipe/enforce"
  * @f: Supplies a file structure representing the securityfs node.
@@ -224,7 +224,7 @@ static const struct file_operations audit_fops = {
 };
 
 static const struct file_operations enforce_fops = {
-#ifndef CONFIG_SECURITY_LSM_ENFORCING_ONLY
+#ifndef CONFIG_IPE_ENFORCING_ONLY
 	.write = setenforce,
 #endif
 	.read = getenforce,
@@ -243,17 +243,23 @@ static const struct file_operations one_way_control_fops = {
  */
 int __init ipe_init_securityfs(void)
 {
-	umode_t enforce_mode = IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY) ? 0400 : 0600;
+	umode_t enforce_mode = IS_ENABLED(CONFIG_IPE_ENFORCING_ONLY) ? 0400 : 0600;
 	int rc = 0;
+#ifdef CONFIG_SECURITY_IPE_LOCKDOWN
+	const struct ipe_policy *ap;
+#else
 	struct ipe_policy *ap;
+#endif
 	struct dentry *dentry;
 
 	if (!ipe_enabled)
 		return -EOPNOTSUPP;
 
 	root = securityfs_create_dir("ipe", NULL);
-	if (IS_ERR(root))
-		return PTR_ERR(root);
+	if (IS_ERR(root)) {
+		rc = PTR_ERR(root);
+		goto fail;
+	}
 
 	dentry = securityfs_create_file("success_audit", 0600, root,
 					    NULL, &audit_fops);
@@ -282,12 +288,6 @@ int __init ipe_init_securityfs(void)
 			goto err;
 	}
 
-	dentry = securityfs_create_file("new_policy", 0200, root, NULL, &np_fops);
-	if (IS_ERR(dentry)) {
-		rc = PTR_ERR(dentry);
-		goto err;
-	}
-
 	dentry = securityfs_create_file("disable_boot_verified", 0600, root,
 					&ipe_boot_verified_disabled, &one_way_control_fops);
 	if (IS_ERR(dentry)) {
@@ -295,15 +295,26 @@ int __init ipe_init_securityfs(void)
 		goto err;
 	}
 
-	dentry = securityfs_create_file("lock_policy", 0600, root,
-					&ipe_policy_locked, &one_way_control_fops);
-	if (IS_ERR(dentry)) {
-		rc = PTR_ERR(dentry);
-		goto err;
+	if (!IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN)) {
+		dentry = securityfs_create_file("new_policy", 0200, root, NULL, &np_fops);
+		if (IS_ERR(dentry)) {
+			rc = PTR_ERR(dentry);
+			goto err;
+		}
+
+		dentry = securityfs_create_file("lock_policy", 0600, root,
+						&ipe_policy_locked, &one_way_control_fops);
+		if (IS_ERR(dentry)) {
+			rc = PTR_ERR(dentry);
+			goto err;
+		}
 	}
 
 	return 0;
 err:
 	securityfs_remove(root);
+fail:
+	if (IS_ENABLED(CONFIG_SECURITY_IPE_LOCKDOWN))
+		panic("IPE lockdown: failed to set up securityfs (%d)", rc);
 	return rc;
 }

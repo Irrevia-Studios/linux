@@ -15,7 +15,11 @@
 
 /* Serializes runtime policy publication and one-way securityfs writes. */
 DEFINE_MUTEX(ipe_policy_lock);
+#ifdef CONFIG_SECURITY_IPE_LOCKDOWN
+bool ipe_policy_locked __ro_after_init = true;
+#else
 bool ipe_policy_locked;
+#endif
 
 /**
  * ver_to_u64() - Convert an internal ipe_policy_version to a u64.
@@ -95,7 +99,8 @@ static int set_pkcs7_data(void *ctx, const void *data, size_t len,
 int ipe_update_policy(struct inode *root, const char *text, size_t textlen,
 		      const char *pkcs7, size_t pkcs7len)
 {
-	struct ipe_policy *old, *ap, *new = NULL;
+	struct ipe_policy *old, *new = NULL;
+	const struct ipe_policy *ap;
 	bool active;
 	int rc = 0;
 
@@ -229,7 +234,7 @@ err:
  */
 int ipe_set_active_pol(const struct ipe_policy *p)
 {
-	struct ipe_policy *ap = NULL;
+	const struct ipe_policy *ap;
 
 	guard(mutex)(&ipe_policy_lock);
 	if (ipe_policy_locked)
