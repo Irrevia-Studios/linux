@@ -26,6 +26,7 @@ config SECURITY_SELINUX_BOOTPARAM
 config SECURITY_SELINUX_DEVELOP
 	bool "SELinux Development Support"
 	depends on SECURITY_SELINUX
+	depends on !SECURITY_LSM_ENFORCING_ONLY
 	default y
 	help
 	  This enables the development support option of SELinux,

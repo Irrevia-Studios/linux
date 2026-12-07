@@ -1944,9 +1944,14 @@ static int param_get_mode(char *buffer, const struct kernel_param *kp);
  */
 
 /* AppArmor global enforcement switch - complain, enforce, kill */
+#ifdef CONFIG_SECURITY_LSM_ENFORCING_ONLY
+enum profile_mode aa_g_profile_mode __ro_after_init = APPARMOR_ENFORCE;
+#else
 enum profile_mode aa_g_profile_mode = APPARMOR_ENFORCE;
+#endif
 module_param_call(mode, param_set_mode, param_get_mode,
-		  &aa_g_profile_mode, S_IRUSR | S_IWUSR);
+		  &aa_g_profile_mode,
+		  IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY) ? 0400 : 0600);
 
 /* whether policy verification hashing is enabled */
 bool aa_g_hash_policy = IS_ENABLED(CONFIG_SECURITY_APPARMOR_HASH_DEFAULT);
@@ -2229,6 +2234,9 @@ static int param_get_mode(char *buffer, const struct kernel_param *kp)
 static int param_set_mode(const char *val, const struct kernel_param *kp)
 {
 	int i;
+
+	if (IS_ENABLED(CONFIG_SECURITY_LSM_ENFORCING_ONLY))
+		return -EPERM;
 
 	if (!apparmor_enabled)
 		return -EINVAL;

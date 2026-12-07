@@ -621,10 +621,4 @@ static inline int ima_filter_rule_match(struct lsm_prop *prop, u32 field, u32 op
 }
 #endif /* CONFIG_IMA_LSM_RULES */
 
-#ifdef	CONFIG_IMA_READ_POLICY
-#define	POLICY_FILE_FLAGS	(S_IWUSR | S_IRUSR)
-#else
-#define	POLICY_FILE_FLAGS	S_IWUSR
-#endif /* CONFIG_IMA_READ_POLICY */
-
 #endif /* __LINUX_IMA_H */
