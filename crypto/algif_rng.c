@@ -115,6 +115,9 @@ static int rng_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 	struct alg_sock *ask = alg_sk(sk);
 	struct rng_ctx *ctx = ask->private;
 
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
+
 	return _rng_recvmsg(ctx->drng, msg, len, NULL, 0);
 }
 
@@ -125,6 +128,9 @@ static int rng_test_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 	struct alg_sock *ask = alg_sk(sk);
 	struct rng_ctx *ctx = ask->private;
 	int ret;
+
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
 
 	lock_sock(sock->sk);
 	ret = _rng_recvmsg(ctx->drng, msg, len, ctx->addtl, ctx->addtl_len);
@@ -139,6 +145,9 @@ static int rng_test_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	int err;
 	struct alg_sock *ask = alg_sk(sock->sk);
 	struct rng_ctx *ctx = ask->private;
+
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
 
 	lock_sock(sock->sk);
 	if (len > MAXSIZE) {

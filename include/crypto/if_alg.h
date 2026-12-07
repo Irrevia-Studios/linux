@@ -9,6 +9,7 @@
 #define _CRYPTO_IF_ALG_H
 
 #include <linux/bits.h>
+#include <linux/capability.h>
 #include <linux/compiler.h>
 #include <linux/completion.h>
 #include <linux/if_alg.h>
@@ -169,6 +170,11 @@ struct af_alg_allowlist_entry {
 	const char *name;
 	u32 flags;
 };
+
+static inline bool af_alg_user_access_allowed(void)
+{
+	return !IS_ENABLED(CONFIG_CRYPTO_USER_API_PRIVILEGED) || capable(CAP_NET_ADMIN);
+}
 
 int af_alg_register_type(const struct af_alg_type *type);
 int af_alg_unregister_type(const struct af_alg_type *type);

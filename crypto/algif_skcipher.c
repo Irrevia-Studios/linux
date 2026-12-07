@@ -206,6 +206,9 @@ static int skcipher_recvmsg(struct socket *sock, struct msghdr *msg,
 	struct sock *sk = sock->sk;
 	int ret = 0;
 
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
+
 	lock_sock(sk);
 	while (msg_data_left(msg)) {
 		int err = _skcipher_recvmsg(sock, msg, ignored, flags);
@@ -260,6 +263,9 @@ static int skcipher_check_key(struct socket *sock)
 	struct crypto_skcipher *tfm;
 	struct sock *sk = sock->sk;
 	struct alg_sock *ask = alg_sk(sk);
+
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
 
 	lock_sock(sk);
 	if (!atomic_read(&ask->nokey_refcnt))

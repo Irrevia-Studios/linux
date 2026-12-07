@@ -89,6 +89,9 @@ static int hash_sendmsg(struct socket *sock, struct msghdr *msg,
 	bool continuing, need_init = false;
 	int err;
 
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
+
 	max_pages = min_t(size_t, ALG_MAX_PAGES,
 			  DIV_ROUND_UP(sk->sk_sndbuf, PAGE_SIZE));
 
@@ -204,6 +207,9 @@ static int hash_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 	bool result;
 	int err;
 
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
+
 	if (len > ds)
 		len = ds;
 	else if (len < ds)
@@ -255,6 +261,9 @@ static int hash_accept(struct socket *sock, struct socket *newsock,
 	char *state;
 	bool more;
 	int err;
+
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
 
 	tfm = crypto_ahash_reqtfm(req);
 	state = kmalloc(crypto_ahash_statesize(tfm), GFP_KERNEL);
@@ -317,6 +326,9 @@ static int hash_check_key(struct socket *sock)
 	struct crypto_ahash *tfm;
 	struct sock *sk = sock->sk;
 	struct alg_sock *ask = alg_sk(sk);
+
+	if (!af_alg_user_access_allowed())
+		return -EPERM;
 
 	lock_sock(sk);
 	if (!atomic_read(&ask->nokey_refcnt))
