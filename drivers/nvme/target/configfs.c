@@ -4,6 +4,7 @@
  * Copyright (c) 2015-2016 HGST, a Western Digital Company.
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+#include <linux/capability.h>
 #include <linux/hex.h>
 #include <linux/kstrtox.h>
 #include <linux/kernel.h>
@@ -475,16 +476,22 @@ static ssize_t nvmet_addr_tsas_store(struct config_item *item,
 		const char *page, size_t count)
 {
 	struct nvmet_port *port = to_nvmet_port(item);
-	u8 treq = nvmet_port_disc_addr_treq_mask(port);
-	u8 sectype, qptype;
+	ssize_t ret = -EINVAL;
+	u8 treq, sectype, qptype;
 
-	if (nvmet_is_port_enabled(port, __func__))
-		return -EACCES;
+	down_write(&nvmet_config_sem);
+	if (nvmet_is_port_enabled(port, __func__)) {
+		ret = -EACCES;
+		goto out;
+	}
 
+	treq = nvmet_port_disc_addr_treq_mask(port);
 	if (port->disc_addr.trtype == NVMF_TRTYPE_RDMA) {
 		qptype = nvmet_addr_tsas_rdma_store(page);
-		if (qptype == port->disc_addr.tsas.rdma.qptype)
-			return count;
+		if (qptype == port->disc_addr.tsas.rdma.qptype) {
+			ret = count;
+			goto out;
+		}
 	} else if (port->disc_addr.trtype == NVMF_TRTYPE_TCP) {
 		sectype = nvmet_addr_tsas_tcp_store(page);
 		if (sectype != NVMF_TCP_SECTYPE_INVALID)
@@ -492,17 +499,21 @@ static ssize_t nvmet_addr_tsas_store(struct config_item *item,
 	}
 
 	pr_err("Invalid value '%s' for tsas\n", page);
-	return -EINVAL;
+	goto out;
 
 found:
 	if (sectype == NVMF_TCP_SECTYPE_TLS13) {
 		if (!IS_ENABLED(CONFIG_NVME_TARGET_TCP_TLS)) {
 			pr_err("TLS is not supported\n");
-			return -EINVAL;
+			goto out;
+		}
+		if (IS_ENABLED(CONFIG_TLS_PRIVILEGED) && !capable(CAP_NET_ADMIN)) {
+			ret = -EPERM;
+			goto out;
 		}
 		if (!port->keyring) {
 			pr_err("TLS keyring not configured\n");
-			return -EINVAL;
+			goto out;
 		}
 	}
 
@@ -521,7 +532,10 @@ found:
 		treq |= NVMF_TREQ_NOT_SPECIFIED;
 	}
 	port->disc_addr.treq = treq;
-	return count;
+	ret = count;
+out:
+	up_write(&nvmet_config_sem);
+	return ret;
 }
 
 CONFIGFS_ATTR(nvmet_, addr_tsas);

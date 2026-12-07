@@ -35,6 +35,7 @@
 
 #include <net/tcp.h>
 #include <net/inet_common.h>
+#include <linux/capability.h>
 #include <linux/highmem.h>
 #include <linux/netdevice.h>
 #include <linux/sched/signal.h>
@@ -579,6 +580,9 @@ static int tls_getsockopt(struct sock *sk, int level, int optname,
 		return ctx->sk_proto->getsockopt(sk, level,
 						 optname, optval, optlen);
 
+	if (IS_ENABLED(CONFIG_TLS_PRIVILEGED) && !capable(CAP_NET_ADMIN))
+		return -EPERM;
+
 	err = sockopt_init_user(&opt, optval, optlen);
 	if (err)
 		return err;
@@ -916,6 +920,9 @@ static int tls_setsockopt(struct sock *sk, int level, int optname,
 	if (level != SOL_TLS)
 		return ctx->sk_proto->setsockopt(sk, level, optname, optval,
 						 optlen);
+
+	if (IS_ENABLED(CONFIG_TLS_PRIVILEGED) && !capable(CAP_NET_ADMIN))
+		return -EPERM;
 
 	return do_tls_setsockopt(sk, optname, optval, optlen);
 }
