@@ -1397,6 +1397,14 @@ config X86_PAE
 	  has the cost of more pagetable lookup overhead, and also
 	  consumes more pagetable space per process.
 
+config X86_RO_PGD
+	bool "Protect dynamically allocated top-level page tables"
+	depends on X86_64 && STRICT_KERNEL_RWX && !PARAVIRT_XXL
+	help
+	  Use read-only direct mappings of live top-level page tables.
+	  Use a temporary local mapping for native entry writes,
+	  including updates to the user table when PTI is enabled.
+
 config X86_DIRECT_GBPAGES
 	def_bool y
 	depends on X86_64

@@ -2,6 +2,9 @@
 #include <linux/mm.h>
 #include <linux/gfp.h>
 #include <linux/hugetlb.h>
+#include <linux/panic.h>
+#include <linux/set_memory.h>
+#include <linux/workqueue.h>
 #include <asm/pgalloc.h>
 #include <asm/tlb.h>
 #include <asm/fixmap.h>
@@ -98,6 +101,122 @@ static void pgd_dtor(pgd_t *pgd)
 	pgd_list_del(pgd);
 	spin_unlock(&pgd_lock);
 }
+
+#ifdef CONFIG_X86_RO_PGD
+/* Store the write-alias requirement in the head page's table type payload. */
+#define PGD_READONLY	1U
+static DEFINE_RAW_SPINLOCK(pgd_write_lock);
+
+static bool pgd_uses_write_alias(const pgd_t *pgdp)
+{
+	struct page *page;
+
+	if (!virt_addr_valid(pgdp))
+		return false;
+	page = compound_head(virt_to_page(pgdp));
+	return PageTable(page) && (READ_ONCE(page->page_type) & PGD_READONLY);
+}
+
+void native_write_pgd(pgd_t *pgdp, pgd_t pgd)
+{
+	unsigned long addr = fix_to_virt(FIX_PGD_WRITE);
+	unsigned long irqflags;
+	pgprot_t prot;
+	pgd_t *alias;
+
+	if (!pgd_uses_write_alias(pgdp)) {
+		WRITE_ONCE(*pgdp, pgd);
+		return;
+	}
+
+	if (in_nmi())
+		panic("x86/mm: protected top-level page table write from NMI");
+
+	/* set_pte_vaddr() flushes the alias on this CPU for both transitions. */
+	raw_spin_lock_irqsave(&pgd_write_lock, irqflags);
+	prot = __pgprot(pgprot_val(PAGE_KERNEL) & __default_kernel_pte_mask &
+			~_PAGE_GLOBAL);
+	set_pte_vaddr(addr, pfn_pte(page_to_pfn(virt_to_page(pgdp)), prot));
+	alias = (pgd_t *)(addr + offset_in_page(pgdp));
+	WRITE_ONCE(*alias, pgd);
+	set_pte_vaddr(addr, __pte(0));
+	raw_spin_unlock_irqrestore(&pgd_write_lock, irqflags);
+}
+EXPORT_SYMBOL(native_write_pgd);
+
+static bool pgd_mapping_matches(pgd_t *pgd, unsigned int count, bool writable)
+{
+	unsigned long addr = (unsigned long)pgd;
+
+	for (unsigned int i = 0; i < count; i++, addr += PAGE_SIZE) {
+		unsigned int level;
+		pte_t *pte = lookup_address(addr, &level);
+		pteval_t flags;
+
+		if (!pte)
+			return false;
+		flags = pte_val(READ_ONCE(*pte));
+		if (!(flags & _PAGE_PRESENT) || !!(flags & _PAGE_RW) != writable)
+			return false;
+	}
+	return true;
+}
+
+static int pgd_seal(pgd_t *pgd)
+{
+	unsigned int count = 1U << compound_order(virt_to_page(pgd));
+	int ret = set_memory_ro((unsigned long)pgd, count);
+
+	if (ret)
+		return ret;
+	if (pgd_mapping_matches(pgd, count, false))
+		return 0;
+
+	pr_err("x86/mm: top-level page table mapping is unprotected\n");
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+	return -EACCES;
+}
+
+static DEFINE_SPINLOCK(retired_pgd_lock);
+static LIST_HEAD(retired_pgds);
+
+static void reclaim_retired_pgds(struct work_struct *work)
+{
+	struct ptdesc *ptdesc, *next;
+	LIST_HEAD(reclaim);
+
+	scoped_guard(spinlock_irqsave, &retired_pgd_lock)
+		list_splice_init(&retired_pgds, &reclaim);
+
+	list_for_each_entry_safe(ptdesc, next, &reclaim, pt_list) {
+		struct page *page = ptdesc_page(ptdesc);
+		pgd_t *pgd = ptdesc_address(ptdesc);
+		unsigned int count = 1U << compound_order(page);
+		int ret;
+
+		list_del_init(&ptdesc->pt_list);
+		ret = set_memory_rw((unsigned long)pgd, count);
+		if (ret)
+			panic("x86/mm: could not restore write access to a retired PGD (%d)", ret);
+		if (!pgd_mapping_matches(pgd, count, true))
+			panic("x86/mm: retired PGD mapping is not writable");
+		WRITE_ONCE(page->page_type, page->page_type & ~PGD_READONLY);
+		pagetable_dtor_free(ptdesc);
+	}
+}
+
+static DECLARE_WORK(retired_pgd_work, reclaim_retired_pgds);
+
+static void pgd_reclaim_async(pgd_t *pgd)
+{
+	struct ptdesc *ptdesc = virt_to_ptdesc(pgd);
+
+	/* Restoring the direct mapping can sleep. */
+	scoped_guard(spinlock_irqsave, &retired_pgd_lock)
+		list_add_tail(&ptdesc->pt_list, &retired_pgds);
+	schedule_work(&retired_pgd_work);
+}
+#endif
 
 #ifdef CONFIG_X86_PAE
 /*
@@ -346,7 +465,22 @@ pgd_t *pgd_alloc(struct mm_struct *mm)
 	if (sizeof(u_pmds) != 0)
 		pgd_prepopulate_user_pmd(mm, pgd, u_pmds);
 
+#ifdef CONFIG_X86_RO_PGD
+	/*
+	 * Kernel mapping synchronization can walk pgd_list after we drop
+	 * pgd_lock. Route those writers through the alias before the seal.
+	 */
+	WRITE_ONCE(virt_to_page(pgd)->page_type,
+		   virt_to_page(pgd)->page_type | PGD_READONLY);
+#endif
 	spin_unlock(&pgd_lock);
+
+#ifdef CONFIG_X86_RO_PGD
+	if (pgd_seal(pgd)) {
+		pgd_free(mm, pgd);
+		return NULL;
+	}
+#endif
 
 	return pgd;
 
@@ -367,6 +501,12 @@ void pgd_free(struct mm_struct *mm, pgd_t *pgd)
 	pgd_mop_up_pmds(mm, pgd);
 	pgd_dtor(pgd);
 	paravirt_pgd_free(mm, pgd);
+#ifdef CONFIG_X86_RO_PGD
+	if (pgd_uses_write_alias(pgd)) {
+		pgd_reclaim_async(pgd);
+		return;
+	}
+#endif
 	_pgd_free(mm, pgd);
 }
 

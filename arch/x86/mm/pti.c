@@ -187,7 +187,11 @@ pgd_t __pti_set_user_pgtbl(pgd_t *pgdp, pgd_t pgd)
 	 * The user page tables get the full PGD, accessible from
 	 * userspace:
 	 */
+#ifdef CONFIG_X86_RO_PGD
+	native_write_pgd(kernel_to_user_pgdp(pgdp), pgd);
+#else
 	kernel_to_user_pgdp(pgdp)->pgd = pgd.pgd;
+#endif
 
 	/*
 	 * If this is normal user memory, make it NX in the kernel
