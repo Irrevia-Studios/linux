@@ -77,13 +77,13 @@ const char *const lockdown_reasons[LOCKDOWN_CONFIDENTIALITY_MAX + 1] = {
 bool lsm_debug __ro_after_init;
 
 unsigned int lsm_active_cnt __ro_after_init;
-const struct lsm_id *lsm_idlist[MAX_LSM_COUNT];
+const struct lsm_id *lsm_idlist[MAX_LSM_COUNT] __ro_after_init;
 
 struct lsm_blob_sizes blob_sizes;
 
-struct kmem_cache *lsm_file_cache;
-struct kmem_cache *lsm_backing_file_cache;
-struct kmem_cache *lsm_inode_cache;
+struct kmem_cache *lsm_file_cache __ro_after_init;
+struct kmem_cache *lsm_backing_file_cache __ro_after_init;
+struct kmem_cache *lsm_inode_cache __ro_after_init;
 
 #define SECURITY_HOOK_ACTIVE_KEY(HOOK, IDX) security_hook_active_##HOOK##_##IDX
 

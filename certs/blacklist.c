@@ -33,7 +33,7 @@
 static const char tbs_prefix[] = "tbs";
 static const char bin_prefix[] = "bin";
 
-static struct key *blacklist_keyring;
+static struct key *blacklist_keyring __ro_after_init;
 
 #ifdef CONFIG_SYSTEM_REVOCATION_LIST
 extern __initconst const u8 revocation_certificate_list[];
