@@ -903,27 +903,36 @@ error:
 	return ret;
 }
 
+void key_session_change_free(struct key_session_change *change)
+{
+	put_cred(change->ordinary);
+	put_cred(change->protected);
+	kfree(change);
+}
+
 /*
  * Replace a process's session keyring on behalf of one of its children when
  * the target  process is about to resume userspace execution.
  */
 void key_change_session_keyring(struct callback_head *twork)
 {
+	struct key_session_change *change =
+		container_of(twork, struct key_session_change, work);
 	const struct cred *old = current_cred();
-	struct cred *new = container_of(twork, struct cred, rcu);
+	struct cred **slot;
+	struct cred *new;
 
-	if (unlikely(current->flags & PF_EXITING)) {
-		put_cred(new);
-		return;
-	}
+	if (unlikely(current->flags & PF_EXITING) || cred_check_published(old))
+		goto out;
 
 	/* If get_ucounts fails more bits are needed in the refcount */
 	if (unlikely(!get_ucounts(old->ucounts))) {
 		WARN_ONCE(1, "In %s get_ucounts failed\n", __func__);
-		put_cred(new);
-		return;
+		goto out;
 	}
 
+	slot = cred_needs_protected_cache(old) ? &change->protected : &change->ordinary;
+	new = *slot;
 	new->  uid	= old->  uid;
 	new-> euid	= old-> euid;
 	new-> suid	= old-> suid;
@@ -950,7 +959,10 @@ void key_change_session_keyring(struct callback_head *twork)
 
 	security_transfer_creds(new, old);
 
+	*slot = NULL;
 	commit_creds(new);
+out:
+	key_session_change_free(change);
 }
 
 /*

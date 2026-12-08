@@ -625,6 +625,10 @@ static const struct cred *ovl_override_creator_creds(const struct cred *original
 	if (err)
 		return ERR_PTR(err);
 
+	err = cred_prepare_publish(&override_cred);
+	if (err)
+		return ERR_PTR(err);
+
 	return override_creds(no_free_ptr(override_cred));
 }
 

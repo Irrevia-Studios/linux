@@ -225,6 +225,8 @@ int unshare_userns(unsigned long unshare_flags, struct cred **new_cred)
 	cred = prepare_creds();
 	if (cred) {
 		err = create_user_ns(cred);
+		if (!err)
+			err = cred_prepare_publish(&cred);
 		if (err)
 			put_cred(cred);
 		else

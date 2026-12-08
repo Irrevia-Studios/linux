@@ -12,6 +12,7 @@
 #include <linux/cred.h>
 #include <linux/mnt_idmapping.h>
 #include <linux/module.h>
+#include <linux/panic.h>
 #include <linux/slab.h>
 #include <linux/refcount.h>
 
@@ -265,6 +266,152 @@ static void test_kuid_root_in_ns_with_different_mappings(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, kuid_root_in_ns(KUIDT_INIT(2000), ns3));
 }
 
+#ifdef CONFIG_SECURITY_CRED_SLABS
+static struct cred *new_ordinary_test_cred(void)
+{
+	struct cred *cred = cred_alloc_blank(false);
+
+	if (cred) {
+		cred->uid = cred->euid = cred->suid = cred->fsuid = KUIDT_INIT(1000);
+		cred->user_ns = get_user_ns(&init_user_ns);
+	}
+	return cred;
+}
+
+static void test_credential_slab_transitions(struct kunit *test)
+{
+	struct cred *cred __free(put_cred) = new_ordinary_test_cred();
+	unsigned long original;
+
+	KUNIT_ASSERT_NOT_NULL(test, cred);
+	KUNIT_EXPECT_TRUE(test, cred_has_protected_cache(&init_cred));
+	KUNIT_EXPECT_FALSE(test, cred_has_protected_cache(cred));
+	original = (unsigned long)cred;
+	cred->suid = GLOBAL_ROOT_UID;
+	KUNIT_ASSERT_EQ(test, cred_prepare_publish(&cred), 0);
+	KUNIT_EXPECT_NE(test, (unsigned long)cred, original);
+	KUNIT_EXPECT_TRUE(test, cred_has_protected_cache(cred));
+
+	cred->suid = cred->uid;
+	cap_raise(cred->cap_permitted, CAP_SYS_ADMIN);
+	KUNIT_ASSERT_EQ(test, cred_prepare_publish(&cred), 0);
+	KUNIT_EXPECT_TRUE(test, cred_has_protected_cache(cred));
+
+	original = (unsigned long)cred;
+	cap_clear(cred->cap_permitted);
+	KUNIT_ASSERT_EQ(test, cred_prepare_publish(&cred), 0);
+	KUNIT_EXPECT_NE(test, (unsigned long)cred, original);
+	KUNIT_EXPECT_FALSE(test, cred_has_protected_cache(cred));
+}
+
+static void test_protected_capability_provenance(struct kunit *test)
+{
+	struct cred *cred __free(put_cred) = NULL;
+	struct file *file;
+
+	if (panic_on_taint & BIT(TAINT_AUX))
+		kunit_skip(test, "TAINT_AUX is configured to panic");
+	file = kunit_kzalloc(test, sizeof(*file), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, file);
+	cred = new_ordinary_test_cred();
+	KUNIT_ASSERT_NOT_NULL(test, cred);
+	cap_raise(cred->cap_permitted, CAP_SYS_ADMIN);
+	cap_raise(cred->cap_permitted, CAP_NET_ADMIN);
+	cred->cap_effective = cred->cap_permitted;
+	file->f_cred = cred;
+
+	KUNIT_EXPECT_EQ(test, cap_capable(cred, &init_user_ns, CAP_SYS_ADMIN,
+					 CAP_OPT_NONE), -EPERM);
+	KUNIT_EXPECT_FALSE(test, file_ns_capable(file, &init_user_ns, CAP_SYS_ADMIN));
+	KUNIT_EXPECT_TRUE(test, file_ns_capable(file, &init_user_ns, CAP_NET_ADMIN));
+
+	KUNIT_ASSERT_EQ(test, cred_prepare_publish(&cred), 0);
+	file->f_cred = cred;
+	KUNIT_EXPECT_TRUE(test, file_ns_capable(file, &init_user_ns, CAP_SYS_ADMIN));
+}
+
+static void test_vfs_protected_fsuid_provenance(struct kunit *test)
+{
+	struct cred *cred __free(put_cred) = NULL;
+	const struct cred *saved;
+	struct super_block *sb;
+	struct inode *inode;
+	bool owner;
+	int ret;
+
+	if (panic_on_taint & BIT(TAINT_AUX))
+		kunit_skip(test, "TAINT_AUX is configured to panic");
+	sb = kunit_kzalloc(test, sizeof(*sb), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, sb);
+	inode = kunit_kzalloc(test, sizeof(*inode), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, inode);
+	cred = new_ordinary_test_cred();
+	KUNIT_ASSERT_NOT_NULL(test, cred);
+	sb->s_user_ns = &init_user_ns;
+	inode->i_sb = sb;
+	inode->i_uid = GLOBAL_ROOT_UID;
+	inode->i_mode = S_IFREG | 0400;
+
+	/* Exercise the access checks on a private, scoped test credential. */
+	saved = override_creds(cred);
+	WRITE_ONCE(cred->fsuid, GLOBAL_ROOT_UID);
+	ret = generic_permission(&nop_mnt_idmap, inode, MAY_READ);
+	owner = inode_owner_or_capable(&nop_mnt_idmap, inode);
+	WRITE_ONCE(cred->fsuid, cred->uid);
+	revert_creds(saved);
+
+	KUNIT_EXPECT_EQ(test, ret, -EPERM);
+	KUNIT_EXPECT_FALSE(test, owner);
+}
+
+static void test_namespace_local_capability_provenance(struct kunit *test)
+{
+	struct cred *cred __free(put_cred) = NULL;
+	struct user_namespace *ns;
+
+	ns = kunit_kzalloc(test, sizeof(*ns), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, ns);
+	cred = new_ordinary_test_cred();
+	KUNIT_ASSERT_NOT_NULL(test, cred);
+	ns->parent = &init_user_ns;
+	ns->level = 1;
+	ns->owner = cred->uid;
+
+	KUNIT_EXPECT_EQ(test, cap_capable(cred, ns, CAP_SYS_ADMIN, CAP_OPT_NONE), 0);
+	cred->user_ns = ns;
+	cap_raise(cred->cap_permitted, CAP_SYS_ADMIN);
+	cred->cap_effective = cred->cap_permitted;
+	KUNIT_EXPECT_FALSE(test, cred_needs_protected_cache(cred));
+	KUNIT_EXPECT_EQ(test, cap_capable(cred, ns, CAP_SYS_ADMIN, CAP_OPT_NONE), 0);
+	KUNIT_EXPECT_EQ(test, cap_capable(cred, &init_user_ns, CAP_SYS_ADMIN,
+					 CAP_OPT_NONE), -EPERM);
+	cred->user_ns = &init_user_ns;
+}
+
+static void test_protected_cred_rcu_lifetime(struct kunit *test)
+{
+	struct cred *cred __free(put_cred) = new_ordinary_test_cred();
+	const struct cred *snapshot;
+	long usage;
+	int ret;
+
+	KUNIT_ASSERT_NOT_NULL(test, cred);
+	cap_raise(cred->cap_permitted, CAP_SYS_ADMIN);
+	cred->cap_effective = cred->cap_permitted;
+	KUNIT_ASSERT_EQ(test, cred_prepare_publish(&cred), 0);
+
+	rcu_read_lock();
+	snapshot = no_free_ptr(cred);
+	put_cred(snapshot);
+	usage = atomic_long_read(&snapshot->usage);
+	ret = cap_capable(snapshot, &init_user_ns, CAP_SYS_ADMIN, CAP_OPT_NONE);
+	rcu_read_unlock();
+
+	KUNIT_EXPECT_EQ(test, usage, 0L);
+	KUNIT_EXPECT_EQ(test, ret, 0);
+}
+#endif
+
 static struct kunit_case commoncap_test_cases[] = {
 	KUNIT_CASE(test_vfsuid_root_in_currentns_init_ns),
 	KUNIT_CASE(test_vfsuid_root_in_currentns_invalid),
@@ -273,6 +420,13 @@ static struct kunit_case commoncap_test_cases[] = {
 	KUNIT_CASE(test_kuid_root_in_ns_init_ns_nonzero),
 	KUNIT_CASE(test_kuid_root_in_ns_with_mapping),
 	KUNIT_CASE(test_kuid_root_in_ns_with_different_mappings),
+#ifdef CONFIG_SECURITY_CRED_SLABS
+	KUNIT_CASE(test_credential_slab_transitions),
+	KUNIT_CASE(test_protected_capability_provenance),
+	KUNIT_CASE(test_vfs_protected_fsuid_provenance),
+	KUNIT_CASE(test_namespace_local_capability_provenance),
+	KUNIT_CASE(test_protected_cred_rcu_lifetime),
+#endif
 	{}
 };
 

@@ -24,7 +24,7 @@ int nfsd_setuser(struct svc_cred *cred, struct svc_export *exp)
 	struct group_info *rqgi;
 	struct group_info *gi;
 	struct cred *new;
-	int i;
+	int i, ret;
 	int flags = nfsexp_flags(cred, exp);
 
 	/* discard any old override before preparing the new set */
@@ -80,6 +80,12 @@ int nfsd_setuser(struct svc_cred *cred, struct svc_export *exp)
 	else
 		new->cap_effective = cap_raise_nfsd_set(new->cap_effective,
 							new->cap_permitted);
+	ret = cred_prepare_publish(&new);
+	if (ret) {
+		abort_creds(new);
+		return ret;
+	}
+
 	put_cred(override_creds(new));
 	return 0;
 

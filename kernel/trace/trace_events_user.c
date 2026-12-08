@@ -1486,6 +1486,8 @@ static struct trace_event_functions user_event_funcs = {
 
 static int user_event_set_call_visible(struct user_event *user, bool visible)
 {
+	int ret;
+
 	CLASS(prepare_creds, cred)();
 	if (!cred)
 		return -ENOMEM;
@@ -1500,6 +1502,9 @@ static int user_event_set_call_visible(struct user_event *user, bool visible)
 	 * switch to root file permission to allow for this scenario.
 	 */
 	cred->fsuid = GLOBAL_ROOT_UID;
+	ret = cred_prepare_publish(&cred);
+	if (ret)
+		return ret;
 
 	scoped_with_creds(cred) {
 		if (visible)

@@ -438,6 +438,11 @@ static const struct cred *access_override_creds(void)
 				override_cred->cap_permitted;
 	}
 
+	if (cred_prepare_publish(&override_cred)) {
+		abort_creds(override_cred);
+		return NULL;
+	}
+
 	/*
 	 * The new set of credentials can *only* be used in
 	 * task-synchronous circumstances, and does not need

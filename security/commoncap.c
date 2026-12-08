@@ -78,8 +78,11 @@ static inline int cap_capable_helper(const struct cred *cred,
 	 */
 	for (;;) {
 		/* Do we have the necessary capabilities? */
-		if (likely(ns == cred_ns))
-			return cap_raised(cred->cap_effective, cap) ? 0 : -EPERM;
+		if (likely(ns == cred_ns)) {
+			if (!cap_raised(cred->cap_effective, cap))
+				return -EPERM;
+			return cred_check_host_caps(cred, (kernel_cap_t){ BIT_ULL(cap) });
+		}
 
 		/*
 		 * If we're already at a lower level than we're looking for,
@@ -93,7 +96,7 @@ static inline int cap_capable_helper(const struct cred *cred,
 		 * user namespace has all caps.
 		 */
 		if ((ns->parent == cred_ns) && uid_eq(ns->owner, cred->euid))
-			return 0;
+			return cred_check_host_uid(cred, cred->euid);
 
 		/*
 		 * If you have a capability in a parent user ns, then you have
@@ -175,8 +178,10 @@ int cap_ptrace_access_check(struct task_struct *child, unsigned int mode)
 	else
 		caller_caps = &cred->cap_permitted;
 	if (cred->user_ns == child_cred->user_ns &&
-	    cap_issubset(child_cred->cap_permitted, *caller_caps))
+	    cap_issubset(child_cred->cap_permitted, *caller_caps)) {
+		ret = cred_check_host_caps(cred, child_cred->cap_permitted);
 		goto out;
+	}
 	if (ns_capable(child_cred->user_ns, CAP_SYS_PTRACE))
 		goto out;
 	ret = -EPERM;
@@ -207,8 +212,10 @@ int cap_ptrace_traceme(struct task_struct *parent)
 	cred = __task_cred(parent);
 	child_cred = current_cred();
 	if (cred->user_ns == child_cred->user_ns &&
-	    cap_issubset(child_cred->cap_permitted, cred->cap_permitted))
+	    cap_issubset(child_cred->cap_permitted, cred->cap_permitted)) {
+		ret = cred_check_host_caps(cred, child_cred->cap_permitted);
 		goto out;
+	}
 	if (has_ns_capability(parent, child_cred->user_ns, CAP_SYS_PTRACE))
 		goto out;
 	ret = -EPERM;

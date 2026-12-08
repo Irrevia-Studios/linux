@@ -97,7 +97,7 @@ static bool chown_ok(struct mnt_idmap *idmap,
 	vfsuid_t vfsuid = i_uid_into_vfsuid(idmap, inode);
 	if (vfsuid_eq_kuid(vfsuid, current_fsuid()) &&
 	    vfsuid_eq(ia_vfsuid, vfsuid))
-		return true;
+		return !cred_check_current_fsuid();
 	if (capable_wrt_inode_uidgid(idmap, inode, CAP_CHOWN))
 		return true;
 	if (!vfsuid_valid(vfsuid) &&
@@ -123,12 +123,9 @@ static bool chgrp_ok(struct mnt_idmap *idmap,
 {
 	vfsgid_t vfsgid = i_gid_into_vfsgid(idmap, inode);
 	vfsuid_t vfsuid = i_uid_into_vfsuid(idmap, inode);
-	if (vfsuid_eq_kuid(vfsuid, current_fsuid())) {
-		if (vfsgid_eq(ia_vfsgid, vfsgid))
-			return true;
-		if (vfsgid_in_group_p(ia_vfsgid))
-			return true;
-	}
+	if (vfsuid_eq_kuid(vfsuid, current_fsuid()) &&
+	    (vfsgid_eq(ia_vfsgid, vfsgid) || vfsgid_in_group_p(ia_vfsgid)))
+		return !cred_check_current_fsuid();
 	if (capable_wrt_inode_uidgid(idmap, inode, CAP_CHOWN))
 		return true;
 	if (!vfsgid_valid(vfsgid) &&

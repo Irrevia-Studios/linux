@@ -387,6 +387,9 @@ posix_acl_permission(struct mnt_idmap *idmap, struct inode *inode,
 	vfsuid_t vfsuid;
 	vfsgid_t vfsgid;
 
+	if (cred_check_current_fsuid())
+		return -EPERM;
+
 	want &= MAY_READ | MAY_WRITE | MAY_EXEC;
 
 	FOREACH_ACL_ENTRY(pa, acl, pe) {

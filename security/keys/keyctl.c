@@ -1639,8 +1639,8 @@ long keyctl_session_to_parent(void)
 	struct task_struct *me, *parent;
 	const struct cred *mycred, *pcred;
 	struct callback_head *newwork, *oldwork;
+	struct key_session_change *change;
 	key_ref_t keyring_r;
-	struct cred *cred;
 	int ret;
 
 	keyring_r = lookup_user_key(KEY_SPEC_SESSION_KEYRING, 0, KEY_NEED_LINK);
@@ -1649,16 +1649,23 @@ long keyctl_session_to_parent(void)
 
 	ret = -ENOMEM;
 
-	/* our parent is going to need a new cred struct, a new tgcred struct
-	 * and new security data, so we allocate them here to prevent ENOMEM in
-	 * our parent */
-	cred = cred_alloc_blank();
-	if (!cred)
+	/* The parent's credential class can change before it runs the work. */
+	change = kzalloc_obj(*change);
+	if (!change)
 		goto error_keyring;
-	newwork = &cred->rcu;
+	change->ordinary = cred_alloc_blank(false);
+	if (!change->ordinary)
+		goto error_change;
+	if (IS_ENABLED(CONFIG_SECURITY_CRED_SLABS)) {
+		change->protected = cred_alloc_blank(true);
+		if (!change->protected)
+			goto error_change;
+	}
 
-	cred->session_keyring = key_ref_to_ptr(keyring_r);
-	keyring_r = NULL;
+	change->ordinary->session_keyring = key_ref_to_ptr(keyring_r);
+	if (change->protected)
+		change->protected->session_keyring = key_get(change->ordinary->session_keyring);
+	newwork = &change->work;
 	init_task_work(newwork, key_change_session_keyring);
 
 	me = current;
@@ -1716,11 +1723,13 @@ unlock:
 	write_unlock_irq(&tasklist_lock);
 	rcu_read_unlock();
 	if (oldwork)
-		put_cred(container_of(oldwork, struct cred, rcu));
+		key_session_change_free(container_of(oldwork, struct key_session_change, work));
 	if (newwork)
-		put_cred(cred);
+		key_session_change_free(change);
 	return ret;
 
+error_change:
+	key_session_change_free(change);
 error_keyring:
 	key_ref_put(keyring_r);
 	return ret;

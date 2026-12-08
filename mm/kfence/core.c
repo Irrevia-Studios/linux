@@ -1275,6 +1275,22 @@ void *kfence_object_start(const void *addr)
 	return meta ? (void *)meta->addr : NULL;
 }
 
+bool kfence_is_live_object(struct kmem_cache *cache, const void *addr)
+{
+	struct kfence_metadata *meta = addr_to_metadata((unsigned long)addr);
+	unsigned long flags;
+	bool live;
+
+	if (!meta)
+		return false;
+
+	raw_spin_lock_irqsave(&meta->lock, flags);
+	live = meta->cache == cache && meta->addr == (unsigned long)addr &&
+	       meta->state == KFENCE_OBJECT_ALLOCATED;
+	raw_spin_unlock_irqrestore(&meta->lock, flags);
+	return live;
+}
+
 void __kfence_free(void *addr)
 {
 	struct kfence_metadata *meta = addr_to_metadata((unsigned long)addr);

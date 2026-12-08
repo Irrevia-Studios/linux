@@ -2775,7 +2775,7 @@ bool inode_owner_or_capable(struct mnt_idmap *idmap,
 
 	vfsuid = i_uid_into_vfsuid(idmap, inode);
 	if (vfsuid_eq_kuid(vfsuid, current_fsuid()))
-		return true;
+		return !cred_check_current_fsuid();
 
 	ns = current_user_ns();
 	if (vfsuid_has_mapping(ns, vfsuid) && ns_capable(ns, CAP_FOWNER))

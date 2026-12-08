@@ -156,6 +156,7 @@ size_t kfence_ksize(const void *addr);
  * beginning of a KFENCE-allocated object.
  */
 void *kfence_object_start(const void *addr);
+bool kfence_is_live_object(struct kmem_cache *cache, const void *addr);
 
 /**
  * __kfence_free() - release a KFENCE heap object to KFENCE pool
@@ -233,6 +234,10 @@ static inline void kfence_shutdown_cache(struct kmem_cache *s) { }
 static inline void *kfence_alloc(struct kmem_cache *s, size_t size, gfp_t flags) { return NULL; }
 static inline size_t kfence_ksize(const void *addr) { return 0; }
 static inline void *kfence_object_start(const void *addr) { return NULL; }
+static inline bool kfence_is_live_object(struct kmem_cache *cache, const void *addr)
+{
+	return false;
+}
 static inline void __kfence_free(void *addr) { }
 static inline bool __must_check kfence_free(void *addr) { return false; }
 static inline bool __must_check kfence_handle_page_fault(unsigned long addr, bool is_write,

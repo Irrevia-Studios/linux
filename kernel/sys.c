@@ -624,6 +624,10 @@ long __sys_setreuid(uid_t ruid, uid_t euid)
 	if (retval < 0)
 		goto error;
 
+	retval = cred_prepare_publish(&new);
+	if (retval < 0)
+		goto error;
+
 	flag_nproc_exceeded(new);
 	return commit_creds(new);
 
@@ -684,6 +688,10 @@ long __sys_setuid(uid_t uid)
 		goto error;
 
 	retval = set_cred_ucounts(new);
+	if (retval < 0)
+		goto error;
+
+	retval = cred_prepare_publish(&new);
 	if (retval < 0)
 		goto error;
 
@@ -769,6 +777,10 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 		goto error;
 
 	retval = set_cred_ucounts(new);
+	if (retval < 0)
+		goto error;
+
+	retval = cred_prepare_publish(&new);
 	if (retval < 0)
 		goto error;
 
@@ -924,7 +936,8 @@ long __sys_setfsuid(uid_t uid)
 	    ns_capable_setid(old->user_ns, CAP_SETUID)) {
 		if (!uid_eq(kuid, old->fsuid)) {
 			new->fsuid = kuid;
-			if (security_task_fix_setuid(new, old, LSM_SETID_FS) == 0)
+			if (security_task_fix_setuid(new, old, LSM_SETID_FS) == 0 &&
+			    cred_prepare_publish(&new) == 0)
 				goto change_okay;
 		}
 	}

@@ -15,6 +15,7 @@
 #include <linux/key.h>
 #include <linux/keyctl.h>
 #include <linux/init_task.h>
+#include <linux/panic.h>
 #include <linux/security.h>
 #include <linux/binfmts.h>
 #include <linux/cn_proc.h>
@@ -34,6 +35,166 @@ do {									\
 #endif
 
 static struct kmem_cache *cred_jar __ro_after_init;
+static struct kmem_cache *protected_cred_jar __ro_after_init;
+
+static struct kmem_cache *cred_live_cache(const struct cred *cred)
+{
+	if (!IS_ENABLED(CONFIG_SLAB_CANARIES) ||
+	    kmem_cache_is_live_object(cred_jar, cred))
+		return cred_jar;
+	if (IS_ENABLED(CONFIG_SECURITY_CRED_SLABS) &&
+	    kmem_cache_is_live_object(protected_cred_jar, cred))
+		return protected_cred_jar;
+	return NULL;
+}
+
+static void cred_bad_free(void)
+{
+	pr_err("refusing to destroy a credential outside its live cache\n");
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+}
+
+#ifdef CONFIG_SECURITY_CRED_SLABS
+static const kernel_cap_t protected_host_caps = {
+	.val = BIT_ULL(CAP_MAC_ADMIN) | BIT_ULL(CAP_MAC_OVERRIDE) |
+	       BIT_ULL(CAP_SYS_MODULE) | BIT_ULL(CAP_SYS_RAWIO) |
+	       BIT_ULL(CAP_SYS_ADMIN) | BIT_ULL(CAP_SETUID) |
+	       BIT_ULL(CAP_SETGID) | BIT_ULL(CAP_SETFCAP) |
+	       BIT_ULL(CAP_SETPCAP) | BIT_ULL(CAP_BPF) | BIT_ULL(CAP_PERFMON) |
+	       BIT_ULL(CAP_SYS_BOOT) | BIT_ULL(CAP_AUDIT_CONTROL) |
+	       BIT_ULL(CAP_SYS_TIME) | BIT_ULL(CAP_LINUX_IMMUTABLE),
+};
+
+bool cred_needs_protected_cache(const struct cred *cred)
+{
+	if (uid_eq(cred->uid, GLOBAL_ROOT_UID) ||
+	    uid_eq(cred->euid, GLOBAL_ROOT_UID) ||
+	    uid_eq(cred->suid, GLOBAL_ROOT_UID) ||
+	    uid_eq(cred->fsuid, GLOBAL_ROOT_UID))
+		return true;
+
+	return cred->user_ns == &init_user_ns &&
+	       cap_intersect(cap_combine(cred->cap_permitted, cred->cap_effective),
+			     protected_host_caps).val;
+}
+
+bool cred_has_protected_cache(const struct cred *cred)
+{
+	/* RCU readers can observe an allocation until its callback frees it. */
+	return cred == &init_cred ||
+	       kmem_cache_is_live_object(protected_cred_jar, cred);
+}
+
+static struct kmem_cache *cred_required_cache(const struct cred *cred)
+{
+	return cred_needs_protected_cache(cred) ? protected_cred_jar : cred_jar;
+}
+
+static int cred_deny_provenance(const char *reason)
+{
+	pr_err_ratelimited("%s\n", reason);
+	add_taint(TAINT_AUX, LOCKDEP_STILL_OK);
+	return -EPERM;
+}
+
+int cred_check_host_caps(const struct cred *cred, kernel_cap_t caps)
+{
+	if (cred->user_ns != &init_user_ns ||
+	    cap_isclear(cap_intersect(caps, protected_host_caps)) ||
+	    cred_has_protected_cache(cred))
+		return 0;
+	return cred_deny_provenance("denying host capability from an invalid credential cache");
+}
+
+int cred_check_host_uid(const struct cred *cred, kuid_t uid)
+{
+	if (!uid_eq(uid, GLOBAL_ROOT_UID) || cred_has_protected_cache(cred))
+		return 0;
+	return cred_deny_provenance("denying host UID 0 from an invalid credential cache");
+}
+
+static struct kmem_cache *cred_copy_cache(const struct cred *cred)
+{
+	struct kmem_cache *cache;
+
+	if (cred == &init_cred)
+		return protected_cred_jar;
+	cache = cred_live_cache(cred);
+	if (cache && cache == cred_required_cache(cred))
+		return cache;
+
+	cred_deny_provenance("refusing to copy credentials from an invalid cache");
+	return NULL;
+}
+
+/**
+ * cred_prepare_publish - Place finished credentials in their final cache
+ * @credp: Caller-owned, unpublished credentials with a single reference
+ *
+ * Call this after authorization and before consuming or sharing the reference.
+ * The address may change. On failure the caller still owns the original
+ * credentials, which can be discarded with abort_creds().
+ *
+ * Context: May sleep.
+ */
+int cred_prepare_publish(struct cred **credp)
+{
+	struct cred *old = *credp;
+	struct kmem_cache *owner = cred_live_cache(old);
+	struct kmem_cache *cache;
+	struct cred *new;
+
+	if (unlikely(!owner))
+		return cred_deny_provenance("invalid cache while preparing credentials");
+	if (WARN_ON_ONCE(atomic_long_read(&old->usage) != 1 ||
+			 old == current_cred() || old == current_real_cred()))
+		return -EINVAL;
+	cache = cred_required_cache(old);
+	if (owner == cache)
+		return 0;
+
+	new = kmem_cache_alloc(cache, GFP_KERNEL);
+	if (!new)
+		return -ENOMEM;
+
+	/* Transfer the references and security blob from the private copy. */
+	*new = *old;
+	kmem_cache_free(owner, old);
+	*credp = new;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(cred_prepare_publish);
+
+static bool cred_is_publishable(const struct cred *cred)
+{
+	struct kmem_cache *cache;
+
+	if (cred == &init_cred)
+		return true;
+	cache = cred_live_cache(cred);
+	return cache && atomic_long_read(&cred->usage) > 0 &&
+	       cache == cred_required_cache(cred);
+}
+
+int cred_check_published(const struct cred *cred)
+{
+	if (likely(cred_is_publishable(cred)))
+		return 0;
+	return cred_deny_provenance("refusing to share credentials from an invalid cache");
+}
+
+void cred_require_publishable(const struct cred *cred)
+{
+	if (unlikely(!cred_is_publishable(cred)))
+		panic("CRED: refusing to publish credentials from an invalid cache");
+}
+EXPORT_SYMBOL(cred_require_publishable);
+#else
+static inline struct kmem_cache *cred_copy_cache(const struct cred *cred)
+{
+	return cred_jar;
+}
+#endif
 
 /*
  * The RCU callback to actually dispose of a set of credentials
@@ -41,6 +202,15 @@ static struct kmem_cache *cred_jar __ro_after_init;
 static void put_cred_rcu(struct rcu_head *rcu)
 {
 	struct cred *cred = container_of(rcu, struct cred, rcu);
+	struct kmem_cache *cache = cred_jar;
+
+	if (IS_ENABLED(CONFIG_SECURITY_CRED_SLABS)) {
+		cache = cred_live_cache(cred);
+		if (unlikely(!cache)) {
+			cred_bad_free();
+			return;
+		}
+	}
 
 	kdebug("put_cred_rcu(%p)", cred);
 
@@ -59,7 +229,7 @@ static void put_cred_rcu(struct rcu_head *rcu)
 	if (cred->ucounts)
 		put_ucounts(cred->ucounts);
 	put_user_ns(cred->user_ns);
-	kmem_cache_free(cred_jar, cred);
+	kmem_cache_free(cache, cred);
 }
 
 /**
@@ -70,6 +240,11 @@ static void put_cred_rcu(struct rcu_head *rcu)
  */
 void __put_cred(struct cred *cred)
 {
+	if (unlikely(!cred_live_cache(cred))) {
+		cred_bad_free();
+		return;
+	}
+
 	kdebug("__put_cred(%p{%ld})", cred,
 	       atomic_long_read(&cred->usage));
 
@@ -143,11 +318,14 @@ EXPORT_SYMBOL(get_task_cred);
  * Allocate blank credentials, such that the credentials can be filled in at a
  * later date without risk of ENOMEM.
  */
-struct cred *cred_alloc_blank(void)
+struct cred *cred_alloc_blank(bool protected)
 {
+	struct kmem_cache *cache = cred_jar;
 	struct cred *new;
 
-	new = kmem_cache_zalloc(cred_jar, GFP_KERNEL);
+	if (IS_ENABLED(CONFIG_SECURITY_CRED_SLABS) && protected)
+		cache = protected_cred_jar;
+	new = kmem_cache_zalloc(cache, GFP_KERNEL);
 	if (!new)
 		return NULL;
 
@@ -174,21 +352,25 @@ error:
  *
  * Returns a pointer to the new creds-to-be if successful, NULL otherwise.
  *
- * Call commit_creds() or abort_creds() to clean up.
+ * Call cred_prepare_publish() before publishing changes to the protected
+ * authority of a credential. Call commit_creds() or abort_creds() to clean up.
  */
 struct cred *prepare_creds(void)
 {
 	struct task_struct *task = current;
-	const struct cred *old;
+	const struct cred *old = task->cred;
+	struct kmem_cache *cache;
 	struct cred *new;
 
-	new = kmem_cache_alloc(cred_jar, GFP_KERNEL);
+	cache = cred_copy_cache(old);
+	if (unlikely(!cache))
+		return NULL;
+	new = kmem_cache_alloc(cache, GFP_KERNEL);
 	if (!new)
 		return NULL;
 
 	kdebug("prepare_creds() alloc %p", new);
 
-	old = task->cred;
 	memcpy(new, old, sizeof(struct cred));
 
 	new->non_rcu = 0;
@@ -275,6 +457,9 @@ int copy_creds(struct task_struct *p, u64 clone_flags)
 #endif
 		clone_flags & CLONE_THREAD
 	    ) {
+		ret = cred_check_published(p->cred);
+		if (ret)
+			return ret;
 		p->real_cred = get_cred_many(p->cred, 2);
 		kdebug("share_creds(%p{%ld})",
 		       p->cred, atomic_long_read(&p->cred->usage));
@@ -314,6 +499,10 @@ int copy_creds(struct task_struct *p, u64 clone_flags)
 		new->process_keyring = NULL;
 	}
 #endif
+
+	ret = cred_prepare_publish(&new);
+	if (ret < 0)
+		goto error_put;
 
 	p->cred = p->real_cred = get_cred(new);
 	inc_rlimit_ucounts(task_ucounts(p), UCOUNT_RLIMIT_NPROC, 1);
@@ -370,6 +559,7 @@ int commit_creds(struct cred *new)
 	struct task_struct *task = current;
 	const struct cred *old = task->real_cred;
 
+	cred_require_publishable(new);
 	kdebug("commit_creds(%p{%ld})", new,
 	       atomic_long_read(&new->usage));
 
@@ -535,9 +725,16 @@ int set_cred_ucounts(struct cred *new)
  */
 void __init cred_init(void)
 {
+	slab_flags_t flags = SLAB_HWCACHE_ALIGN | SLAB_PANIC | SLAB_ACCOUNT |
+			    SLAB_NO_MERGE;
+
 	/* allocate a slab in which we can store credentials */
-	cred_jar = KMEM_CACHE(cred,
-			      SLAB_HWCACHE_ALIGN | SLAB_PANIC | SLAB_ACCOUNT);
+	cred_jar = KMEM_CACHE(cred, flags);
+	if (IS_ENABLED(CONFIG_SECURITY_CRED_SLABS))
+		protected_cred_jar = kmem_cache_create("cred_protected",
+						       sizeof(struct cred),
+						       __alignof__(struct cred),
+						       flags, NULL);
 }
 
 /**
@@ -559,18 +756,21 @@ void __init cred_init(void)
 struct cred *prepare_kernel_cred(struct task_struct *daemon)
 {
 	const struct cred *old;
+	struct kmem_cache *cache;
 	struct cred *new;
 
 	if (WARN_ON_ONCE(!daemon))
 		return NULL;
 
-	new = kmem_cache_alloc(cred_jar, GFP_KERNEL);
+	old = get_task_cred(daemon);
+	cache = cred_copy_cache(old);
+	if (unlikely(!cache))
+		goto error_old;
+	new = kmem_cache_alloc(cache, GFP_KERNEL);
 	if (!new)
-		return NULL;
+		goto error_old;
 
 	kdebug("prepare_kernel_cred() alloc %p", new);
-
-	old = get_task_cred(daemon);
 
 	*new = *old;
 	new->non_rcu = 0;
@@ -602,6 +802,7 @@ struct cred *prepare_kernel_cred(struct task_struct *daemon)
 
 error:
 	put_cred(new);
+error_old:
 	put_cred(old);
 	return NULL;
 }
