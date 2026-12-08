@@ -1059,6 +1059,8 @@ nilfs_fill_super(struct super_block *sb, struct fs_context *fc)
 
 	/* Copy in parsed mount options */
 	nilfs->ns_mount_opt = ctx->ns_mount_opt;
+	if (vfs_default_discard(fc, sb))
+		nilfs_set_opt(nilfs, DISCARD);
 
 	sb->s_op = &nilfs_sops;
 	sb->s_export_op = &nilfs_export_ops;

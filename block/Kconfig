@@ -94,6 +94,17 @@ config BLK_DEV_WRITE_MOUNTED
 	storage stack. If in doubt, say Y. The configuration can be overridden
 	with the bdev_allow_write_mounted boot option.
 
+config BLK_DEV_DISCARD_DEFAULT
+	bool "Enable online discard by default"
+	help
+	  Default to online discard when a filesystem and its block device
+	  support it. Also default to discard pass-through in dm-crypt and
+	  dm-inlinecrypt. Use nodiscard on a mount or no_discards in a crypt
+	  target to override the default.
+
+	  Discard on an encrypted device can expose which regions of the
+	  underlying device are in use.
+
 config BLK_DEV_ZONED
 	bool "Zoned block device support"
 	help

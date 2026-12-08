@@ -80,13 +80,17 @@ Parameters::
 
 allow_discards
     Block discard requests (a.k.a. TRIM) are passed through the inlinecrypt
-    device. The default is to ignore discard requests.
+    device. ``CONFIG_BLK_DEV_DISCARD_DEFAULT`` makes pass-through the default.
 
     WARNING: Assess the specific security risks carefully before enabling this
     option.  For example, allowing discards on encrypted devices may lead to
     the leak of information about the ciphertext device (filesystem type,
     used space etc.) if the discarded blocks can be located easily on the
     device later.
+
+no_discards
+    Ignore block discard requests. Use this option to override discard
+    pass-through on a particular target.
 
 sector_size:<bytes>
     Use <bytes> as the encryption unit instead of 512 bytes sectors.

@@ -275,6 +275,8 @@ static int inlinecrypt_ctr_optional(struct dm_target *ti,
 			}
 		} else if (!strcmp(opt_string, "allow_discards")) {
 			ti->num_discard_bios = 1;
+		} else if (!strcmp(opt_string, "no_discards")) {
+			ti->num_discard_bios = 0;
 		} else if (sscanf(opt_string, "sector_size:%u%c",
 				  &ctx->sector_size, &dummy) == 1) {
 			if (ctx->sector_size < SECTOR_SIZE ||
@@ -384,6 +386,7 @@ static int inlinecrypt_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 	/* optional arguments */
 	ctx->sector_size = SECTOR_SIZE;
 	ctx->key_type = BLK_CRYPTO_KEY_TYPE_RAW;
+	ti->num_discard_bios = IS_ENABLED(CONFIG_BLK_DEV_DISCARD_DEFAULT);
 	if (argc > 5) {
 		err = inlinecrypt_ctr_optional(ti, argc - 5, &argv[5]);
 		if (err)
@@ -526,13 +529,16 @@ static void inlinecrypt_status(struct dm_target *ti, status_type_t type,
 		       ctx->key.size, ctx->key.bytes,
 		       ctx->key_type, ctx->iv_offset,
 		       ctx->dev->name, ctx->start);
-		num_feature_args += !!ti->num_discard_bios;
+		num_feature_args += ti->num_discard_bios ||
+				    IS_ENABLED(CONFIG_BLK_DEV_DISCARD_DEFAULT);
 		if (ctx->sector_size != SECTOR_SIZE)
 			num_feature_args += 2;
 		if (num_feature_args != 0) {
 			DMEMIT(" %d", num_feature_args);
 			if (ti->num_discard_bios)
 				DMEMIT(" allow_discards");
+			else if (IS_ENABLED(CONFIG_BLK_DEV_DISCARD_DEFAULT))
+				DMEMIT(" no_discards");
 			if (ctx->sector_size != SECTOR_SIZE) {
 				DMEMIT(" sector_size:%u", ctx->sector_size);
 				DMEMIT(" iv_large_sectors");
