@@ -5403,6 +5403,8 @@ static int __ext4_fill_super(struct fs_context *fc, struct super_block *sb)
 		goto failed_mount;
 
 	ext4_set_def_opts(sb, es);
+	if (vfs_default_discard(fc, sb))
+		set_opt(sb, DISCARD);
 
 	sbi->s_resuid = make_kuid(&init_user_ns, ext4_get_resuid(es));
 	sbi->s_resgid = make_kgid(&init_user_ns, ext4_get_resgid(es));

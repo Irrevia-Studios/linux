@@ -1126,6 +1126,8 @@ static int gfs2_fill_super(struct super_block *sb, struct fs_context *fc)
 		return -ENOMEM;
 	}
 	sdp->sd_args = *args;
+	if (vfs_default_discard(fc, sb))
+		sdp->sd_args.ar_discard = true;
 
 	if (sdp->sd_args.ar_spectator) {
                 sb->s_flags |= SB_RDONLY;

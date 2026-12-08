@@ -291,7 +291,7 @@ static const struct fs_parameter_spec ntfs_fs_parameters[] = {
 	fsparam_u32oct("dmask",		Opt_dmask),
 	fsparam_u32oct("fmask",		Opt_fmask),
 	fsparam_flag("sys_immutable",	Opt_immutable),
-	fsparam_flag("discard",		Opt_discard),
+	fsparam_flag_no("discard",	Opt_discard),
 	fsparam_flag("force",		Opt_force),
 	fsparam_flag("sparse",		Opt_sparse),
 	fsparam_flag("nohidden",	Opt_nohidden),
@@ -378,7 +378,7 @@ static int ntfs_fs_parse_param(struct fs_context *fc,
 		opts->sys_immutable = 1;
 		break;
 	case Opt_discard:
-		opts->discard = 1;
+		opts->discard = !result.negated;
 		break;
 	case Opt_force:
 		opts->force = 1;
@@ -1342,6 +1342,8 @@ static int ntfs_fill_super(struct super_block *sb, struct fs_context *fc)
 	}
 
 	if (bdev_max_discard_sectors(bdev) && bdev_discard_granularity(bdev)) {
+		if (vfs_default_discard(fc, sb))
+			options->discard = 1;
 		sbi->discard_granularity = bdev_discard_granularity(bdev);
 		sbi->discard_granularity_mask_inv =
 			~(u64)(sbi->discard_granularity - 1);

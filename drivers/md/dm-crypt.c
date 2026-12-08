@@ -3107,6 +3107,8 @@ static int crypt_ctr_optional(struct dm_target *ti, unsigned int argc, char **ar
 
 		if (!strcasecmp(opt_string, "allow_discards"))
 			ti->num_discard_bios = 1;
+		else if (!strcasecmp(opt_string, "no_discards"))
+			ti->num_discard_bios = 0;
 
 		else if (!strcasecmp(opt_string, "same_cpu_crypt"))
 			set_bit(DM_CRYPT_SAME_CPU, &cc->flags);
@@ -3225,6 +3227,7 @@ static int crypt_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 	cc->sector_shift = 0;
 
 	ti->private = cc;
+	ti->num_discard_bios = IS_ENABLED(CONFIG_BLK_DEV_DISCARD_DEFAULT);
 
 	spin_lock(&dm_crypt_clients_lock);
 	dm_crypt_clients_n++;
@@ -3542,7 +3545,8 @@ static void crypt_status(struct dm_target *ti, status_type_t type,
 		DMEMIT(" %llu %s %llu", (unsigned long long)cc->iv_offset,
 				cc->dev->name, (unsigned long long)cc->start);
 
-		num_feature_args += !!ti->num_discard_bios;
+		num_feature_args += ti->num_discard_bios ||
+				    IS_ENABLED(CONFIG_BLK_DEV_DISCARD_DEFAULT);
 		num_feature_args += test_bit(DM_CRYPT_SAME_CPU, &cc->flags);
 		num_feature_args += test_bit(DM_CRYPT_HIGH_PRIORITY, &cc->flags);
 		num_feature_args += test_bit(DM_CRYPT_NO_OFFLOAD, &cc->flags);
@@ -3556,6 +3560,8 @@ static void crypt_status(struct dm_target *ti, status_type_t type,
 			DMEMIT(" %d", num_feature_args);
 			if (ti->num_discard_bios)
 				DMEMIT(" allow_discards");
+			else if (IS_ENABLED(CONFIG_BLK_DEV_DISCARD_DEFAULT))
+				DMEMIT(" no_discards");
 			if (test_bit(DM_CRYPT_SAME_CPU, &cc->flags))
 				DMEMIT(" same_cpu_crypt");
 			if (test_bit(DM_CRYPT_HIGH_PRIORITY, &cc->flags))

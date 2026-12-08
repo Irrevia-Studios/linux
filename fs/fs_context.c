@@ -132,6 +132,9 @@ int vfs_parse_fs_param(struct fs_context *fc, struct fs_parameter *param)
 
 	if (fc->ops->parse_param) {
 		ret = fc->ops->parse_param(fc, param);
+		if (IS_ENABLED(CONFIG_BLK_DEV_DISCARD_DEFAULT) && !ret &&
+		    (!strcmp(param->key, "discard") || !strcmp(param->key, "nodiscard")))
+			fc->discard_specified = true;
 		if (ret != -ENOPARAM)
 			return ret;
 	}

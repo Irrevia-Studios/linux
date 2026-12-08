@@ -203,6 +203,8 @@ static void jfs_put_super(struct super_block *sb)
 	kfree(sbi);
 }
 
+#define JFS_DEFAULT_MINBLKS_TRIM 64
+
 enum {
 	Opt_integrity, Opt_nointegrity, Opt_iocharset, Opt_resize,
 	Opt_resize_nosize, Opt_errors, Opt_ignore, Opt_err, Opt_quota,
@@ -338,7 +340,7 @@ static int jfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
 		 * trimming :O
 		 * -> user has more control over the online trimming
 		 */
-		ctx->minblks_trim = 64;
+		ctx->minblks_trim = JFS_DEFAULT_MINBLKS_TRIM;
 		ctx->flag |= JFS_DISCARD;
 		break;
 
@@ -470,6 +472,10 @@ static int jfs_fill_super(struct super_block *sb, struct fs_context *fc)
 	}
 	ctx->nls_map = NULL;
 
+	if (vfs_default_discard(fc, sb)) {
+		sbi->flag |= JFS_DISCARD;
+		ctx->minblks_trim = JFS_DEFAULT_MINBLKS_TRIM;
+	}
 	if (sbi->flag & JFS_DISCARD) {
 		if (!bdev_max_discard_sectors(sb->s_bdev)) {
 			pr_err("JFS: discard option not supported on device\n");

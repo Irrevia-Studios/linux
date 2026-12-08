@@ -114,7 +114,7 @@ static const struct fs_parameter_spec ntfs_parameters[] = {
 	fsparam_flag("hide_dot_files",		Opt_hide_dot_files),
 	fsparam_flag("windows_names",		Opt_check_windows_names),
 	fsparam_flag("acl",			Opt_acl),
-	fsparam_flag("discard",			Opt_discard),
+	fsparam_flag_no("discard",		Opt_discard),
 	fsparam_flag("sparse",			Opt_sparse),
 	fsparam_flag("nocase",			Opt_nocase),
 	fsparam_enum("native_symlink",		Opt_native_symlink, ntfs_native_symlink_enums),
@@ -2639,6 +2639,8 @@ static int ntfs_fill_super(struct super_block *sb, struct fs_context *fc)
 	if (NVolDisableSparse(vol))
 		vol->preallocated_size = 0;
 
+	if (vfs_default_discard(fc, sb))
+		NVolSetDiscard(vol);
 	if (NVolDiscard(vol) && !bdev_max_discard_sectors(sb->s_bdev)) {
 		ntfs_warning(
 			sb,

@@ -1944,6 +1944,8 @@ xfs_fs_fill_super(
 			goto out_filestream_unmount;
 	}
 
+	if (vfs_default_discard(fc, sb))
+		mp->m_features |= XFS_FEAT_DISCARD;
 	if (xfs_has_discard(mp) && !bdev_max_discard_sectors(sb->s_bdev)) {
 		xfs_warn(mp,
 	"mounting with \"discard\" option, but the device does not support discard");

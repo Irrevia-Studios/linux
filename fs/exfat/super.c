@@ -671,6 +671,8 @@ static int exfat_fill_super(struct super_block *sb, struct fs_context *fc)
 	if (opts->allow_utime == (unsigned short)-1)
 		opts->allow_utime = ~opts->fs_dmask & 0022;
 
+	if (vfs_default_discard(fc, sb))
+		opts->discard = 1;
 	if (opts->discard && !bdev_max_discard_sectors(sb->s_bdev)) {
 		exfat_warn(sb, "mounting with \"discard\" option, but the device does not support discard");
 		opts->discard = 0;

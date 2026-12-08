@@ -1144,7 +1144,7 @@ const struct fs_parameter_spec fat_param_spec[] = {
 	fsparam_enum	("tz",		Opt_tz, fat_param_tz),
 	fsparam_s32	("time_offset",	Opt_time_offset),
 	fsparam_enum	("errors",	Opt_errors, fat_param_errors),
-	fsparam_flag	("discard",	Opt_discard),
+	fsparam_flag_no("discard",	Opt_discard),
 	fsparam_flag	("nfs",		Opt_nfs),
 	fsparam_enum	("nfs",		Opt_nfs_enum, fat_param_nfs),
 	fsparam_flag	("dos1xfloppy",	Opt_dos1xfloppy),
@@ -1333,7 +1333,7 @@ int fat_parse_param(struct fs_context *fc, struct fs_parameter *param,
 		opts->rodir = 1;
 		break;
 	case Opt_discard:
-		opts->discard = 1;
+		opts->discard = !result.negated;
 		break;
 
 	/* obsolete mount options */
@@ -1626,6 +1626,8 @@ int fat_fill_super(struct super_block *sb, struct fs_context *fc,
 
 	/* Apply parsed options to sbi (structure copy) */
 	sbi->options = *opts;
+	if (vfs_default_discard(fc, sb))
+		sbi->options.discard = 1;
 	/* Transfer ownership of iocharset to sbi->options */
 	opts->iocharset = NULL;
 

@@ -1807,6 +1807,17 @@ int setup_bdev_super(struct super_block *sb, int sb_flags,
 }
 EXPORT_SYMBOL_GPL(setup_bdev_super);
 
+bool vfs_default_discard(const struct fs_context *fc, const struct super_block *sb)
+{
+	struct block_device *bdev = sb->s_bdev;
+
+	return IS_ENABLED(CONFIG_BLK_DEV_DISCARD_DEFAULT) &&
+	       fc->purpose != FS_CONTEXT_FOR_RECONFIGURE &&
+	       !fc->discard_specified && bdev && !bdev_read_only(bdev) &&
+	       bdev_max_discard_sectors(bdev);
+}
+EXPORT_SYMBOL_GPL(vfs_default_discard);
+
 /**
  * get_tree_bdev_flags - Get a superblock based on a single block device
  * @fc: The filesystem context holding the parameters
