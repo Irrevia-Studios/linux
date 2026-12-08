@@ -504,6 +504,8 @@ int bdev_resize_partition(struct gendisk *disk, int partno, sector_t start,
 		goto out_unlock;
 
 	ret = -EBUSY;
+	if (part->bd_write_locks)
+		goto out_unlock;
 	if (partition_overlaps(disk, start, length, partno))
 		goto out_unlock;
 

@@ -179,6 +179,21 @@ try_verify_in_tasklet
     <none>,<rt>,<be>,<idle>
     4096,4096,4096,4096
 
+lock_backing_devices
+    Hold the data and hash devices, and the parity device when using FEC,
+    against writable opens for the lifetime of the target. The table must
+    contain only this target. An active table with this option cannot be
+    replaced.
+
+    The lock covers the whole-disk device and partitions that overlap a
+    protected partition. Disjoint partitions remain writable. Table loading
+    fails when an overlapping writable file or another exclusive holder
+    exists. While the table is active, an overlapping exclusive claim is
+    refused even for a read-only open. This covers filesystems that can
+    remount read-write through an existing holder. Currently virtio-blk
+    supports the lock. Stacked devices such as dm-linear and loop fail the
+    driver check.
+
 Theory of operation
 ===================
 

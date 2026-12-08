@@ -178,6 +178,7 @@ struct gendisk {
 
 	struct mutex open_mutex;	/* open/close mutex */
 	unsigned open_partitions;	/* number of open partitions */
+	unsigned int write_locked_bdevs;
 
 	struct backing_dev_info	*bdi;
 	struct kobject queue_kobj;	/* the queue/ directory */
@@ -1601,6 +1602,8 @@ struct block_device_operations {
 				   struct dma_buf_io_ctx *);
 	struct module *owner;
 	const struct pr_ops *pr_ops;
+	/* User writes to this disk require a writable block device file. */
+	bool supports_write_lock;
 
 	/*
 	 * Special callback for probing GPT entry at a given sector.
@@ -1706,6 +1709,8 @@ void bd_abort_claiming(struct block_device *bdev, void *holder);
 struct block_device *I_BDEV(struct inode *inode);
 struct block_device *file_bdev(struct file *bdev_file);
 bool disk_live(struct gendisk *disk);
+int bdev_lock_writes(struct block_device *bdev);
+void bdev_unlock_writes(struct block_device *bdev);
 unsigned int block_size(struct block_device *bdev);
 
 #ifdef CONFIG_BLOCK

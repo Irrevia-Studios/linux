@@ -473,6 +473,8 @@ void verity_fec_dtr(struct dm_verity *v)
 	if (!IS_ERR_OR_NULL(f->bufio))
 		dm_bufio_client_destroy(f->bufio);
 
+	if (v->backing_locked)
+		bdev_unlock_writes(f->dev->bdev);
 	if (f->dev)
 		dm_put_device(v->ti, f->dev);
 out:

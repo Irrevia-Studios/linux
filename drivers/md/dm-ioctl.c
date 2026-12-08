@@ -1636,6 +1636,11 @@ static int table_load(struct file *filp, struct dm_ioctl *param, size_t param_si
 	if (!md)
 		return -ENXIO;
 
+	if (dm_has_locked_table(md)) {
+		r = -EPERM;
+		goto err;
+	}
+
 	r = dm_table_create(&t, get_mode(param), param->target_count, md);
 	if (r)
 		goto err;

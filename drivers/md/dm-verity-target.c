@@ -45,8 +45,9 @@
 #define DM_VERITY_OPT_IGN_ZEROES	"ignore_zero_blocks"
 #define DM_VERITY_OPT_AT_MOST_ONCE	"check_at_most_once"
 #define DM_VERITY_OPT_TASKLET_VERIFY	"try_verify_in_tasklet"
+#define DM_VERITY_OPT_LOCK_BACKING	"lock_backing_devices"
 
-#define DM_VERITY_OPTS_MAX		(5 + DM_VERITY_OPTS_FEC + \
+#define DM_VERITY_OPTS_MAX		(6 + DM_VERITY_OPTS_FEC + \
 					 DM_VERITY_ROOT_HASH_VERIFICATION_OPTS)
 
 static unsigned int dm_verity_prefetch_cluster = DM_VERITY_DEFAULT_PREFETCH_SIZE;
@@ -887,6 +888,8 @@ static void verity_status(struct dm_target *ti, status_type_t type,
 			args++;
 		if (v->use_bh_wq)
 			args++;
+		if (v->backing_locked)
+			args++;
 		if (v->signature_key_desc)
 			args += DM_VERITY_ROOT_HASH_VERIFICATION_OPTS;
 		if (!args)
@@ -927,6 +930,8 @@ static void verity_status(struct dm_target *ti, status_type_t type,
 			DMEMIT(" " DM_VERITY_OPT_AT_MOST_ONCE);
 		if (v->use_bh_wq)
 			DMEMIT(" " DM_VERITY_OPT_TASKLET_VERIFY);
+		if (v->backing_locked)
+			DMEMIT(" " DM_VERITY_OPT_LOCK_BACKING);
 		sz = verity_fec_status_table(v, sz, result, maxlen);
 		if (v->signature_key_desc)
 			DMEMIT(" " DM_VERITY_ROOT_HASH_VERIFICATION_OPT_SIG_KEY
@@ -1087,13 +1092,18 @@ static void verity_dtr(struct dm_target *ti)
 
 	kfree(v->alg_name);
 
+	verity_fec_dtr(v);
+
+	if (v->backing_locked) {
+		bdev_unlock_writes(v->hash_dev->bdev);
+		bdev_unlock_writes(v->data_dev->bdev);
+	}
+
 	if (v->hash_dev)
 		dm_put_device(ti, v->hash_dev);
 
 	if (v->data_dev)
 		dm_put_device(ti, v->data_dev);
-
-	verity_fec_dtr(v);
 
 	kfree(v->signature_key_desc);
 
@@ -1103,6 +1113,34 @@ static void verity_dtr(struct dm_target *ti)
 	kfree(v);
 
 	dm_audit_log_dtr(DM_MSG_PREFIX, ti, 1);
+}
+
+static int verity_lock_backing_devices(struct dm_verity *v)
+{
+	int r;
+
+	r = bdev_lock_writes(v->data_dev->bdev);
+	if (r)
+		return r;
+	r = bdev_lock_writes(v->hash_dev->bdev);
+	if (r)
+		goto unlock_data;
+
+	if (verity_fec_is_enabled(v)) {
+		r = bdev_lock_writes(v->fec->dev->bdev);
+		if (r)
+			goto unlock_hash;
+	}
+
+	v->backing_locked = true;
+	v->ti->table->locked = true;
+	return 0;
+
+unlock_hash:
+	bdev_unlock_writes(v->hash_dev->bdev);
+unlock_data:
+	bdev_unlock_writes(v->data_dev->bdev);
+	return r;
 }
 
 static int verity_alloc_most_once(struct dm_verity *v)
@@ -1270,6 +1308,11 @@ static int verity_parse_opt_args(struct dm_arg_set *as, struct dm_verity *v,
 				continue;
 			v->use_bh_wq = true;
 			static_branch_inc(&use_bh_wq_enabled);
+			continue;
+
+		} else if (!strcasecmp(arg_name, DM_VERITY_OPT_LOCK_BACKING)) {
+			if (!only_modifier_opts)
+				v->lock_backing_devices = true;
 			continue;
 
 		} else if (verity_is_fec_opt_arg(arg_name)) {
@@ -1661,6 +1704,14 @@ static int verity_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 	r = verity_fec_ctr(v);
 	if (r)
 		goto bad;
+
+	if (v->lock_backing_devices) {
+		r = verity_lock_backing_devices(v);
+		if (r) {
+			ti->error = "Cannot lock verity backing devices against writes";
+			goto bad;
+		}
+	}
 
 	ti->per_io_data_size = roundup(ti->per_io_data_size,
 				       __alignof__(struct dm_verity_io));
