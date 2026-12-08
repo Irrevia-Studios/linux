@@ -347,7 +347,8 @@ static int __ptrace_may_access(struct task_struct *task, unsigned int mode)
 	    uid_eq(caller_uid, tcred->uid)  &&
 	    gid_eq(caller_gid, tcred->egid) &&
 	    gid_eq(caller_gid, tcred->sgid) &&
-	    gid_eq(caller_gid, tcred->gid))
+	    gid_eq(caller_gid, tcred->gid) &&
+	    !cred_check_host_uid(cred, caller_uid))
 		goto ok;
 	if (ptrace_has_cap(tcred->user_ns, mode))
 		goto ok;

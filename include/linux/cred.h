@@ -21,6 +21,7 @@ struct cred;
 struct inode;
 
 extern struct task_struct init_task;
+extern struct cred init_cred;
 
 /*
  * COW Supplementary groups list
@@ -154,7 +155,7 @@ extern void __put_cred(struct cred *);
 extern void exit_creds(struct task_struct *);
 extern int copy_creds(struct task_struct *, u64);
 extern const struct cred *get_task_cred(struct task_struct *);
-extern struct cred *cred_alloc_blank(void);
+extern struct cred *cred_alloc_blank(bool protected);
 extern struct cred *prepare_creds(void);
 extern struct cred *prepare_exec_creds(void);
 extern int commit_creds(struct cred *);
@@ -171,6 +172,43 @@ extern int cred_fscmp(const struct cred *, const struct cred *);
 extern void __init cred_init(void);
 extern int set_cred_ucounts(struct cred *);
 
+#ifdef CONFIG_SECURITY_CRED_SLABS
+bool cred_needs_protected_cache(const struct cred *cred);
+bool cred_has_protected_cache(const struct cred *cred);
+int cred_prepare_publish(struct cred **cred);
+int cred_check_published(const struct cred *cred);
+int cred_check_host_caps(const struct cred *cred, kernel_cap_t caps);
+int cred_check_host_uid(const struct cred *cred, kuid_t uid);
+void cred_require_publishable(const struct cred *cred);
+#else
+static inline bool cred_needs_protected_cache(const struct cred *cred)
+{
+	return false;
+}
+
+static inline int cred_prepare_publish(struct cred **cred)
+{
+	return 0;
+}
+
+static inline int cred_check_published(const struct cred *cred)
+{
+	return 0;
+}
+
+static inline int cred_check_host_caps(const struct cred *cred, kernel_cap_t caps)
+{
+	return 0;
+}
+
+static inline int cred_check_host_uid(const struct cred *cred, kuid_t uid)
+{
+	return 0;
+}
+
+static inline void cred_require_publishable(const struct cred *cred) { }
+#endif
+
 static inline bool cap_ambient_invariant_ok(const struct cred *cred)
 {
 	return cap_issubset(cred->cap_ambient,
@@ -182,6 +220,7 @@ static inline const struct cred *override_creds(const struct cred *override_cred
 {
 	const struct cred *old = current->cred;
 
+	cred_require_publishable(override_cred);
 	current->cred = override_cred;
 	return old;
 }
@@ -303,6 +342,16 @@ DEFINE_FREE(put_cred, struct cred *, if (!IS_ERR_OR_NULL(_T)) put_cred(_T))
  * Nobody else can modify it.
  */
 #define current_cred() (current->cred)
+
+static inline int cred_check_current_fsuid(void)
+{
+	if (IS_ENABLED(CONFIG_SECURITY_CRED_SLABS)) {
+		const struct cred *cred = current_cred();
+
+		return cred_check_host_uid(cred, cred->fsuid);
+	}
+	return 0;
+}
 
 /**
  * current_real_cred - Access the current task's objective credentials

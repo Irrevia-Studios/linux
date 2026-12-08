@@ -1303,6 +1303,9 @@ void vfs_coredump(const kernel_siginfo_t *siginfo)
 	if (coredump_force_suid_safe(&cprm))
 		cred->fsuid = GLOBAL_ROOT_UID;
 
+	if (cred_prepare_publish(&cred))
+		return;
+
 	if (coredump_wait(siginfo->si_signo, &core_state) < 0)
 		return;
 

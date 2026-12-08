@@ -162,6 +162,14 @@ extern bool lookup_user_key_possessed(const struct key *key,
 				      const struct key_match_data *match_data);
 
 extern long join_session_keyring(const char *name);
+
+struct key_session_change {
+	struct callback_head work;
+	struct cred *ordinary;
+	struct cred *protected;
+};
+
+void key_session_change_free(struct key_session_change *change);
 extern void key_change_session_keyring(struct callback_head *twork);
 
 extern struct work_struct key_gc_work;

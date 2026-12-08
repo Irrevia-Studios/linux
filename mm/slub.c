@@ -6865,6 +6865,36 @@ static __always_inline bool slab_object_is_start(struct kmem_cache *s,
 			s->size;
 }
 
+/**
+ * kmem_cache_is_live_object - validate the start of a live slab object
+ * @s: expected owning cache
+ * @object: object address to validate
+ *
+ * Requires SLAB_CANARIES. The caller must stabilize the object's lifetime;
+ * this check cannot retain the allocation or distinguish a reused slot.
+ */
+bool kmem_cache_is_live_object(struct kmem_cache *s, const void *object)
+{
+	struct slab *slab;
+	unsigned long *slot;
+
+	if (!IS_ENABLED(CONFIG_SLAB_CANARIES))
+		return false;
+	object = kasan_reset_tag(object);
+	if (unlikely(is_kfence_address(object)))
+		return kfence_is_live_object(s, object);
+	if (!virt_addr_valid(object))
+		return false;
+
+	slab = virt_to_slab(object);
+	if (!slab || READ_ONCE(slab->slab_cache) != s ||
+	    !slab_object_is_start(s, slab, object))
+		return false;
+
+	slot = slab_canary_slot(s, object);
+	return slot && READ_ONCE(*slot) == slab_canary_value(object, true);
+}
+
 static noinline void report_free_bad_object(struct kmem_cache *s, void *object)
 {
 	if (kasan_slab_pre_free(s, object, false))

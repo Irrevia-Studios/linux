@@ -186,6 +186,10 @@ static int init_file(struct file *f, int flags, const struct cred *cred)
 {
 	int error;
 
+	error = cred_check_published(cred);
+	if (unlikely(error))
+		return error;
+
 	f->f_cred = get_cred(cred);
 	error = security_file_alloc(f);
 	if (unlikely(error)) {

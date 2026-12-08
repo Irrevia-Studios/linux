@@ -466,6 +466,8 @@ static int acl_permission_check(const struct mnt_idmap *idmap,
 	/* Are we the owner? If so, ACL's don't matter */
 	vfsuid = i_uid_into_vfsuid(idmap, inode);
 	if (likely(vfsuid_eq_kuid(vfsuid, current_fsuid()))) {
+		if (cred_check_current_fsuid())
+			return -EPERM;
 		mask &= 7;
 		mode >>= 6;
 		return (mask & ~mode) ? -EACCES : 0;
@@ -1298,7 +1300,7 @@ static inline int may_follow_link(struct nameidata *nd, const struct inode *inod
 	vfsuid = i_uid_into_vfsuid(idmap, inode);
 	/* Allowed if owner and follower match. */
 	if (vfsuid_eq_kuid(vfsuid, current_fsuid()))
-		return 0;
+		return cred_check_current_fsuid();
 
 	/* Allowed if parent directory not sticky and world-writable. */
 	if ((nd->dir_mode & (S_ISVTX|S_IWOTH)) != (S_ISVTX|S_IWOTH))
@@ -1443,7 +1445,7 @@ static int may_create_in_sticky(const struct mnt_idmap *idmap, struct nameidata 
 		return 0;
 
 	if (vfsuid_eq_kuid(i_vfsuid, current_fsuid()))
-		return 0;
+		return cred_check_current_fsuid();
 
 	if (likely(dir_mode & 0002)) {
 		audit_log_path_denied(AUDIT_ANOM_CREAT, "sticky_create");
@@ -3668,10 +3670,9 @@ int __check_sticky(const struct mnt_idmap *idmap, struct inode *dir,
 {
 	kuid_t fsuid = current_fsuid();
 
-	if (vfsuid_eq_kuid(i_uid_into_vfsuid(idmap, inode), fsuid))
-		return 0;
-	if (vfsuid_eq_kuid(i_uid_into_vfsuid(idmap, dir), fsuid))
-		return 0;
+	if (vfsuid_eq_kuid(i_uid_into_vfsuid(idmap, inode), fsuid) ||
+	    vfsuid_eq_kuid(i_uid_into_vfsuid(idmap, dir), fsuid))
+		return cred_check_current_fsuid() != 0;
 	return !capable_wrt_inode_uidgid(idmap, inode, CAP_FOWNER);
 }
 EXPORT_SYMBOL(__check_sticky);

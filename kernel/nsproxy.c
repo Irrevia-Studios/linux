@@ -603,6 +603,12 @@ SYSCALL_DEFINE2(setns, int, fd, int, flags)
 		err = validate_ns(&nsset, ns);
 	else
 		err = validate_nsset(&nsset, pidfd_pid(fd_file(f)));
+	if (!err && (flags & CLONE_NEWUSER)) {
+		struct cred *cred = nsset_cred(&nsset);
+
+		err = cred_prepare_publish(&cred);
+		nsset.cred = cred;
+	}
 	if (!err) {
 		commit_nsset(&nsset);
 		perf_event_namespaces(current);

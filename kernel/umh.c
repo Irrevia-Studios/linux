@@ -201,6 +201,12 @@ static int call_usermodehelper_exec_async(void *data)
 		}
 	}
 
+	retval = cred_prepare_publish(&new);
+	if (retval) {
+		abort_creds(new);
+		goto out;
+	}
+
 	if (IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC)) {
 		new->securebits |= SECBIT_EXEC_RESTRICT_FILE |
 				   SECBIT_EXEC_RESTRICT_FILE_LOCKED |

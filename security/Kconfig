@@ -120,6 +120,16 @@ config SECURITY_LSM_ENFORCING_ONLY
 	  LoadPin requires in-kernel decompression when module compression
 	  is enabled.
 
+config SECURITY_CRED_SLABS
+	bool "Separate credentials carrying protected host authority"
+	depends on MULTIUSER && SLAB_CANARIES
+	help
+	  Use separate non-merging slab caches for ordinary credentials and
+	  credentials holding host UID 0 or selected host capabilities.
+	  Check the owning cache and live allocation before publishing a
+	  credential. Capabilities confined to a non-initial user namespace
+	  do not by themselves require the protected cache.
+
 config HAS_SECURITY_AUDIT
 	def_bool y
 	depends on AUDIT
