@@ -2882,9 +2882,19 @@ static void dm_queue_flush(struct mapped_device *md)
 	queue_work(md->wq, &md->work);
 }
 
-/*
- * Swap in a new table, returning the old one for the caller to destroy.
- */
+bool dm_has_locked_table(struct mapped_device *md)
+{
+	struct dm_table *table;
+	bool locked;
+	int srcu_idx;
+
+	table = dm_get_live_table(md, &srcu_idx);
+	locked = table && table->locked;
+	dm_put_live_table(md, srcu_idx);
+	return locked;
+}
+
+/* Swap in a new table, returning the old one for the caller to destroy. */
 struct dm_table *dm_swap_table(struct mapped_device *md, struct dm_table *table)
 {
 	struct dm_table *live_map = NULL, *map = ERR_PTR(-EINVAL);
@@ -2893,6 +2903,11 @@ struct dm_table *dm_swap_table(struct mapped_device *md, struct dm_table *table)
 	int r;
 
 	mutex_lock(&md->suspend_lock);
+
+	if (dm_has_locked_table(md)) {
+		map = ERR_PTR(-EPERM);
+		goto out;
+	}
 
 	/* device must be suspended */
 	if (!dm_suspended_md(md))

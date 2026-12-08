@@ -65,6 +65,8 @@ struct dm_verity {
 	bool use_bh_wq:1;	/* try to verify in BH wq before normal work-queue */
 	bool use_sha256_lib:1;	/* use SHA-256 library instead of generic crypto API */
 	bool use_sha256_finup_2x:1; /* use interleaved hashing optimization */
+	bool lock_backing_devices:1;
+	bool backing_locked:1;
 	unsigned int digest_size;	/* digest size for the current hash algorithm */
 	enum verity_mode mode;	/* mode for handling verification errors */
 	enum verity_mode error_mode;/* mode for handling I/O errors */

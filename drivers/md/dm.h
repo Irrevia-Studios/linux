@@ -93,6 +93,7 @@ bool dm_table_supports_size_change(struct dm_table *t, sector_t old_size,
 				   sector_t new_size);
 
 void dm_lock_md_type(struct mapped_device *md);
+bool dm_has_locked_table(struct mapped_device *md);
 void dm_unlock_md_type(struct mapped_device *md);
 enum dm_queue_mode dm_get_md_type(struct mapped_device *md);
 struct target_type *dm_get_immutable_target_type(struct mapped_device *md);

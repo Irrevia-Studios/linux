@@ -71,6 +71,8 @@ struct block_device {
 
 	struct partition_meta_info *bd_meta_info;
 	int			bd_writers;
+	unsigned int		bd_write_openers;
+	unsigned int		bd_write_locks;
 #ifdef CONFIG_SECURITY
 	void			*bd_security;
 #endif

@@ -884,6 +884,7 @@ static const struct block_device_operations virtblk_fops = {
 	.owner  	= THIS_MODULE,
 	.getgeo		= virtblk_getgeo,
 	.free_disk	= virtblk_free_disk,
+	.supports_write_lock = true,
 	.report_zones	= virtblk_report_zones,
 };
 

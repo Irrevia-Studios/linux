@@ -905,8 +905,126 @@ static void bdev_unblock_writes(struct block_device *bdev)
 	bdev->bd_writers++;
 }
 
+static bool bdev_ranges_overlap(struct block_device *a, struct block_device *b)
+{
+	if (!bdev_is_partition(a) || !bdev_is_partition(b))
+		return true;
+	if (a->bd_start_sect <= b->bd_start_sect)
+		return b->bd_start_sect - a->bd_start_sect < bdev_nr_sectors(a);
+	return a->bd_start_sect - b->bd_start_sect < bdev_nr_sectors(b);
+}
+
+static bool bdev_write_range_locked(struct block_device *bdev)
+{
+	struct gendisk *disk = bdev->bd_disk;
+	struct block_device *alias;
+	unsigned long index;
+
+	if (!disk->write_locked_bdevs)
+		return false;
+	xa_for_each(&disk->part_tbl, index, alias) {
+		if (alias->bd_write_locks && bdev_ranges_overlap(bdev, alias))
+			return true;
+	}
+	return false;
+}
+
+static int bdev_check_write_lock(struct block_device *bdev)
+{
+	struct gendisk *disk = bdev->bd_disk;
+	struct block_device *alias;
+	unsigned long index;
+	int holders = bdev_is_partition(bdev) ? 1 : 2;
+
+	lockdep_assert_held(&disk->open_mutex);
+	guard(mutex)(&bdev_lock);
+	if (!bdev->bd_holder || bdev->bd_holder == bd_may_claim)
+		return -EINVAL;
+	if (bdev->bd_holders != holders)
+		return -EBUSY;
+
+	xa_for_each(&disk->part_tbl, index, alias) {
+		if (!bdev_ranges_overlap(bdev, alias))
+			continue;
+		if (alias->bd_write_openers)
+			return -EBUSY;
+		/* A filesystem holder may write after opening read-only. */
+		if (alias != bdev && alias->bd_holder &&
+		    alias->bd_holder != bd_may_claim)
+			return -EBUSY;
+	}
+	return 0;
+}
+
+/**
+ * bdev_lock_writes - exclude writable opens of a device and its aliases
+ * @bdev: device claimed and held open by the caller until bdev_unlock_writes()
+ *
+ * A driver's supports_write_lock flag attests that user writes go through
+ * writable block device files. Check existing file lifetimes, including
+ * files whose holder claims were yielded before their last reference. Keep
+ * the sole existing claim and exclude new claims over the protected range.
+ */
+int bdev_lock_writes(struct block_device *bdev)
+{
+	struct gendisk *disk = bdev->bd_disk;
+	struct block_device *alias;
+	unsigned long index;
+	int error;
+
+	if (!disk->fops->supports_write_lock)
+		return -EOPNOTSUPP;
+
+	guard(mutex)(&disk->open_mutex);
+	if (!disk_live(disk) || !bdev_nr_sectors(bdev))
+		return -ENXIO;
+	if (bdev->bd_write_locks) {
+		if (bdev->bd_write_locks == UINT_MAX)
+			return -EOVERFLOW;
+		bdev->bd_write_locks++;
+		return 0;
+	}
+
+	error = bdev_check_write_lock(bdev);
+	if (error)
+		return error;
+
+	/* Drain dirty block-cache pages left by already closed writers. */
+	xa_for_each(&disk->part_tbl, index, alias) {
+		if (!bdev_ranges_overlap(bdev, alias))
+			continue;
+		error = sync_blockdev(alias);
+		if (error)
+			return error;
+	}
+	/* Drain requests already accepted into a volatile device cache. */
+	error = blkdev_issue_flush(bdev);
+	if (error)
+		return error;
+
+	bdev->bd_write_locks = 1;
+	disk->write_locked_bdevs++;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(bdev_lock_writes);
+
+void bdev_unlock_writes(struct block_device *bdev)
+{
+	struct gendisk *disk = bdev->bd_disk;
+
+	guard(mutex)(&disk->open_mutex);
+	if (WARN_ON_ONCE(!bdev->bd_write_locks))
+		return;
+	if (!--bdev->bd_write_locks)
+		disk->write_locked_bdevs--;
+}
+EXPORT_SYMBOL_GPL(bdev_unlock_writes);
+
 static bool bdev_may_open(struct block_device *bdev, blk_mode_t mode)
 {
+	if ((mode & (BLK_OPEN_WRITE | BLK_OPEN_EXCL)) &&
+	    bdev_write_range_locked(bdev))
+		return false;
 	if (bdev_allow_write_mounted)
 		return true;
 	/* Writes blocked? */
@@ -1004,6 +1122,8 @@ int bdev_open(struct block_device *bdev, blk_mode_t mode, void *holder,
 	if (ret)
 		goto put_module;
 	bdev_claim_write_access(bdev, mode);
+	if (disk->fops->supports_write_lock && (mode & BLK_OPEN_WRITE))
+		bdev->bd_write_openers++;
 	if (holder) {
 		bd_finish_claiming(bdev, holder, hops);
 
@@ -1172,6 +1292,8 @@ void bdev_release(struct file *bdev_file)
 		sync_blockdev(bdev);
 
 	mutex_lock(&disk->open_mutex);
+	if (disk->fops->supports_write_lock && (bdev_file->f_mode & FMODE_WRITE))
+		bdev->bd_write_openers--;
 	bdev_yield_write_access(bdev_file);
 
 	if (holder)

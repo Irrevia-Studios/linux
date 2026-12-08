@@ -1522,6 +1522,11 @@ int dm_table_complete(struct dm_table *t)
 {
 	int r;
 
+	if (t->locked && t->num_targets != 1) {
+		DMERR("a locked table must have a single target");
+		return -EINVAL;
+	}
+
 	r = dm_table_determine_type(t);
 	if (r) {
 		DMERR("unable to determine table type");
