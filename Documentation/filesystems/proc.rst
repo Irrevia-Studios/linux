@@ -135,6 +135,11 @@ zero for VMA addresses. Cross-address-space ``PROCMAP_QUERY`` and
 ``map_files`` access fail with ``EACCES``. Access through a descriptor
 opened with addresses visible requires the same address space.
 
+With ``CONFIG_PROC_HIDE_PID_FLOOR`` enabled, proc mounts default to
+``hidepid=invisible``. Mount and remount requests may select
+``hidepid=invisible`` or ``hidepid=ptraceable``. Access exemptions follow
+the selected mode and its monitoring group rules.
+
 Note that an open file descriptor to /proc/<pid> or to any of its
 contained files or subdirectories does not prevent <pid> from being reused
 for some other process in the event that <pid> exits. Operations on

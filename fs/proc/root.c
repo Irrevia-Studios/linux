@@ -229,6 +229,10 @@ static int proc_apply_options(struct proc_fs_info *fs_info,
 {
 	struct proc_fs_context *ctx = fc->fs_private;
 
+	if (IS_ENABLED(CONFIG_PROC_HIDE_PID_FLOOR) &&
+	    (ctx->mask & (1 << Opt_hidepid)) && ctx->hidepid < HIDEPID_INVISIBLE)
+		return invalf(fc, "proc: hidepid must be invisible or ptraceable\n");
+
 	if ((ctx->mask & (1 << Opt_subset)) &&
 	    fc->purpose == FS_CONTEXT_FOR_RECONFIGURE &&
 	    ctx->pidonly != fs_info->pidonly)
@@ -261,6 +265,8 @@ static int proc_fill_super(struct super_block *s, struct fs_context *fc)
 
 	fs_info->pid_ns = get_pid_ns(ctx->pid_ns);
 	fs_info->mounter_cred = get_cred(fc->cred);
+	if (IS_ENABLED(CONFIG_PROC_HIDE_PID_FLOOR))
+		fs_info->hide_pid = HIDEPID_INVISIBLE;
 	ret = proc_apply_options(fs_info, fc, current_user_ns());
 	if (ret)
 		return ret;

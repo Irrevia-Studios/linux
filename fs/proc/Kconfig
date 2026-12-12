@@ -58,6 +58,15 @@ config PROC_MAPS_REDACT_CROSS_PROCESS
 	  access for such address spaces. A file that contains real VMA
 	  addresses can be read only from that address space.
 
+config PROC_HIDE_PID_FLOOR
+	bool "Require procfs to hide other users' process directories"
+	depends on PROC_FS
+	help
+	  Default to hidepid=invisible on new proc mounts and require
+	  hidepid=invisible or hidepid=ptraceable on mount and remount.
+	  The selected hidepid mode controls exemptions for authorized
+	  users and monitoring groups.
+
 config PROC_KCORE
 	bool "/proc/kcore support" if !ARM
 	depends on PROC_FS && MMU
