@@ -49,6 +49,15 @@ config PROC_MEM_READ_REQUIRE_OPENER
 	  that opened the file. The opening process may share the file
 	  with its threads until it executes a new program.
 
+config PROC_MAPS_REDACT_CROSS_PROCESS
+	bool "Redact addresses in cross-process proc maps views"
+	depends on PROC_FS
+	help
+	  Mask VMA addresses in textual proc maps views opened for a
+	  different address space. Reject address queries and map_files
+	  access for such address spaces. A file that contains real VMA
+	  addresses can be read only from that address space.
+
 config PROC_KCORE
 	bool "/proc/kcore support" if !ARM
 	depends on PROC_FS && MMU
