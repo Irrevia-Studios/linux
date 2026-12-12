@@ -29,6 +29,17 @@ config PROC_FS
 	  This option will enlarge your kernel by about 67 KB. Several
 	  programs depend on this, so everyone should say Y here.
 
+config PROC_MEM_WRITE_REQUIRE_PTRACE
+	bool "Require ptrace attachment for /proc/pid/mem writes"
+	depends on PROC_FS
+	help
+	  Require the writer to be the attached tracer of the task whose
+	  address space was opened. This also applies to ordinary writes to
+	  writable mappings, including writes through /proc/self/mem.
+
+	  This is independent of the options that control when reads or
+	  writes through /proc/pid/mem may override mapping permissions.
+
 config PROC_KCORE
 	bool "/proc/kcore support" if !ARM
 	depends on PROC_FS && MMU

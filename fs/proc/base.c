@@ -93,6 +93,7 @@
 #include <linux/sched/debug.h>
 #include <linux/sched/exec_state.h>
 #include <linux/sched/stat.h>
+#include <linux/sched/task.h>
 #include <linux/posix-timers.h>
 #include <linux/time_namespace.h>
 #include <linux/resctrl.h>
@@ -855,12 +856,27 @@ static int mem_open(struct inode *inode, struct file *file)
 	return __mem_open(inode, file, PTRACE_MODE_ATTACH);
 }
 
+static bool proc_mem_ptrace_active(struct file *file, struct mm_struct *mm)
+{
+	struct task_struct *task = get_proc_task(file_inode(file));
+	bool attached;
+
+	if (!task)
+		return false;
+
+	/* Serialize the attachment and tracer checks with ptrace detach. */
+	read_lock(&tasklist_lock);
+	attached = (READ_ONCE(task->ptrace) & PT_PTRACED) &&
+		   task->parent == current && READ_ONCE(task->mm) == mm;
+	read_unlock(&tasklist_lock);
+	put_task_struct(task);
+
+	return attached;
+}
+
 static bool proc_mem_foll_force(struct file *file, struct mm_struct *mm,
 				bool write)
 {
-	struct task_struct *task;
-	bool ptrace_active = false;
-
 	if (proc_mem_force_override == PROC_MEM_FORCE_NEVER)
 		return false;
 
@@ -870,20 +886,14 @@ static bool proc_mem_foll_force(struct file *file, struct mm_struct *mm,
 	if (!write && proc_mem_force_override == PROC_MEM_FORCE_ALWAYS)
 		return true;
 
-	task = get_proc_task(file_inode(file));
-	if (task) {
-		ptrace_active = READ_ONCE(task->ptrace) &&
-				READ_ONCE(task->mm) == mm &&
-				READ_ONCE(task->parent) == current;
-		put_task_struct(task);
-	}
-	return ptrace_active;
+	return proc_mem_ptrace_active(file, mm);
 }
 
 static ssize_t mem_rw(struct file *file, char __user *buf,
 			size_t count, loff_t *ppos, int write)
 {
 	struct mm_struct *mm = file->private_data;
+	bool require_ptrace = write && IS_ENABLED(CONFIG_PROC_MEM_WRITE_REQUIRE_PTRACE);
 	unsigned long addr = *ppos;
 	ssize_t copied;
 	char *page;
@@ -891,6 +901,8 @@ static ssize_t mem_rw(struct file *file, char __user *buf,
 
 	if (!mm)
 		return 0;
+	if (require_ptrace && count && !proc_mem_ptrace_active(file, mm))
+		return -EPERM;
 
 	page = kmalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!page)
@@ -909,6 +921,12 @@ static ssize_t mem_rw(struct file *file, char __user *buf,
 
 		if (write && copy_from_user(page, buf, this_len)) {
 			copied = -EFAULT;
+			break;
+		}
+
+		if (require_ptrace && !proc_mem_ptrace_active(file, mm)) {
+			if (!copied)
+				copied = -EPERM;
 			break;
 		}
 
