@@ -129,6 +129,12 @@ With ``CONFIG_PROC_MEM_READ_REQUIRE_OPENER`` enabled, reads through
 opener's thread group and address space. Passing the descriptor to
 another process, or using it after ``execve()``, fails with ``EPERM``.
 
+With ``CONFIG_PROC_MAPS_REDACT_CROSS_PROCESS`` enabled, ``maps``, ``smaps``,
+``smaps_rollup`` and ``numa_maps`` opened for another address space report
+zero for VMA addresses. Cross-address-space ``PROCMAP_QUERY`` and
+``map_files`` access fail with ``EACCES``. Access through a descriptor
+opened with addresses visible requires the same address space.
+
 Note that an open file descriptor to /proc/<pid> or to any of its
 contained files or subdirectories does not prevent <pid> from being reused
 for some other process in the event that <pid> exits. Operations on

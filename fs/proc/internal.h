@@ -396,12 +396,21 @@ struct proc_maps_private {
 	struct vma_rcu_iter rvmi;
 	loff_t last_pos;
 	struct proc_maps_locking_ctx lock_ctx;
+	bool redact_addresses;
 #ifdef CONFIG_NUMA
 	struct mempolicy *task_mempolicy;
 #endif
 } __randomize_layout;
 
 struct mm_struct *proc_mem_open(struct inode *inode, unsigned int mode);
+ssize_t proc_maps_read(struct file *file, char __user *buf, size_t count,
+		       loff_t *pos);
+loff_t proc_maps_lseek(struct file *file, loff_t offset, int whence);
+
+static inline bool proc_maps_hide_addresses(const struct mm_struct *mm)
+{
+	return IS_ENABLED(CONFIG_PROC_MAPS_REDACT_CROSS_PROCESS) && mm != current->mm;
+}
 
 extern const struct file_operations proc_pid_maps_operations;
 extern const struct file_operations proc_pid_numa_maps_operations;

@@ -126,6 +126,7 @@ unsigned long task_statm(struct mm_struct *mm,
  */
 static int nommu_vma_show(struct seq_file *m, struct vm_area_struct *vma)
 {
+	struct proc_maps_private *priv = m->private;
 	struct mm_struct *mm = vma->vm_mm;
 	unsigned long ino = 0;
 	struct file *file;
@@ -146,8 +147,8 @@ static int nommu_vma_show(struct seq_file *m, struct vm_area_struct *vma)
 	seq_setwidth(m, 25 + sizeof(void *) * 6 - 1);
 	seq_printf(m,
 		   "%08lx-%08lx %c%c%c%c %08llx %02x:%02x %lu ",
-		   vma->vm_start,
-		   vma->vm_end,
+		   priv->redact_addresses ? 0 : vma->vm_start,
+		   priv->redact_addresses ? 0 : vma->vm_end,
 		   flags & VM_READ ? 'r' : '-',
 		   flags & VM_WRITE ? 'w' : '-',
 		   flags & VM_EXEC ? 'x' : '-',
@@ -266,6 +267,7 @@ static int maps_open(struct inode *inode, struct file *file,
 		seq_release_private(inode, file);
 		return err;
 	}
+	priv->redact_addresses = proc_maps_hide_addresses(priv->lock_ctx.mm);
 
 	return 0;
 }
@@ -289,8 +291,8 @@ static int pid_maps_open(struct inode *inode, struct file *file)
 
 const struct file_operations proc_pid_maps_operations = {
 	.open		= pid_maps_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
+	.read		= proc_maps_read,
+	.llseek		= proc_maps_lseek,
 	.release	= map_release,
 };
 

@@ -849,6 +849,30 @@ static int __mem_open(struct inode *inode, struct file *file, unsigned int mode)
 	return 0;
 }
 
+static bool proc_maps_read_allowed(struct file *file)
+{
+	struct seq_file *seq = file->private_data;
+	struct proc_maps_private *priv = seq->private;
+
+	/* The seq_file buffer can still contain output from the opener. */
+	return priv->redact_addresses || !proc_maps_hide_addresses(priv->lock_ctx.mm);
+}
+
+ssize_t proc_maps_read(struct file *file, char __user *buf, size_t count,
+		       loff_t *pos)
+{
+	if (!proc_maps_read_allowed(file))
+		return -EACCES;
+	return seq_read(file, buf, count, pos);
+}
+
+loff_t proc_maps_lseek(struct file *file, loff_t offset, int whence)
+{
+	if (!proc_maps_read_allowed(file))
+		return -EACCES;
+	return seq_lseek(file, offset, whence);
+}
+
 struct proc_mem_file {
 	struct mm_struct *mm;
 	struct mm_struct *opener_mm;
@@ -2285,6 +2309,11 @@ static int map_files_d_revalidate(struct inode *dir, const struct qstr *name,
 	mm = mm_access(task, PTRACE_MODE_READ_FSCREDS);
 	if (IS_ERR(mm))
 		goto out;
+	if (proc_maps_hide_addresses(mm)) {
+		mmput(mm);
+		status = -EACCES;
+		goto out;
+	}
 
 	if (!dname_to_vma_addr(dentry, &vm_start, &vm_end)) {
 		status = mmap_read_lock_killable(mm);
@@ -2328,6 +2357,10 @@ static int map_files_get_link(struct dentry *dentry, struct path *path,
 	mm = get_task_mm(task);
 	if (!mm)
 		goto out;
+	if (proc_maps_hide_addresses(mm)) {
+		rc = -EACCES;
+		goto out_mmput;
+	}
 
 	rc = dname_to_vma_addr(dentry, &vm_start, &vm_end);
 	if (rc)
@@ -2430,6 +2463,10 @@ static struct dentry *proc_map_files_lookup(struct inode *dir,
 		result = ERR_CAST(mm);
 		goto out_put_task;
 	}
+	if (proc_maps_hide_addresses(mm)) {
+		result = ERR_PTR(-EACCES);
+		goto out_put_mm;
+	}
 
 	result = ERR_PTR(-EINTR);
 	if (mmap_read_lock_killable(mm))
@@ -2490,6 +2527,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
 		if (ret == -ESRCH)
 			ret = 0;
 		goto out_put_task;
+	}
+	if (proc_maps_hide_addresses(mm)) {
+		ret = -EACCES;
+		goto out_put_mm;
 	}
 
 	ret = mmap_read_lock_killable(mm);

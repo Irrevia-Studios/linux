@@ -338,6 +338,7 @@ static int proc_maps_open(struct inode *inode, struct file *file,
 		seq_release_private(inode, file);
 		return err;
 	}
+	priv->redact_addresses = proc_maps_hide_addresses(priv->lock_ctx.mm);
 
 	return 0;
 }
@@ -421,6 +422,10 @@ static void show_vma_header_prefix(struct seq_file *m,
 				   vm_flags_t flags, unsigned long long pgoff,
 				   dev_t dev, u64 ino)
 {
+	struct proc_maps_private *priv = m->private;
+
+	if (priv->redact_addresses)
+		start = end = 0;
 	seq_setwidth(m, 25 + sizeof(void *) * 6 - 1);
 	seq_put_hex_ll(m, NULL, start, 8);
 	seq_put_hex_ll(m, "-", end, 8);
@@ -763,6 +768,8 @@ static long procfs_procmap_ioctl(struct file *file, unsigned int cmd, unsigned l
 	switch (cmd) {
 	case PROCMAP_QUERY:
 		/* priv->lock_ctx.mm is set during file open operation */
+		if (priv->redact_addresses || proc_maps_hide_addresses(priv->lock_ctx.mm))
+			return -EACCES;
 		return do_procmap_query(priv->lock_ctx.mm, (void __user *)arg);
 	default:
 		return -ENOIOCTLCMD;
@@ -771,8 +778,8 @@ static long procfs_procmap_ioctl(struct file *file, unsigned int cmd, unsigned l
 
 const struct file_operations proc_pid_maps_operations = {
 	.open		= pid_maps_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
+	.read		= proc_maps_read,
+	.llseek		= proc_maps_lseek,
 	.release	= proc_map_release,
 	.unlocked_ioctl = procfs_procmap_ioctl,
 	.compat_ioctl	= compat_ptr_ioctl,
@@ -1523,6 +1530,7 @@ static int smaps_rollup_open(struct inode *inode, struct file *file)
 		single_release(inode, file);
 		goto out_free;
 	}
+	priv->redact_addresses = proc_maps_hide_addresses(priv->lock_ctx.mm);
 
 	return 0;
 
@@ -1545,15 +1553,15 @@ static int smaps_rollup_release(struct inode *inode, struct file *file)
 
 const struct file_operations proc_pid_smaps_operations = {
 	.open		= pid_smaps_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
+	.read		= proc_maps_read,
+	.llseek		= proc_maps_lseek,
 	.release	= proc_map_release,
 };
 
 const struct file_operations proc_pid_smaps_rollup_operations = {
 	.open		= smaps_rollup_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
+	.read		= proc_maps_read,
+	.llseek		= proc_maps_lseek,
 	.release	= smaps_rollup_release,
 };
 
@@ -3431,7 +3439,8 @@ static int show_numa_map(struct seq_file *m, void *v)
 		mpol_to_str(buffer, sizeof(buffer), proc_priv->task_mempolicy);
 	}
 
-	seq_printf(m, "%08lx %s", vma->vm_start, buffer);
+	seq_printf(m, "%08lx %s", proc_priv->redact_addresses ? 0 : vma->vm_start,
+		   buffer);
 
 	if (file) {
 		seq_puts(m, " file=");
@@ -3500,8 +3509,8 @@ static int pid_numa_maps_open(struct inode *inode, struct file *file)
 
 const struct file_operations proc_pid_numa_maps_operations = {
 	.open		= pid_numa_maps_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
+	.read		= proc_maps_read,
+	.llseek		= proc_maps_lseek,
 	.release	= proc_map_release,
 };
 
