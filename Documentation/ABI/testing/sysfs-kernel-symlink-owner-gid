@@ -1,0 +1,11 @@
+What:		/sys/kernel/symlink_owner_gid
+Date:		December 2026
+Description:
+		Read or set the initial-user-namespace GID subject to symlink
+		owner matching. The value -1 disables the rule. Writes require
+		CAP_SYS_ADMIN in the initial user namespace.
+
+		A member of the configured group can follow a symbolic link
+		when its mapped owner matches the resolved target's mapped
+		owner. A trailing link subject to the rule must resolve to an
+		existing target before opening it.

@@ -748,6 +748,7 @@ struct nameidata {
 		struct delayed_call done;
 		const char *name;
 		unsigned seq;
+		vfsuid_t owner;
 	} *stack, internal[EMBEDDED_LEVELS];
 	struct filename	*name;
 	const char *pathname;
@@ -761,6 +762,8 @@ struct nameidata {
 #define ND_ROOT_PRESET 1
 #define ND_ROOT_GRABBED 2
 #define ND_JUMPED 4
+#define ND_SYMLINK_OWNER_CHECKED 8
+#define ND_SYMLINK_OWNER_MATCH 16
 
 static void __set_nameidata(struct nameidata *p, int dfd, struct filename *name)
 {
@@ -1212,6 +1215,42 @@ static inline void put_link(struct nameidata *nd)
 	do_delayed_call(&last->done);
 	if (!(nd->flags & LOOKUP_RCU))
 		path_put(&last->link);
+}
+
+static inline bool symlink_owner_check(const struct nameidata *nd)
+{
+	return IS_ENABLED(CONFIG_SYMLINK_OWNER_GROUP) &&
+	       (nd->state & ND_SYMLINK_OWNER_MATCH);
+}
+
+static inline vfsuid_t pop_link_owner(struct nameidata *nd)
+{
+	vfsuid_t owner = INVALID_VFSUID;
+
+	if (symlink_owner_check(nd))
+		owner = nd->stack[nd->depth - 1].owner;
+	put_link(nd);
+	return owner;
+}
+
+static inline const char *check_link_owner(const struct nameidata *nd,
+					   vfsuid_t owner, const char *link)
+{
+	vfsuid_t target;
+
+	if (!IS_ENABLED(CONFIG_SYMLINK_OWNER_GROUP) ||
+	    likely(!vfsuid_valid(owner)) || IS_ERR(link))
+		return link;
+
+	/* Links in this chain must all match the same ultimate target. */
+	if (link)
+		target = nd->stack[nd->depth - 1].owner;
+	else if (nd->inode)
+		target = i_uid_into_vfsuid(mnt_idmap(nd->path.mnt), nd->inode);
+	else
+		return ERR_PTR(-ENOENT);
+
+	return vfsuid_eq(owner, target) ? link : ERR_PTR(-EACCES);
 }
 
 static int sysctl_protected_symlinks __read_mostly =
@@ -2058,6 +2097,20 @@ static noinline const char *pick_link(struct nameidata *nd, struct path *link,
 			unlikely(link->mnt->mnt_flags & MNT_NOSYMFOLLOW))
 		return ERR_PTR(-ELOOP);
 
+	if (IS_ENABLED(CONFIG_SYMLINK_OWNER_GROUP) &&
+	    !(nd->state & ND_SYMLINK_OWNER_CHECKED)) {
+		nd->state |= ND_SYMLINK_OWNER_CHECKED;
+		if (vfs_symlink_owner_required())
+			nd->state |= ND_SYMLINK_OWNER_MATCH;
+	}
+	if (symlink_owner_check(nd)) {
+		if ((nd->flags & LOOKUP_RCU) && !try_to_unlazy(nd))
+			return ERR_PTR(-ECHILD);
+		last->owner = i_uid_into_vfsuid(mnt_idmap(last->link.mnt), inode);
+		if (!vfsuid_valid(last->owner))
+			return ERR_PTR(-EACCES);
+	}
+
 	if (unlikely(atime_needs_update(&last->link, inode))) {
 		if (nd->flags & LOOKUP_RCU) {
 			if (!try_to_unlazy(nd))
@@ -2099,6 +2152,11 @@ static noinline const char *pick_link(struct nameidata *nd, struct path *link,
 	if (*res)
 		return res;
 all_done: // pure jump
+	if (symlink_owner_check(nd)) {
+		res = check_link_owner(nd, last->owner, NULL);
+		if (IS_ERR(res))
+			return res;
+	}
 	put_link(nd);
 	return NULL;
 }
@@ -2282,6 +2340,7 @@ static const char *handle_dots(struct nameidata *nd, enum last_type type)
 static __always_inline const char *walk_component(struct nameidata *nd, int flags)
 {
 	struct dentry *dentry;
+	vfsuid_t owner = INVALID_VFSUID;
 	/*
 	 * "." and ".." are special - ".." especially so because it has
 	 * to be able to know about the current root directory and
@@ -2289,8 +2348,8 @@ static __always_inline const char *walk_component(struct nameidata *nd, int flag
 	 */
 	if (unlikely(nd->last_type != LAST_NORM)) {
 		if (unlikely(nd->depth) && !(flags & WALK_MORE))
-			put_link(nd);
-		return handle_dots(nd, nd->last_type);
+			owner = pop_link_owner(nd);
+		return check_link_owner(nd, owner, handle_dots(nd, nd->last_type));
 	}
 	dentry = lookup_fast(nd);
 	if (IS_ERR(dentry))
@@ -2301,8 +2360,8 @@ static __always_inline const char *walk_component(struct nameidata *nd, int flag
 			return ERR_CAST(dentry);
 	}
 	if (unlikely(nd->depth) && !(flags & WALK_MORE))
-		put_link(nd);
-	return step_into(nd, flags, dentry);
+		owner = pop_link_owner(nd);
+	return check_link_owner(nd, owner, step_into(nd, flags, dentry));
 }
 
 /*
@@ -4762,6 +4821,20 @@ static const char *open_last_lookups(struct nameidata *nd,
 	const char *res;
 
 	nd->flags |= op->intent;
+
+	if (unlikely(nd->depth && symlink_owner_check(nd))) {
+		/* Resolve an existing target before permitting open effects. */
+		if (nd->last_type == LAST_NORM && trailing_slashes(nd)) {
+			if (open_flag & O_CREAT)
+				return ERR_PTR(-EISDIR);
+			nd->flags |= LOOKUP_FOLLOW | LOOKUP_DIRECTORY;
+		}
+		nd->flags &= ~(LOOKUP_CREATE | LOOKUP_EXCL);
+		res = walk_component(nd, WALK_TRAILING);
+		if (unlikely(res))
+			nd->flags &= ~LOOKUP_OPEN;
+		return res;
+	}
 
 	if (nd->last_type != LAST_NORM) {
 		if (nd->depth)

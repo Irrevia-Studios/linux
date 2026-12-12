@@ -30,6 +30,15 @@ config LEGACY_DIRECT_IO
 	depends on BUFFER_HEAD
 	bool
 
+config SYMLINK_OWNER_GROUP
+	bool "Require matching symlink owners for a configured group"
+	depends on SYSFS && X86_64 && ARCH_HAS_SET_MEMORY
+	help
+	  Let a host administrator configure a group through
+	  /sys/kernel/symlink_owner_gid. Members can follow symlinks when
+	  the link and resolved target have the same mapped owner.
+	  The configured GID stays read-only between authorized updates.
+
 if BLOCK
 
 source "fs/ext2/Kconfig"
