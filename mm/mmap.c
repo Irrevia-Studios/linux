@@ -17,6 +17,7 @@
 #include <linux/shm.h>
 #include <linux/mman.h>
 #include <linux/pagemap.h>
+#include <linux/random.h>
 #include <linux/swap.h>
 #include <linux/syscalls.h>
 #include <linux/capability.h>
@@ -572,6 +573,24 @@ static inline unsigned long stack_guard_placement(vma_flags_t vma_flags)
 	return 0;
 }
 
+#ifdef CONFIG_MMAP_RANDOMIZE_STACK_GAPS
+void mmap_randomize_stack_gap(struct vm_unmapped_area_info *info,
+			      unsigned long flags)
+{
+	unsigned long gap;
+
+	if (!(current->flags & PF_RANDOMIZE) ||
+	    (flags & (MAP_ANONYMOUS | MAP_STACK)) != (MAP_ANONYMOUS | MAP_STACK))
+		return;
+
+	gap = (get_random_u32_below(64) + 1UL) << PAGE_SHIFT;
+	if (info->flags & VM_UNMAPPED_AREA_TOPDOWN)
+		info->length = size_add(info->length, gap);
+	else
+		info->start_gap += gap;
+}
+#endif
+
 /*
  * Search for an unmapped address range.
  *
@@ -636,6 +655,7 @@ generic_get_unmapped_area(struct file *filp, unsigned long addr,
 	info.start_gap = stack_guard_placement(vma_flags);
 	if (filp && is_file_hugepages(filp))
 		info.align_mask = huge_page_mask_align(filp);
+	mmap_randomize_stack_gap(&info, flags);
 	return vm_unmapped_area(&info);
 }
 
@@ -688,6 +708,7 @@ generic_get_unmapped_area_topdown(struct file *filp, unsigned long addr,
 	info.start_gap = stack_guard_placement(vma_flags);
 	if (filp && is_file_hugepages(filp))
 		info.align_mask = huge_page_mask_align(filp);
+	mmap_randomize_stack_gap(&info, flags);
 	addr = vm_unmapped_area(&info);
 
 	/*
@@ -699,8 +720,10 @@ generic_get_unmapped_area_topdown(struct file *filp, unsigned long addr,
 	if (offset_in_page(addr)) {
 		VM_BUG_ON(addr != -ENOMEM);
 		info.flags = 0;
+		info.length = len;
 		info.low_limit = TASK_UNMAPPED_BASE;
 		info.high_limit = mmap_end;
+		mmap_randomize_stack_gap(&info, flags);
 		addr = vm_unmapped_area(&info);
 	}
 

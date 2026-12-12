@@ -167,6 +167,7 @@ arch_get_unmapped_area(struct file *filp, unsigned long addr, unsigned long len,
 		info.align_offset += get_align_bits(filp);
 	}
 
+	mmap_randomize_stack_gap(&info, flags);
 	return vm_unmapped_area(&info);
 }
 
@@ -231,6 +232,7 @@ get_unmapped_area:
 		info.align_mask = get_align_mask(filp);
 		info.align_offset += get_align_bits(filp);
 	}
+	mmap_randomize_stack_gap(&info, flags);
 	addr = vm_unmapped_area(&info);
 	if (!(addr & ~PAGE_MASK))
 		return addr;

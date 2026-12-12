@@ -424,6 +424,16 @@ config MMAP_ALLOW_UNINITIALIZED
 
 	  See Documentation/admin-guide/mm/nommu-mmap.rst for more information.
 
+config MMAP_RANDOMIZE_STACK_GAPS
+	bool "Randomize gaps when placing anonymous thread stacks"
+	depends on X86_64
+	help
+	  For processes using ASLR, leave a gap of one to 64 pages during
+	  kernel-selected placement of ordinary anonymous MAP_STACK
+	  mappings. The gap is placed in the direction of the preceding
+	  allocations. Fixed mappings and usable address hints retain
+	  their ordinary placement rules.
+
 config SELECT_MEMORY_MODEL
 	def_bool y
 	depends on ARCH_SELECT_MEMORY_MODEL
