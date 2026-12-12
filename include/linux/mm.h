@@ -4542,6 +4542,14 @@ struct vm_unmapped_area_info {
 
 extern unsigned long vm_unmapped_area(struct vm_unmapped_area_info *info);
 
+#ifdef CONFIG_MMAP_RANDOMIZE_STACK_GAPS
+void mmap_randomize_stack_gap(struct vm_unmapped_area_info *info,
+			      unsigned long flags);
+#else
+static inline void mmap_randomize_stack_gap(struct vm_unmapped_area_info *info,
+					    unsigned long flags) { }
+#endif
+
 /* truncate.c */
 void truncate_inode_pages(struct address_space *mapping, loff_t lstart);
 void truncate_inode_pages_range(struct address_space *mapping, loff_t lstart,
