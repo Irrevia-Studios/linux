@@ -21,6 +21,7 @@ obj-y :=	open.o read_write.o file_table.o super.o \
 obj-$(CONFIG_BUFFER_HEAD)	+= buffer.o mpage.o
 obj-$(CONFIG_PROC_FS)		+= proc_namespace.o
 obj-$(CONFIG_LEGACY_DIRECT_IO)	+= direct-io.o
+obj-$(CONFIG_SYMLINK_OWNER_GROUP) += symlink_owner.o
 obj-y				+= notify/
 obj-$(CONFIG_EPOLL)		+= eventpoll.o
 obj-y				+= anon_inodes.o
