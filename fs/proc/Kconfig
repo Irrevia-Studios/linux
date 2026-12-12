@@ -40,6 +40,15 @@ config PROC_MEM_WRITE_REQUIRE_PTRACE
 	  This is independent of the options that control when reads or
 	  writes through /proc/pid/mem may override mapping permissions.
 
+config PROC_MEM_READ_REQUIRE_OPENER
+	bool "Bind sensitive proc memory reads to the opening process"
+	depends on PROC_FS
+	help
+	  Allow reads through /proc/pid/mem, environ and auxv file
+	  descriptors only from the same thread group and address space
+	  that opened the file. The opening process may share the file
+	  with its threads until it executes a new program.
+
 config PROC_KCORE
 	bool "/proc/kcore support" if !ARM
 	depends on PROC_FS && MMU

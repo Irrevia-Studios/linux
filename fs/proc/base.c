@@ -849,11 +849,56 @@ static int __mem_open(struct inode *inode, struct file *file, unsigned int mode)
 	return 0;
 }
 
+struct proc_mem_file {
+	struct mm_struct *mm;
+	struct mm_struct *opener_mm;
+	struct pid *opener_tgid;
+};
+
+static int proc_mem_sensitive_open(struct inode *inode, struct file *file,
+				   unsigned int mode)
+{
+	struct proc_mem_file *mem_file;
+	int ret;
+
+	ret = __mem_open(inode, file, mode);
+	if (ret || !IS_ENABLED(CONFIG_PROC_MEM_READ_REQUIRE_OPENER))
+		return ret;
+
+	mem_file = kmalloc_obj(*mem_file);
+	if (!mem_file) {
+		mmdrop(file->private_data);
+		file->private_data = NULL;
+		return -ENOMEM;
+	}
+	mem_file->mm = file->private_data;
+	mem_file->opener_mm = current->mm;
+	if (mem_file->opener_mm)
+		mmgrab(mem_file->opener_mm);
+	mem_file->opener_tgid = get_pid(task_tgid(current));
+	file->private_data = mem_file;
+	return 0;
+}
+
+static struct mm_struct *proc_mem_sensitive_mm(struct file *file, bool read)
+{
+	struct proc_mem_file *mem_file;
+
+	if (!IS_ENABLED(CONFIG_PROC_MEM_READ_REQUIRE_OPENER))
+		return file->private_data;
+
+	mem_file = file->private_data;
+	if (read && (mem_file->opener_mm != current->mm ||
+		     mem_file->opener_tgid != task_tgid(current)))
+		return ERR_PTR(-EPERM);
+	return mem_file->mm;
+}
+
 static int mem_open(struct inode *inode, struct file *file)
 {
 	if (WARN_ON_ONCE(!(file->f_op->fop_flags & FOP_UNSIGNED_OFFSET)))
 		return -EINVAL;
-	return __mem_open(inode, file, PTRACE_MODE_ATTACH);
+	return proc_mem_sensitive_open(inode, file, PTRACE_MODE_ATTACH);
 }
 
 static bool proc_mem_ptrace_active(struct file *file, struct mm_struct *mm)
@@ -892,13 +937,15 @@ static bool proc_mem_foll_force(struct file *file, struct mm_struct *mm,
 static ssize_t mem_rw(struct file *file, char __user *buf,
 			size_t count, loff_t *ppos, int write)
 {
-	struct mm_struct *mm = file->private_data;
+	struct mm_struct *mm = proc_mem_sensitive_mm(file, !write);
 	bool require_ptrace = write && IS_ENABLED(CONFIG_PROC_MEM_WRITE_REQUIRE_PTRACE);
 	unsigned long addr = *ppos;
 	ssize_t copied;
 	char *page;
 	unsigned int flags;
 
+	if (IS_ERR(mm))
+		return PTR_ERR(mm);
 	if (!mm)
 		return 0;
 	if (require_ptrace && count && !proc_mem_ptrace_active(file, mm))
@@ -991,18 +1038,34 @@ static int mem_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
+static int proc_mem_sensitive_release(struct inode *inode, struct file *file)
+{
+	struct proc_mem_file *mem_file;
+
+	if (!IS_ENABLED(CONFIG_PROC_MEM_READ_REQUIRE_OPENER))
+		return mem_release(inode, file);
+
+	mem_file = file->private_data;
+	mmdrop(mem_file->mm);
+	if (mem_file->opener_mm)
+		mmdrop(mem_file->opener_mm);
+	put_pid(mem_file->opener_tgid);
+	kfree(mem_file);
+	return 0;
+}
+
 static const struct file_operations proc_mem_operations = {
 	.llseek		= mem_lseek,
 	.read		= mem_read,
 	.write		= mem_write,
 	.open		= mem_open,
-	.release	= mem_release,
+	.release	= proc_mem_sensitive_release,
 	.fop_flags	= FOP_UNSIGNED_OFFSET,
 };
 
 static int environ_open(struct inode *inode, struct file *file)
 {
-	return __mem_open(inode, file, PTRACE_MODE_READ);
+	return proc_mem_sensitive_open(inode, file, PTRACE_MODE_READ);
 }
 
 static ssize_t environ_read(struct file *file, char __user *buf,
@@ -1011,9 +1074,11 @@ static ssize_t environ_read(struct file *file, char __user *buf,
 	char *page;
 	unsigned long src = *ppos;
 	int ret = 0;
-	struct mm_struct *mm = file->private_data;
+	struct mm_struct *mm = proc_mem_sensitive_mm(file, true);
 	unsigned long env_start, env_end;
 
+	if (IS_ERR(mm))
+		return PTR_ERR(mm);
 	/* Ensure the process spawned far enough to have an environment. */
 	if (!mm || !mm->env_end)
 		return 0;
@@ -1072,20 +1137,22 @@ static const struct file_operations proc_environ_operations = {
 	.open		= environ_open,
 	.read		= environ_read,
 	.llseek		= generic_file_llseek,
-	.release	= mem_release,
+	.release	= proc_mem_sensitive_release,
 };
 
 static int auxv_open(struct inode *inode, struct file *file)
 {
-	return __mem_open(inode, file, PTRACE_MODE_READ_FSCREDS);
+	return proc_mem_sensitive_open(inode, file, PTRACE_MODE_READ_FSCREDS);
 }
 
 static ssize_t auxv_read(struct file *file, char __user *buf,
 			size_t count, loff_t *ppos)
 {
-	struct mm_struct *mm = file->private_data;
+	struct mm_struct *mm = proc_mem_sensitive_mm(file, true);
 	unsigned int nwords = 0;
 
+	if (IS_ERR(mm))
+		return PTR_ERR(mm);
 	if (!mm)
 		return 0;
 	do {
@@ -1099,7 +1166,7 @@ static const struct file_operations proc_auxv_operations = {
 	.open		= auxv_open,
 	.read		= auxv_read,
 	.llseek		= generic_file_llseek,
-	.release	= mem_release,
+	.release	= proc_mem_sensitive_release,
 };
 
 static ssize_t oom_adj_read(struct file *file, char __user *buf, size_t count,

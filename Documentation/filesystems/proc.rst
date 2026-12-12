@@ -124,6 +124,11 @@ when writing through ``/proc/PID/mem``. This applies to writable mappings
 and to writes that override mapping permissions. Without an attachment,
 the write fails with ``EPERM``.
 
+With ``CONFIG_PROC_MEM_READ_REQUIRE_OPENER`` enabled, reads through
+``/proc/PID/mem``, ``/proc/PID/environ`` and ``/proc/PID/auxv`` require the
+opener's thread group and address space. Passing the descriptor to
+another process, or using it after ``execve()``, fails with ``EPERM``.
+
 Note that an open file descriptor to /proc/<pid> or to any of its
 contained files or subdirectories does not prevent <pid> from being reused
 for some other process in the event that <pid> exits. Operations on
