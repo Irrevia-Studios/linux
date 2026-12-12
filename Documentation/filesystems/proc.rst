@@ -118,6 +118,12 @@ which requires CAP_SYS_PTRACE capabilities with more elevated
 PTRACE_MODE_ATTACH permissions; CAP_PERFMON capability does not grant access
 to /proc/PID/mem for other processes.
 
+With ``CONFIG_PROC_MEM_WRITE_REQUIRE_PTRACE`` enabled, the caller must be
+the attached tracer of the process whose address space the file refers to
+when writing through ``/proc/PID/mem``. This applies to writable mappings
+and to writes that override mapping permissions. Without an attachment,
+the write fails with ``EPERM``.
+
 Note that an open file descriptor to /proc/<pid> or to any of its
 contained files or subdirectories does not prevent <pid> from being reused
 for some other process in the event that <pid> exits. Operations on
