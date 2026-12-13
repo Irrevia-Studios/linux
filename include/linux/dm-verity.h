@@ -8,4 +8,13 @@ struct block_device;
 
 bool dm_verity_bdev_is_verified(struct block_device *bdev);
 
+#if IS_BUILTIN(CONFIG_DM_VERITY) && defined(CONFIG_SECURITY_IRREVIA_TEP)
+bool dm_verity_bdev_has_locked_integrity(struct block_device *bdev);
+#else
+static inline bool dm_verity_bdev_has_locked_integrity(struct block_device *bdev)
+{
+	return false;
+}
+#endif
+
 #endif /* _LINUX_DM_VERITY_H */

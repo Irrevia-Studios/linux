@@ -1777,8 +1777,10 @@ int dm_verity_get_root_digest(struct dm_target *ti, u8 **root_digest, unsigned i
 	return 0;
 }
 
-#ifdef CONFIG_HOST_EXEC_PROVENANCE
-bool dm_verity_bdev_is_verified(struct block_device *bdev)
+#if defined(CONFIG_HOST_EXEC_PROVENANCE) || \
+	(IS_BUILTIN(CONFIG_DM_VERITY) && defined(CONFIG_SECURITY_IRREVIA_TEP))
+static bool verity_bdev_enforces_integrity(struct block_device *bdev,
+					   bool require_signature, bool require_lock)
 {
 	struct mapped_device *md;
 	struct dm_table *table;
@@ -1803,7 +1805,8 @@ bool dm_verity_bdev_is_verified(struct block_device *bdev)
 		goto out;
 
 	v = ti->private;
-	verified = v->root_digest_sig && v->sig_size && !v->validated_blocks &&
+	verified = (!require_signature || (v->root_digest_sig && v->sig_size)) &&
+		   (!require_lock || v->backing_locked) && !v->validated_blocks &&
 		   (v->mode == DM_VERITY_MODE_EIO ||
 		    v->mode == DM_VERITY_MODE_RESTART ||
 		    v->mode == DM_VERITY_MODE_PANIC);
@@ -1812,6 +1815,20 @@ out:
 	dm_put(md);
 	return verified;
 }
+
+#ifdef CONFIG_HOST_EXEC_PROVENANCE
+bool dm_verity_bdev_is_verified(struct block_device *bdev)
+{
+	return verity_bdev_enforces_integrity(bdev, true, false);
+}
+#endif
+
+#ifdef CONFIG_SECURITY_IRREVIA_TEP
+bool dm_verity_bdev_has_locked_integrity(struct block_device *bdev)
+{
+	return verity_bdev_enforces_integrity(bdev, false, true);
+}
+#endif
 #endif
 
 #ifdef CONFIG_SECURITY

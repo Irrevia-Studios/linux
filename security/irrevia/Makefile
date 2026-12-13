@@ -2,5 +2,6 @@
 
 obj-$(CONFIG_SECURITY_IRREVIA_APP_PERMISSIONS) += app_permissions.o manifest.o manifest_data.o
 obj-$(CONFIG_SECURITY_IRREVIA_BOOT_INTEGRITY) += boot_integrity.o
+obj-$(CONFIG_SECURITY_IRREVIA_TEP) += trusted_paths.o
 
 $(obj)/manifest_data.o: $(CONFIG_IRREVIA_EXEC_MANIFEST) $(CONFIG_IRREVIA_EXEC_MANIFEST_SIGNATURE)

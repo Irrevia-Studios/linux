@@ -48,3 +48,20 @@ config IRREVIA_EXEC_MANIFEST_SIGNATURE
 	depends on SECURITY && MODULE_SIG_BUILD_KEY_ONLY
 	help
 	  Detached DER PKCS#7 signature made with the build's module key.
+
+config SECURITY_IRREVIA_TEP
+	bool "Irrevia Trusted Executable Paths"
+	depends on SECURITY && MMU
+	help
+	  Require trusted ownership and write authority over resolved
+	  executables and their directory ancestry. Check executable file
+	  mappings and later grants of execute permission. Include irrevia_tep
+	  in the authenticated LSM order for this build.
+
+config IRREVIA_TEP_OWNER_UIDS
+	string "Additional trusted executable owner UIDs"
+	depends on SECURITY_IRREVIA_TEP
+	help
+	  Comma-separated initial-namespace owner UIDs through 1000.
+	  Host UID 0 is trusted by default. The same owner rules apply
+	  at every installation path.

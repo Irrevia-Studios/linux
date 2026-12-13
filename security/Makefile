@@ -28,6 +28,7 @@ obj-$(CONFIG_SECURITY_LANDLOCK)		+= landlock/
 obj-$(CONFIG_SECURITY_IPE)		+= ipe/
 obj-$(CONFIG_SECURITY_IRREVIA_APP_PERMISSIONS) += irrevia/
 obj-$(CONFIG_SECURITY_IRREVIA_BOOT_INTEGRITY) += irrevia/
+obj-$(CONFIG_SECURITY_IRREVIA_TEP) += irrevia/
 
 # Object integrity file lists
 obj-$(CONFIG_INTEGRITY)			+= integrity/

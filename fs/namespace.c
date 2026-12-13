@@ -33,7 +33,9 @@
 #include <linux/shmem_fs.h>
 #include <linux/mnt_idmapping.h>
 #include <linux/pidfs.h>
+#include <linux/posix_acl.h>
 #include <linux/nstree.h>
+#include <uapi/linux/romfs_fs.h>
 
 #include "pnode.h"
 #include "internal.h"
@@ -233,7 +235,7 @@ static int mnt_alloc_id(struct mount *mnt)
 	res = __xa_alloc(&mnt_id_xa, &mnt->mnt_id, mnt, xa_limit_31b, GFP_KERNEL);
 	if (!res) {
 		mnt->mnt_id_unique = ++mnt_id_ctr;
-#ifdef CONFIG_HOST_EXEC_PROVENANCE
+#ifdef CONFIG_MOUNT_ORIGIN
 		mnt->mnt_origin_id = mnt->mnt_id_unique;
 #endif
 	}
@@ -1341,7 +1343,7 @@ static struct mount *clone_mnt(struct mount *old, struct dentry *root,
 	if (!mnt)
 		return ERR_PTR(-ENOMEM);
 
-#ifdef CONFIG_HOST_EXEC_PROVENANCE
+#ifdef CONFIG_MOUNT_ORIGIN
 	if ((flag & CL_PRESERVE_ORIGIN) && root == old->mnt.mnt_root) {
 		mnt->mnt_origin_id = old->mnt_origin_id;
 		mnt->mnt_origin_is_bind = old->mnt_origin_is_bind;
@@ -6661,6 +6663,115 @@ bool our_mnt(struct vfsmount *mnt)
 {
 	return check_mnt(real_mount(mnt));
 }
+
+#ifdef CONFIG_SECURITY_IRREVIA_TEP
+static bool tep_filesystem_allowed(const struct super_block *sb)
+{
+	if (sb->s_user_ns != &init_user_ns || (sb->s_iflags & SB_I_UNTRUSTED_MOUNTER))
+		return false;
+	switch (sb->s_magic) {
+	case NULL_FS_MAGIC:
+	case RAMFS_MAGIC:
+	case TMPFS_MAGIC:
+	case EXT4_SUPER_MAGIC:
+	case XFS_SUPER_MAGIC:
+	case BTRFS_SUPER_MAGIC:
+	case F2FS_SUPER_MAGIC:
+	case EROFS_SUPER_MAGIC_V1:
+	case SQUASHFS_MAGIC:
+	case ROMFS_MAGIC:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool tep_uid_allowed(kuid_t uid, kuid_t owner)
+{
+	return uid_eq(uid, GLOBAL_ROOT_UID) || uid_eq(uid, owner);
+}
+
+bool irrevia_tep_inode_allowed(struct inode *inode, kuid_t owner)
+{
+	umode_t mode = READ_ONCE(inode->i_mode);
+#ifdef CONFIG_FS_POSIX_ACL
+	const struct posix_acl *acl;
+	const struct posix_acl_entry *entry, *end;
+#endif
+
+	if (!tep_uid_allowed(READ_ONCE(inode->i_uid), owner) || (mode & S_IWOTH))
+		return false;
+	/* The group mode includes the effective mask of named ACL entries. */
+	if (!(mode & S_IWGRP))
+		return true;
+#ifdef CONFIG_FS_POSIX_ACL
+	if (!IS_POSIXACL(inode))
+		return false;
+	guard(rcu)();
+	acl = get_cached_acl_rcu(inode, ACL_TYPE_ACCESS);
+	if (IS_ERR_OR_NULL(acl))
+		return false;
+	FOREACH_ACL_ENTRY(entry, acl, end) {
+		if (!(entry->e_perm & ACL_WRITE))
+			continue;
+		switch (entry->e_tag) {
+		case ACL_USER_OBJ:
+		case ACL_MASK:
+			break;
+		case ACL_USER:
+			if (!tep_uid_allowed(entry->e_uid, owner))
+				return false;
+			break;
+		default:
+			return false;
+		}
+	}
+	return true;
+#else
+	return false;
+#endif
+}
+
+bool irrevia_tep_path_allowed(const struct path *path, kuid_t owner)
+{
+	const struct mount *mnt = real_mount(path->mnt);
+	const struct dentry *dentry = path->dentry;
+	unsigned int mount_seq, rename_seq, remaining = PATH_MAX;
+	bool allowed = false;
+
+	rcu_read_lock();
+	mount_seq = read_seqbegin(&mount_lock);
+	rename_seq = read_seqbegin(&rename_lock);
+	while (remaining--) {
+		const struct mount *parent;
+		struct inode *inode = d_inode_rcu(dentry);
+
+		if (!inode || d_unlinked(dentry) ||
+		    !tep_filesystem_allowed(inode->i_sb) ||
+		    IS_ERR_OR_NULL(READ_ONCE(mnt->mnt_ns)) ||
+		    mnt_idmap(&mnt->mnt) != &nop_mnt_idmap ||
+		    !irrevia_tep_inode_allowed(inode, owner))
+			break;
+		if (dentry != mnt->mnt.mnt_root) {
+			if (IS_ROOT(dentry))
+				break;
+			dentry = READ_ONCE(dentry->d_parent);
+			continue;
+		}
+		parent = READ_ONCE(mnt->mnt_parent);
+		if (parent == mnt) {
+			allowed = true;
+			break;
+		}
+		dentry = READ_ONCE(mnt->mnt_mountpoint);
+		mnt = parent;
+	}
+	allowed = allowed && !read_seqretry(&rename_lock, rename_seq) &&
+		  !read_seqretry(&mount_lock, mount_seq);
+	rcu_read_unlock();
+	return allowed;
+}
+#endif
 
 bool current_chrooted(void)
 {

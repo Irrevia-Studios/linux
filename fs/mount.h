@@ -101,7 +101,7 @@ struct mount {
 	int mnt_t_flags;		/* namespace_sem-protected flags */
 	int mnt_id;			/* mount identifier, reused */
 	u64 mnt_id_unique;		/* mount ID unique until reboot */
-#ifdef CONFIG_HOST_EXEC_PROVENANCE
+#ifdef CONFIG_MOUNT_ORIGIN
 	u64 mnt_origin_id;		/* identity shared by inherited mounts */
 	bool mnt_origin_is_bind;
 #endif
