@@ -1656,9 +1656,18 @@ static void do_close_execat(struct file *file)
  */
 struct file *bprm_open_interpreter(struct linux_binprm *bprm, const char *path)
 {
-	if (bprm->loader)
-		return no_free_ptr(bprm->loader);
-	return open_exec(path);
+	struct file *file;
+	int ret;
+
+	file = bprm->loader ? no_free_ptr(bprm->loader) : open_exec(path);
+	if (IS_ERR(file))
+		return file;
+	ret = security_bprm_check_interp(bprm, file);
+	if (ret) {
+		do_close_execat(file);
+		return ERR_PTR(ret);
+	}
+	return file;
 }
 
 /**
@@ -2009,7 +2018,7 @@ static int exec_binprm(struct linux_binprm *bprm)
 	/* This allows 5 levels of binfmt rewrites before failing hard. */
 	for (depth = 0;; depth++) {
 		struct file *exec;
-		if (depth > 5)
+		if (depth > MAX_BINFMT_INTERPRETER_DEPTH)
 			return -ELOOP;
 
 		ret = search_binary_handler(bprm);

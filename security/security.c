@@ -835,6 +835,19 @@ int security_bprm_check(struct linux_binprm *bprm)
 }
 
 /**
+ * security_bprm_check_interp() - Check a binary format's opened interpreter
+ * @bprm: pending exec and candidate credentials
+ * @file: opened interpreter with exec write denial held
+ *
+ * Check the actual interpreter before the loader starts the new image.
+ * Return: 0 if permitted, negative errno otherwise.
+ */
+int security_bprm_check_interp(struct linux_binprm *bprm, struct file *file)
+{
+	return call_int_hook(bprm_check_interp, bprm, file);
+}
+
+/**
  * security_bprm_committing_creds() - Install creds for a process during exec()
  * @bprm: binary program information
  *

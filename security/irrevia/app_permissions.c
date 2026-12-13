@@ -8,6 +8,7 @@
 #include <linux/init.h>
 #include <linux/lsm_hooks.h>
 #include <linux/namei.h>
+#include <linux/refcount.h>
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/user_namespace.h>
@@ -19,9 +20,17 @@ struct irrevia_image {
 	u8 digest[SHA384_DIGEST_SIZE];
 };
 
+struct irrevia_exec_chain {
+	refcount_t refs;
+	unsigned int count;
+	int admission;
+	struct irrevia_image images[MAX_BINFMT_INTERPRETER_DEPTH + 1];
+};
+
 struct irrevia_cred {
 	struct user_namespace *scope;
 	struct file *exec_origin;
+	struct irrevia_exec_chain *chain;
 	struct irrevia_image origin;
 	struct irrevia_image image;
 	struct irrevia_image principal;
@@ -54,6 +63,8 @@ static void irrevia_cred_transfer(struct cred *new, const struct cred *old)
 	*dst = *src;
 	get_user_ns(dst->scope);
 	dst->exec_origin = NULL;
+	if (dst->chain)
+		refcount_inc(&dst->chain->refs);
 }
 
 static int irrevia_cred_prepare(struct cred *new, const struct cred *old,
@@ -72,12 +83,20 @@ static void irrevia_drop_exec_origin(struct irrevia_cred *blob)
 	}
 }
 
+static void irrevia_drop_chain(struct irrevia_cred *blob)
+{
+	if (blob->chain && refcount_dec_and_test(&blob->chain->refs))
+		kfree(blob->chain);
+	blob->chain = NULL;
+}
+
 static void irrevia_cred_free(struct cred *cred)
 {
 	struct irrevia_cred *blob = irrevia_cred(cred);
 
 	put_user_ns(blob->scope);
 	irrevia_drop_exec_origin(blob);
+	irrevia_drop_chain(blob);
 }
 
 static int irrevia_measure_file(struct file *file, u8 *digest)
@@ -156,11 +175,54 @@ static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
 
 	if (bprm->is_check)
 		return 0;
+	irrevia_drop_chain(blob);
 	ret = deny_write_access(bprm->file);
 	if (ret)
 		return ret;
 	blob->exec_origin = get_file(bprm->file);
 	return irrevia_measure_image(bprm->file, &blob->origin);
+}
+
+static int irrevia_record_interpreter(struct linux_binprm *bprm, struct file *file)
+{
+	struct irrevia_cred *blob = irrevia_cred(bprm->cred);
+	struct irrevia_exec_chain *chain = blob->chain;
+	struct irrevia_image *image;
+	int ret;
+
+	if (!chain) {
+		chain = kzalloc_obj(*chain, GFP_KERNEL_ACCOUNT);
+		if (!chain)
+			return -ENOMEM;
+		refcount_set(&chain->refs, 1);
+		blob->chain = chain;
+	}
+	if (chain->count >= ARRAY_SIZE(chain->images))
+		return -ELOOP;
+	image = &chain->images[chain->count];
+	ret = irrevia_measure_image(file, image);
+	if (ret)
+		return ret;
+	chain->count++;
+
+	if (blob->origin.entry && !chain->admission) {
+		if (!image->entry ||
+		    (image->entry->purpose != IRREVIA_EXEC_CODE &&
+		     image->entry->purpose != IRREVIA_EXEC_HELPER))
+			chain->admission = -EACCES;
+		else
+			chain->admission = security_kernel_module_admission(file);
+	}
+	return 0;
+}
+
+static int irrevia_bprm_check_security(struct linux_binprm *bprm)
+{
+	const struct irrevia_cred *blob = irrevia_cred(bprm->cred);
+
+	if (blob->exec_origin == bprm->file)
+		return 0;
+	return irrevia_record_interpreter(bprm, bprm->file);
 }
 
 static bool irrevia_app_principal(const struct irrevia_cred *blob)
@@ -199,8 +261,14 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	if (!blob->scope)
 		blob->scope = get_user_ns(bprm->cred->user_ns);
 	blob->module_admission = -ENODATA;
-	if (entry && entry->purpose != IRREVIA_EXEC_CODE)
-		blob->module_admission = security_kernel_module_admission(blob->exec_origin);
+	if (entry && entry->purpose != IRREVIA_EXEC_CODE) {
+		if (blob->chain && blob->chain->admission)
+			blob->module_admission = blob->chain->admission;
+		else {
+			ret = security_kernel_module_admission(blob->exec_origin);
+			blob->module_admission = ret;
+		}
+	}
 	irrevia_drop_exec_origin(blob);
 	return 0;
 }
@@ -210,20 +278,22 @@ static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
 {
 	const struct irrevia_cred *blob = irrevia_cred(current_cred());
 	const struct irrevia_manifest_entry *principal = blob->principal.entry;
-	char value[320];
+	char value[352];
 	int len, ret;
 
 	if (attr != LSM_ATTR_CURRENT || !blob->scope)
 		return -EOPNOTSUPP;
 	len = scnprintf(value, sizeof(value),
-			"%s:%*phN uid=%u userns=%u image=sha384:%*phN purpose=%u inherited=%u module_admission=%d",
+			"%s:%*phN uid=%u userns=%u image=sha384:%*phN purpose=%u inherited=%u",
 			principal ? "manifest" : "sha384",
 			principal ? SHA256_DIGEST_SIZE : SHA384_DIGEST_SIZE,
 			principal ? principal->principal : blob->principal.digest,
 			__kuid_val(blob->uid), blob->scope->ns.inum,
 			SHA384_DIGEST_SIZE, blob->image.digest,
-			blob->image.entry ? blob->image.entry->purpose : 0,
-			blob->inherited, blob->module_admission);
+			blob->image.entry ? blob->image.entry->purpose : 0, blob->inherited);
+	len += scnprintf(value + len, sizeof(value) - len,
+			 " module_admission=%d interpreters=%u", blob->module_admission,
+			 blob->chain ? blob->chain->count : 0);
 	ret = lsm_fill_user_ctx(ctx, size, value, len + 1, irrevia_lsmid.id, 0);
 	return ret ?: 1;
 }
@@ -233,6 +303,8 @@ static struct security_hook_list irrevia_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(cred_transfer, irrevia_cred_transfer),
 	LSM_HOOK_INIT(cred_free, irrevia_cred_free),
 	LSM_HOOK_INIT(bprm_creds_for_exec, irrevia_bprm_creds_for_exec),
+	LSM_HOOK_INIT(bprm_check_security, irrevia_bprm_check_security),
+	LSM_HOOK_INIT(bprm_check_interp, irrevia_record_interpreter),
 	LSM_HOOK_INIT(bprm_creds_from_file, irrevia_bprm_creds_from_file),
 	LSM_HOOK_INIT(getselfattr, irrevia_getselfattr),
 };
