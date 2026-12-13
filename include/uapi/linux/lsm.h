@@ -67,6 +67,7 @@ struct lsm_ctx {
 #define LSM_ID_IPE		113
 /* Irrevia downstream identifier. */
 #define LSM_ID_IRREVIA_APP_PERMISSIONS	0x49525001
+#define LSM_ID_IRREVIA_BOOT_INTEGRITY	0x49525002
 
 /*
  * LSM_ATTR_XXX definitions identify different LSM attributes

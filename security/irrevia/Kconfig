@@ -1,5 +1,29 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
+config SECURITY_IRREVIA_BOOT_INTEGRITY
+	bool "Irrevia Boot Integrity Enforcement"
+	depends on SECURITY && X86_64 && STRICT_KERNEL_RWX
+	select SECURITYFS
+	select SECURITY_LOCKDOWN_LSM
+	select SECURITY_LOCKDOWN_LSM_EARLY
+	help
+	  Activate boot integrity restrictions when the x86 boot state reports
+	  Secure Boot or the kernel is passed boot_integrity=on. The decision
+	  is made once per boot. This policy is registered before normal LSM
+	  selection. Activation raises lockdown to confidentiality and
+	  enforces the Irrevia kexec, module, probe and BPF rules.
+
+config IRREVIA_BOOT_NO_NEW_PRIVS
+	bool "Set no_new_privs before userspace exec"
+	depends on SECURITY_IRREVIA_BOOT_INTEGRITY
+	default y
+	help
+	  Set no_new_privs before the first credential decision for every
+	  userspace exec. This build setting applies throughout the boot.
+	  Children inherit the flag. Set-ID modes and file capabilities
+	  cannot add privileges during exec, so assign service privileges
+	  before launching the service image.
+
 config SECURITY_IRREVIA_APP_PERMISSIONS
 	bool "Irrevia Application Permissions"
 	depends on SECURITY && MODULE_SIG_BUILD_KEY_ONLY && STRICT_KERNEL_RWX

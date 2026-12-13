@@ -13,6 +13,7 @@
 #include <linux/slab.h>
 #include <linux/fs.h>
 #include <linux/kexec.h>
+#include <linux/irrevia_boot_integrity.h>
 #include <linux/mutex.h>
 #include <linux/list.h>
 #include <linux/liveupdate.h>
@@ -1115,6 +1116,9 @@ late_initcall(kexec_core_sysctl_init);
 bool kexec_load_permitted(int kexec_image_type)
 {
 	struct kexec_load_limit *limit;
+
+	if (irrevia_boot_integrity_active())
+		return false;
 
 	/*
 	 * Only the superuser can use the kexec syscall and if it has not
