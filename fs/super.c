@@ -1799,6 +1799,7 @@ int setup_bdev_super(struct super_block *sb, int sb_flags,
 		sb->s_iflags |= SB_I_STABLE_WRITES;
 	spin_unlock(&sb_lock);
 
+	irrevia_tep_set_bdev(sb);
 	snprintf(sb->s_id, sizeof(sb->s_id), "%pg", bdev);
 	shrinker_debugfs_rename(sb->s_shrink, "sb-%s:%s", sb->s_type->name,
 				sb->s_id);

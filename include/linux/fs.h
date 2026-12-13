@@ -2932,6 +2932,15 @@ extern struct file * open_exec(const char *);
 /* fs/dcache.c -- generic fs support functions */
 extern bool is_subdir(struct dentry *, struct dentry *);
 extern bool path_is_under(const struct path *, const struct path *);
+#ifdef CONFIG_SECURITY_IRREVIA_TEP
+bool irrevia_tep_path_allowed(const struct path *path, kuid_t owner);
+bool irrevia_tep_inode_allowed(struct inode *inode, kuid_t owner);
+void irrevia_tep_set_bdev(struct super_block *sb);
+#else
+static inline void irrevia_tep_set_bdev(struct super_block *sb)
+{
+}
+#endif
 u64 vfsmount_to_propagation_flags(struct vfsmount *mnt);
 
 extern char *file_path(struct file *, char *, int);

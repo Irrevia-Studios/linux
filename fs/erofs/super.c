@@ -754,6 +754,8 @@ static int erofs_fc_fill_super(struct super_block *sb, struct fs_context *fc)
 	err = erofs_read_superblock(sb);
 	if (err)
 		return err;
+	if (sbi->devs->extra_devices || test_opt(&sbi->opt, INODE_SHARE))
+		sb->s_iflags |= SB_I_EXTERNAL_DATA;
 
 	if (sb->s_blocksize_bits != sbi->blkszbits) {
 		if (erofs_is_fileio_mode(sbi)) {

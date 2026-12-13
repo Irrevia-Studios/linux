@@ -179,6 +179,39 @@ exceptions.
 It applies before exec credential preparation, including for the first
 userspace process. The kernel build controls this setting.
 
+``CONFIG_SECURITY_IRREVIA_TEP`` checks the held file at exec, opened
+interpreter, executable mmap, and mprotect decisions. Select
+``irrevia_tep`` in the authenticated stack. The owner list
+``CONFIG_IRREVIA_TEP_OWNER_UIDS`` permits initial-namespace owners
+through UID 1000, with host UID 0 always trusted. The same checks apply
+wherever a package is mounted. An ordinary user holding host authority
+to change ownership or permissions cannot use it to gain TEP approval.
+
+The kernel checks the underlying file and each directory up to the mount
+namespace root. It examines file and directory owners, mode bits, and the
+effective POSIX ACL write grants, including on read-only mounts. An ACL
+whose write authority cannot be established from cache blocks executable
+access. The mount and rename sequences must stay stable through the walk.
+The policy applies the same write-authority check to original mounts,
+inherited views, and file and directory bind mounts on supported local
+filesystems. Bind mounts share the backing inode with other views, so
+its mode and ACL checks also apply to a read-only bind. Detached and
+idmapped mounts and opaque backing such as OverlayFS or remote
+filesystems require separate policy before they can provide executable
+paths.
+
+Track mutable file history from inode creation. Ownership or permission
+changes, ACLs, writable descriptors, and shared writable mappings can
+expose an inode to a user. The exposure survives later permission
+changes and applies across aliases of that inode. Host UID values
+above 1000 and writers in child user namespaces are untrusted for this
+purpose. A mutable inode with unavailable history requires a fresh
+trusted installation. Eviction, remount, and reboot can leave history
+unavailable. Admission can instead use a single-device read-only
+filesystem mounted on an enforcing dm-verity table with locked backing
+devices. Configure executable authenticity through enforcing IPE
+policy, including for store packages on signed dm-verity images.
+
 * ``security_mmap_file()`` runs before mapping in both the user mmap path
   and ``vm_mmap()``. ``security_file_mprotect()`` sees effective protection
   changes, including cases where personality changes the requested flags.
