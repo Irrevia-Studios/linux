@@ -158,6 +158,25 @@ artifact purpose, and a denial by each required LSM.
 Executable authority and boot integrity
 ---------------------------------------
 
+``CONFIG_SECURITY_IRREVIA_BOOT_INTEGRITY`` installs an early LSM on x86-64.
+It activates from the firmware-reported Secure Boot state or from
+``boot_integrity=on``. The activation is monotonic through boot and needs
+read-only kernel data. The securityfs ``irrevia_boot_integrity`` file
+reports the firmware state, active policy, and the ``no_new_privs`` setting.
+
+While active, the kernel forces secure execution, requires module
+signatures, and raises early Lockdown to confidentiality. Lockdown can
+only increase from the mode requested by the build or command line.
+It handles hibernation, resume, and restricted kernel interfaces.
+The Irrevia policy also denies all kexec loads, including signed images,
+native probe registration, and selected BPF program types and operations.
+A later authenticated program admission policy must supply any approved
+exceptions.
+
+``CONFIG_IRREVIA_BOOT_NO_NEW_PRIVS`` defaults on for this build profile.
+It applies before exec credential preparation, including for the first
+userspace process. The kernel build controls this setting.
+
 * ``security_mmap_file()`` runs before mapping in both the user mmap path
   and ``vm_mmap()``. ``security_file_mprotect()`` sees effective protection
   changes, including cases where personality changes the requested flags.

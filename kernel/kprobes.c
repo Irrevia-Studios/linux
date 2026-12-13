@@ -23,6 +23,7 @@
 #include <linux/kprobes.h>
 #include <linux/hash.h>
 #include <linux/init.h>
+#include <linux/irrevia_boot_integrity.h>
 #include <linux/slab.h>
 #include <linux/stddef.h>
 #include <linux/export.h>
@@ -2142,6 +2143,9 @@ int register_kprobe(struct kprobe *p)
 	kprobe_opcode_t *addr;
 	bool on_func_entry;
 
+	if (irrevia_boot_integrity_active())
+		return -EPERM;
+
 	/* Canonicalize probe address from symbol */
 	addr = _kprobe_addr(p->addr, p->symbol_name, p->offset, &on_func_entry);
 	if (IS_ERR(addr))
@@ -2685,6 +2689,9 @@ int register_kretprobe(struct kretprobe *rp)
 	int i;
 	void *addr;
 	bool on_func_entry;
+
+	if (irrevia_boot_integrity_active())
+		return -EPERM;
 
 	addr = _kprobe_addr(rp->kp.addr, rp->kp.symbol_name, rp->kp.offset, &on_func_entry);
 	if (IS_ERR(addr))

@@ -35,6 +35,7 @@
 #include <linux/swap.h>
 #include <linux/string.h>
 #include <linux/init.h>
+#include <linux/irrevia_boot_integrity.h>
 #include <linux/sched/mm.h>
 #include <linux/sched/coredump.h>
 #include <linux/sched/exec_state.h>
@@ -2046,6 +2047,11 @@ static int exec_binprm(struct linux_binprm *bprm)
 static int bprm_execve(struct linux_binprm *bprm)
 {
 	int retval;
+
+	if (IS_ENABLED(CONFIG_IRREVIA_BOOT_NO_NEW_PRIVS) && !bprm->is_check)
+		task_set_no_new_privs(current);
+	if (irrevia_boot_integrity_active())
+		bprm->force_secureexec = true;
 
 	retval = prepare_bprm_creds(bprm);
 	if (retval)
