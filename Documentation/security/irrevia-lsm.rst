@@ -42,7 +42,7 @@ record on success and fork inherits it. The ``LSM_ATTR_CURRENT`` result for
 ``LSM_ID_IRREVIA_APP_PERMISSIONS`` exposes this evidence to the current
 process. It has the form ``<manifest|sha384>:<principal> uid=<uid>
 userns=<inum> image=sha384:<digest> purpose=<number> inherited=<0|1>
-module_admission=<errno>``.
+module_admission=<errno> interpreters=<count>``.
 A purpose of zero denotes an image without a manifest match. Qualification
 for system authority requires the separate admission checks below.
 
@@ -76,8 +76,10 @@ evidence for the subsequent code admission policy.
   image presented for format handling. Record the original payload and
   resolved interpreter images in the pending exec state. In the ELF path,
   the ``PT_INTERP`` file is separately opened before ``begin_new_exec()``.
-  Provide its held file to the native admission decision before publishing
-  privileged credentials. A direct invocation of the dynamic linker
+  ``security_bprm_check_interp()`` provides that held interpreter to the
+  admission query. Each interpreter in a manifest-backed chain needs a
+  matching code or helper entry and a successful module-policy query.
+  A direct invocation of the dynamic linker
   needs an authenticated target and launch path for system authority.
 * ``security_bprm_creds_from_file()`` runs in ``begin_new_exec()`` after
   ``bprm_fill_uid()``. Combine the candidate credentials, the old principal,

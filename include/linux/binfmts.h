@@ -20,6 +20,7 @@ static inline bool current_is_userns_verified_exec(void)
 #endif
 
 #define CORENAME_MAX_SIZE 128
+#define MAX_BINFMT_INTERPRETER_DEPTH 5
 
 /* Interpreter selection staged by a bpf binfmt_misc handler. */
 struct binfmt_misc_bpf {
