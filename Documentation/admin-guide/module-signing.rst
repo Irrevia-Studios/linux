@@ -286,6 +286,12 @@ a signature mismatch will not be permitted to load.
 
 Any module that has an unparsable signature will be rejected.
 
+``CONFIG_MODULE_SIG_BUILD_KEY_ONLY`` requires a direct signature from the
+single signing certificate extracted from ``CONFIG_MODULE_SIG_KEY``. The
+kernel rejects module loading if that certificate fails to initialize. Use
+one certificate in the key input and use the matching private key to sign
+each module for the build.
+
 
 =========================================
 Administering/protecting the private key

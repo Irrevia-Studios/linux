@@ -31,6 +31,8 @@ extern int pkcs7_get_content_data(const struct pkcs7_message *pkcs7,
  */
 extern int pkcs7_validate_trust(struct pkcs7_message *pkcs7,
 				struct key *trust_keyring);
+extern int pkcs7_validate_direct_signer(struct pkcs7_message *pkcs7,
+					struct key *trust_keyring);
 
 /*
  * pkcs7_verify.c

@@ -186,3 +186,31 @@ int pkcs7_validate_trust(struct pkcs7_message *pkcs7,
 	return cached_ret;
 }
 EXPORT_SYMBOL_GPL(pkcs7_validate_trust);
+
+#ifdef CONFIG_MODULE_SIG_BUILD_KEY_ONLY
+int pkcs7_validate_direct_signer(struct pkcs7_message *pkcs7,
+				 struct key *trust_keyring)
+{
+	struct pkcs7_signed_info *sinfo = pkcs7->signed_infos;
+	struct key *key;
+	int ret;
+
+	if (!sinfo || sinfo->next)
+		return -EBADMSG;
+	if (sinfo->blacklisted)
+		return -EKEYREJECTED;
+	if (sinfo->unsupported_crypto)
+		return -ENOPKG;
+
+	/* Match the signer itself and verify its signature over the data. */
+	key = find_asymmetric_key(trust_keyring, sinfo->sig->auth_ids[0],
+				  NULL, NULL, false);
+	if (IS_ERR(key))
+		return PTR_ERR(key);
+	ret = key_validate(key);
+	if (!ret)
+		ret = verify_signature(key, sinfo->sig);
+	key_put(key);
+	return ret;
+}
+#endif

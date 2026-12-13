@@ -268,6 +268,15 @@ config MODULE_SIG_BUILTIN_ONLY
 	  keyring, even when the secondary trusted keyring is available.
 	  Other kernel signature consumers retain their own trust settings.
 
+config MODULE_SIG_BUILD_KEY_ONLY
+	bool "Require module signatures from the kernel build key"
+	depends on MODULE_SIG_FORCE
+	help
+	  Require the single certificate extracted from MODULE_SIG_KEY to
+	  verify module signatures directly. Additional built-in certificates
+	  are available to other signature consumers. Use one signing
+	  certificate in the build key input.
+
 if MODULE_SIG || IMA_APPRAISE_MODSIG
 
 config MODULE_SIG_ALL

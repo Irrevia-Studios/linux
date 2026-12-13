@@ -12,12 +12,16 @@
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/uidgid.h>
+#include <linux/unaligned.h>
 #include <linux/verification.h>
 #include <keys/asymmetric-type.h>
 #include <keys/system_keyring.h>
 #include <crypto/pkcs7.h>
 
 static struct key *builtin_trusted_keys __ro_after_init;
+#ifdef CONFIG_MODULE_SIG_BUILD_KEY_ONLY
+static struct key *module_build_keys __ro_after_init;
+#endif
 #ifdef CONFIG_SECONDARY_TRUSTED_KEYRING
 static struct key *secondary_trusted_keys __ro_after_init;
 #endif
@@ -295,6 +299,45 @@ static __init int load_system_certificate_list(void)
 }
 late_initcall(load_system_certificate_list);
 
+#ifdef CONFIG_MODULE_SIG_BUILD_KEY_ONLY
+static int __init load_module_build_key(void)
+{
+	const u8 *cert = system_certificate_list;
+	struct key *keyring;
+	int ret;
+
+	/* Require one complete DER certificate in the module key input. */
+	if (module_cert_size < 4 || cert[0] != 0x30 || cert[1] != 0x82 ||
+	    module_cert_size != get_unaligned_be16(cert + 2) + 4) {
+		pr_err("Module build-key verification requires one DER certificate\n");
+		return -EINVAL;
+	}
+
+	keyring = keyring_alloc(".module_build_keys", GLOBAL_ROOT_UID,
+				GLOBAL_ROOT_GID, current_cred(),
+				KEY_POS_SEARCH | KEY_POS_WRITE,
+				KEY_ALLOC_NOT_IN_QUOTA, NULL, NULL);
+	if (IS_ERR(keyring))
+		return PTR_ERR(keyring);
+
+	ret = x509_load_certificate_list(system_certificate_list,
+					 module_cert_size, keyring);
+	if (!ret && keyring->keys.nr_leaves_on_tree != 1) {
+		pr_err("Module build-key verification requires one signing key\n");
+		ret = -EINVAL;
+	}
+	if (!ret)
+		ret = keyring_restrict(make_key_ref(keyring, true), NULL, NULL);
+	if (ret) {
+		key_put(keyring);
+		return ret;
+	}
+	module_build_keys = keyring;
+	return 0;
+}
+late_initcall(load_module_build_key);
+#endif
+
 #ifdef CONFIG_SYSTEM_DATA_VERIFICATION
 
 /**
@@ -356,7 +399,12 @@ int verify_pkcs7_message_sig(const void *data, size_t len,
 			goto error;
 		}
 	}
-	ret = pkcs7_validate_trust(pkcs7, trusted_keys);
+#ifdef CONFIG_MODULE_SIG_BUILD_KEY_ONLY
+	if (trusted_keys == module_build_keys)
+		ret = pkcs7_validate_direct_signer(pkcs7, trusted_keys);
+	else
+#endif
+		ret = pkcs7_validate_trust(pkcs7, trusted_keys);
 	if (ret < 0) {
 		if (ret == -ENOKEY)
 			pr_devel("PKCS#7 signature not signed with a trusted key\n");
@@ -417,6 +465,19 @@ int verify_pkcs7_signature(const void *data, size_t len,
 	return ret;
 }
 EXPORT_SYMBOL_GPL(verify_pkcs7_signature);
+
+#ifdef CONFIG_MODULE_SIG_BUILD_KEY_ONLY
+int verify_pkcs7_module_build_signature(const void *data, size_t len,
+					const void *raw_pkcs7, size_t pkcs7_len)
+{
+	if (!module_build_keys)
+		return -ENOKEY;
+
+	return verify_pkcs7_signature(data, len, raw_pkcs7, pkcs7_len,
+				      module_build_keys, VERIFYING_MODULE_SIGNATURE,
+				      NULL, NULL);
+}
+#endif
 
 #endif /* CONFIG_SYSTEM_DATA_VERIFICATION */
 
