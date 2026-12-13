@@ -41,7 +41,8 @@ and scope. The loaded image retains its own measurement. Exec publishes the
 record on success and fork inherits it. The ``LSM_ATTR_CURRENT`` result for
 ``LSM_ID_IRREVIA_APP_PERMISSIONS`` exposes this evidence to the current
 process. It has the form ``<manifest|sha384>:<principal> uid=<uid>
-userns=<inum> image=sha384:<digest> purpose=<number> inherited=<0|1>``.
+userns=<inum> image=sha384:<digest> purpose=<number> inherited=<0|1>
+module_admission=<errno>``.
 A purpose of zero denotes an image without a manifest match. Qualification
 for system authority requires the separate admission checks below.
 
@@ -123,28 +124,34 @@ directly with that key. This prevents either another built-in key or a
 certificate issued by the build key from authorizing a module. The build
 workflow supplies the public certificate and handles private-key retirement.
 
-The privileged executable check additionally needs authenticated artifact
-purpose and a manifest binding to the exact executed bytes. Before assigning
-ID 0, require an explicit decision from each admission component required
-by the effective profile. Use the executing subject and the held file.
+The executable identity records the result of
+``security_kernel_module_admission()`` for a manifest-matched payload. Hold
+the exact file against writes until the query completes, including through
+interpreter dispatch. The query checks each active provider of the pre-read
+and post-read module-file hooks, using the actual current subject. At least
+one native LSM must authorize the file. A manifest match and a successful
+query provide evidence for the later privileged execution decision.
 
 * SELinux's ``selinux_kernel_load_from_file()`` checks the current SID,
   descriptor use, and ``SYSTEM__MODULE_LOAD`` against the file SID.
-  Preserve that caller-sensitive decision as well as ordinary exec policy.
+  The admission query requires an initialized, enforcing policy and
+  applies the same permissions with strict AVC decisions.
 * IPE maps ``READING_MODULE`` to ``IPE_OP_KERNEL_MODULE`` and checks
   execution separately through its exec and executable-mapping hooks.
-  Both policy decisions matter for a trusted executable.
-* IMA's post-read hook appraises whole-file reads with the buffer and
-  records measurement state. Reuse appraisal against the held bytes at
-  an explicit evaluation boundary with defined measurement semantics.
+  Admission requires a matching allow rule for the module operation in
+  enforcing mode, including the boot-verified cutoff.
+* IMA applies the module appraisal rule and verifies the file's
+  ``security.ima`` evidence against a fresh digest. The query uses a private
+  measurement record and disables appraisal repair.
 * LoadPin's ``loadpin_check()`` can establish the first filesystem pin.
-  An executable qualification query needs a side-effect-free origin
-  decision against an established pin or authenticated boot policy.
+  The admission query accepts an established enforcing pin or an approved
+  verity device without establishing a new pin.
+* BPF can apply additional rules through ``kernel_module_admission``. Its
+  return value can deny admission. The native decisions supply the
+  required evidence.
 
-These entry points identify the existing decisions and their side effects.
-Use a generic admission API for the executable query when it can preserve
-those semantics. Closed module-loading state and ``CAP_SYS_MODULE`` remain
-checks on the actual module syscall. Before enabling ID 0, exercise a
+Closed module-loading state and ``CAP_SYS_MODULE`` remain checks on the
+actual module syscall. Before enabling ID 0, exercise a
 revoked key, an unrelated built-in key, a valid signature for the wrong
 artifact purpose, and a denial by each required LSM.
 

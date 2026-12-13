@@ -518,6 +518,7 @@ int security_kernel_post_load_data(char *buf, loff_t size,
 				   char *description);
 int security_kernel_read_file(struct file *file, enum kernel_read_file_id id,
 			      bool contents);
+int security_kernel_module_admission(struct file *file);
 int security_kernel_post_read_file(struct file *file, char *buf, loff_t size,
 				   enum kernel_read_file_id id);
 int security_task_fix_setuid(struct cred *new, const struct cred *old,

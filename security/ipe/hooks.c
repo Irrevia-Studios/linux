@@ -177,6 +177,14 @@ int ipe_kernel_read_file(struct file *file, enum kernel_read_file_id id,
 	return ipe_evaluate_event(&ctx);
 }
 
+int ipe_kernel_module_admission(struct file *file)
+{
+	struct ipe_eval_ctx ctx = IPE_EVAL_CTX_INIT;
+
+	ipe_build_eval_ctx(&ctx, file, IPE_OP_KERNEL_MODULE, IPE_HOOK_KERNEL_READ);
+	return ipe_evaluate_module_admission(&ctx);
+}
+
 /**
  * ipe_kernel_load_data() - ipe security hook function for kernel load data.
  * @id: Supplies the enumeration identifying the purpose of the load.

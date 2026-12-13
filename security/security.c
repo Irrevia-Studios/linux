@@ -3005,6 +3005,53 @@ int security_kernel_post_read_file(struct file *file, char *buf, loff_t size,
 }
 EXPORT_SYMBOL_GPL(security_kernel_post_read_file);
 
+static bool lsm_has_module_admission(const struct lsm_id *id)
+{
+	struct lsm_static_call *scall;
+
+	lsm_for_each_hook(scall, kernel_module_admission) {
+		if (scall->hl->lsmid == id)
+			return true;
+	}
+	return false;
+}
+
+/**
+ * security_kernel_module_admission() - Check module policy for an executable
+ * @file: the held executable file
+ *
+ * Evaluate active file-based module admission policies using the current
+ * subject. The caller supplies the held file and owns content verification
+ * and executable purpose checks. A missing evaluation blocks admission.
+ * The query leaves first-load and module loader state to actual loads.
+ *
+ * Return: 0 on explicit admission, negative errno otherwise.
+ */
+int security_kernel_module_admission(struct file *file)
+{
+	struct lsm_static_call *scall;
+	bool native_check = false;
+
+	lsm_for_each_hook(scall, kernel_read_file) {
+		if (!lsm_has_module_admission(scall->hl->lsmid))
+			return -EOPNOTSUPP;
+	}
+	lsm_for_each_hook(scall, kernel_post_read_file) {
+		if (!lsm_has_module_admission(scall->hl->lsmid))
+			return -EOPNOTSUPP;
+	}
+
+	lsm_for_each_hook(scall, kernel_module_admission) {
+		int ret = scall->hl->hook.kernel_module_admission(file);
+
+		if (ret)
+			return ret < 0 ? ret : -EACCES;
+		if (scall->hl->lsmid->id != LSM_ID_BPF)
+			native_check = true;
+	}
+	return native_check ? 0 : -EACCES;
+}
+
 /**
  * security_kernel_load_data() - Load data provided by userspace
  * @id: data identifier

@@ -80,5 +80,6 @@ struct ipe_decision ipe_evaluate_policy(const struct ipe_eval_ctx *ctx,
 				       const struct ipe_parsed_policy *policy,
 				       bool boot_verified_disabled);
 int ipe_evaluate_event(const struct ipe_eval_ctx *const ctx);
+int ipe_evaluate_module_admission(const struct ipe_eval_ctx *ctx);
 
 #endif /* _IPE_EVAL_H */

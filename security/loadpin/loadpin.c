@@ -208,6 +208,18 @@ static int loadpin_load_data(enum kernel_load_data_id id, bool contents)
 	return loadpin_check(NULL, (enum kernel_read_file_id) id);
 }
 
+static int loadpin_module_admission(struct file *file)
+{
+	const struct super_block *root = file->f_path.mnt->mnt_sb;
+	const struct super_block *pin = READ_ONCE(pinned_root);
+
+	if (!READ_ONCE(enforce) || ignore_read_file_id[READING_MODULE] || IS_ERR(pin))
+		return -EACCES;
+	if (root == pin || dm_verity_loadpin_is_bdev_trusted(root->s_bdev))
+		return 0;
+	return -EACCES;
+}
+
 static const struct lsm_id loadpin_lsmid = {
 	.name = "loadpin",
 	.id = LSM_ID_LOADPIN,
@@ -216,6 +228,7 @@ static const struct lsm_id loadpin_lsmid = {
 static struct security_hook_list loadpin_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(sb_free_security, loadpin_sb_free_security),
 	LSM_HOOK_INIT(kernel_read_file, loadpin_read_file),
+	LSM_HOOK_INIT(kernel_module_admission, loadpin_module_admission),
 	LSM_HOOK_INIT(kernel_load_data, loadpin_load_data),
 };
 

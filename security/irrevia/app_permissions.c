@@ -26,6 +26,7 @@ struct irrevia_cred {
 	struct irrevia_image image;
 	struct irrevia_image principal;
 	kuid_t uid;
+	int module_admission;
 	bool inherited;
 };
 
@@ -52,8 +53,7 @@ static void irrevia_cred_transfer(struct cred *new, const struct cred *old)
 
 	*dst = *src;
 	get_user_ns(dst->scope);
-	if (dst->exec_origin)
-		get_file(dst->exec_origin);
+	dst->exec_origin = NULL;
 }
 
 static int irrevia_cred_prepare(struct cred *new, const struct cred *old,
@@ -63,13 +63,21 @@ static int irrevia_cred_prepare(struct cred *new, const struct cred *old,
 	return 0;
 }
 
+static void irrevia_drop_exec_origin(struct irrevia_cred *blob)
+{
+	if (blob->exec_origin) {
+		allow_write_access(blob->exec_origin);
+		fput(blob->exec_origin);
+		blob->exec_origin = NULL;
+	}
+}
+
 static void irrevia_cred_free(struct cred *cred)
 {
 	struct irrevia_cred *blob = irrevia_cred(cred);
 
 	put_user_ns(blob->scope);
-	if (blob->exec_origin)
-		fput(blob->exec_origin);
+	irrevia_drop_exec_origin(blob);
 }
 
 static int irrevia_measure_file(struct file *file, u8 *digest)
@@ -148,11 +156,11 @@ static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
 
 	if (bprm->is_check)
 		return 0;
-	ret = irrevia_measure_image(bprm->file, &blob->origin);
+	ret = deny_write_access(bprm->file);
 	if (ret)
 		return ret;
 	blob->exec_origin = get_file(bprm->file);
-	return 0;
+	return irrevia_measure_image(bprm->file, &blob->origin);
 }
 
 static bool irrevia_app_principal(const struct irrevia_cred *blob)
@@ -190,8 +198,10 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	}
 	if (!blob->scope)
 		blob->scope = get_user_ns(bprm->cred->user_ns);
-	fput(blob->exec_origin);
-	blob->exec_origin = NULL;
+	blob->module_admission = -ENODATA;
+	if (entry && entry->purpose != IRREVIA_EXEC_CODE)
+		blob->module_admission = security_kernel_module_admission(blob->exec_origin);
+	irrevia_drop_exec_origin(blob);
 	return 0;
 }
 
@@ -206,14 +216,14 @@ static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
 	if (attr != LSM_ATTR_CURRENT || !blob->scope)
 		return -EOPNOTSUPP;
 	len = scnprintf(value, sizeof(value),
-			"%s:%*phN uid=%u userns=%u image=sha384:%*phN purpose=%u inherited=%u",
+			"%s:%*phN uid=%u userns=%u image=sha384:%*phN purpose=%u inherited=%u module_admission=%d",
 			principal ? "manifest" : "sha384",
 			principal ? SHA256_DIGEST_SIZE : SHA384_DIGEST_SIZE,
 			principal ? principal->principal : blob->principal.digest,
 			__kuid_val(blob->uid), blob->scope->ns.inum,
 			SHA384_DIGEST_SIZE, blob->image.digest,
 			blob->image.entry ? blob->image.entry->purpose : 0,
-			blob->inherited);
+			blob->inherited, blob->module_admission);
 	ret = lsm_fill_user_ctx(ctx, size, value, len + 1, irrevia_lsmid.id, 0);
 	return ret ?: 1;
 }
