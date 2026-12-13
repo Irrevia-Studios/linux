@@ -3,12 +3,16 @@
 #include <linux/binfmts.h>
 #include <linux/cred.h>
 #include <linux/dcache.h>
+#include <linux/elf.h>
 #include <linux/file.h>
 #include <linux/fs_struct.h>
+#include <linux/fsverity.h>
 #include <linux/init.h>
 #include <linux/lsm_hooks.h>
+#include <linux/mman.h>
 #include <linux/namei.h>
 #include <linux/refcount.h>
+#include <linux/sched.h>
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/user_namespace.h>
@@ -24,6 +28,8 @@ struct irrevia_exec_chain {
 	refcount_t refs;
 	unsigned int count;
 	int admission;
+	struct file *protected_file;
+	bool mutable_interpreter;
 	struct irrevia_image images[MAX_BINFMT_INTERPRETER_DEPTH + 1];
 };
 
@@ -37,6 +43,7 @@ struct irrevia_cred {
 	kuid_t uid;
 	int module_admission;
 	bool inherited;
+	bool principal_build_trusted;
 };
 
 static struct lsm_blob_sizes irrevia_blobs __ro_after_init = {
@@ -85,8 +92,15 @@ static void irrevia_drop_exec_origin(struct irrevia_cred *blob)
 
 static void irrevia_drop_chain(struct irrevia_cred *blob)
 {
-	if (blob->chain && refcount_dec_and_test(&blob->chain->refs))
-		kfree(blob->chain);
+	struct irrevia_exec_chain *chain = blob->chain;
+
+	if (chain && refcount_dec_and_test(&chain->refs)) {
+		if (chain->protected_file) {
+			allow_write_access(chain->protected_file);
+			fput(chain->protected_file);
+		}
+		kfree(chain);
+	}
 	blob->chain = NULL;
 }
 
@@ -204,6 +218,8 @@ static int irrevia_record_interpreter(struct linux_binprm *bprm, struct file *fi
 	if (ret)
 		return ret;
 	chain->count++;
+	if (!fsverity_active(file_inode(file)))
+		chain->mutable_interpreter = true;
 
 	if (blob->origin.entry && !chain->admission) {
 		if (!image->entry ||
@@ -231,6 +247,116 @@ static bool irrevia_app_principal(const struct irrevia_cred *blob)
 			       blob->principal.entry->purpose == IRREVIA_EXEC_APP);
 }
 
+static bool irrevia_system_scope(const struct irrevia_cred *blob)
+{
+	return blob->chain && blob->chain->protected_file;
+}
+
+#ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES
+static bool irrevia_needs_system_scope(const struct cred *cred)
+{
+	return cred->user_ns == &init_user_ns &&
+	       (uid_eq(cred->uid, GLOBAL_ROOT_UID) || uid_eq(cred->euid, GLOBAL_ROOT_UID) ||
+		uid_eq(cred->suid, GLOBAL_ROOT_UID) || uid_eq(cred->fsuid, GLOBAL_ROOT_UID) ||
+		cap_raised(cred->cap_permitted, CAP_MAC_ADMIN));
+}
+
+static int irrevia_qualify_system_role(struct linux_binprm *bprm,
+				      struct irrevia_cred *blob)
+{
+	const struct irrevia_manifest_entry *entry = blob->origin.entry;
+	struct irrevia_exec_chain *chain = blob->chain;
+	bool pid1 = task_tgid_nr(current) == 1;
+	bool required = pid1 || irrevia_needs_system_scope(bprm->cred);
+
+	if (!blob->principal_build_trusted || blob->inherited ||
+	    bprm->cred->user_ns != &init_user_ns || blob->scope != &init_user_ns ||
+	    __kuid_val(bprm->cred->euid) >= CONFIG_IRREVIA_FIRST_REGULAR_UID ||
+	    blob->exec_origin != bprm->file || memcmp(bprm->buf, ELFMAG, SELFMAG) ||
+	    (chain && chain->mutable_interpreter))
+		return required ? -EACCES : 0;
+	if (pid1 ? entry->purpose != IRREVIA_EXEC_INIT :
+	    (entry->purpose != IRREVIA_EXEC_SYSTEM &&
+	     entry->purpose != IRREVIA_EXEC_HELPER))
+		return required ? -EACCES : 0;
+
+	if (!chain) {
+		chain = kzalloc_obj(*chain, GFP_KERNEL_ACCOUNT);
+		if (!chain)
+			return -ENOMEM;
+		refcount_set(&chain->refs, 1);
+		blob->chain = chain;
+	}
+	chain->protected_file = blob->exec_origin;
+	blob->exec_origin = NULL;
+	bprm->force_secureexec = true;
+	return 0;
+}
+
+static int irrevia_check_system_credentials(const struct cred *new, const struct cred *old)
+{
+	if (irrevia_needs_system_scope(new) && !irrevia_system_scope(irrevia_cred(old)))
+		return -EACCES;
+	return 0;
+}
+
+static int irrevia_task_fix_setuid(struct cred *new, const struct cred *old, int flags)
+{
+	return irrevia_check_system_credentials(new, old);
+}
+
+static int irrevia_capset(struct cred *new, const struct cred *old,
+			  const kernel_cap_t *effective, const kernel_cap_t *inheritable,
+			  const kernel_cap_t *permitted)
+{
+	return irrevia_check_system_credentials(new, old);
+}
+
+static int irrevia_code_mmap(struct file *file, unsigned long reqprot,
+			     unsigned long prot, unsigned long flags)
+{
+	const struct irrevia_cred *blob = irrevia_cred(current_cred());
+	struct irrevia_image image;
+	unsigned int i;
+	int ret;
+
+	if (!(prot & PROT_EXEC) || !irrevia_system_scope(blob))
+		return 0;
+	if (!file || (prot & PROT_WRITE))
+		return -EACCES;
+	if (file == blob->chain->protected_file)
+		return 0;
+	if (!fsverity_active(file_inode(file)))
+		return -EACCES;
+	ret = irrevia_measure_image(file, &image);
+	if (ret)
+		return ret;
+	if (!image.entry)
+		return -EACCES;
+	if (image.entry->purpose == IRREVIA_EXEC_CODE)
+		return security_kernel_module_admission(file);
+	for (i = 0; i < blob->chain->count; i++) {
+		if (image.entry == blob->chain->images[i].entry)
+			return security_kernel_module_admission(file);
+	}
+	return -EACCES;
+}
+
+static int irrevia_code_mprotect(struct vm_area_struct *vma, unsigned long reqprot,
+				 unsigned long prot)
+{
+	const struct irrevia_cred *blob = irrevia_cred(current_cred());
+
+	if (!(prot & PROT_EXEC) || !irrevia_system_scope(blob))
+		return 0;
+	if (!vma->vm_file || vma->anon_vma || (prot & PROT_WRITE))
+		return -EACCES;
+	if (!(vma->vm_flags & VM_EXEC) && vma->vm_file != blob->chain->protected_file)
+		return -EACCES;
+	return 0;
+}
+#endif
+
 static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 				       const struct file *file)
 {
@@ -254,7 +380,7 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 		blob->principal = blob->origin;
 		if (entry && (entry->purpose == IRREVIA_EXEC_CODE ||
 			      (entry->purpose == IRREVIA_EXEC_INIT &&
-			       !is_global_init(current))))
+			       task_tgid_nr(current) != 1)))
 			blob->principal.entry = NULL;
 		blob->uid = bprm->cred->euid;
 	}
@@ -269,6 +395,13 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 			blob->module_admission = ret;
 		}
 	}
+	if (!blob->inherited)
+		blob->principal_build_trusted = blob->principal.entry && !blob->module_admission;
+#ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES
+	ret = irrevia_qualify_system_role(bprm, blob);
+	if (ret)
+		return ret;
+#endif
 	irrevia_drop_exec_origin(blob);
 	return 0;
 }
@@ -278,7 +411,7 @@ static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
 {
 	const struct irrevia_cred *blob = irrevia_cred(current_cred());
 	const struct irrevia_manifest_entry *principal = blob->principal.entry;
-	char value[352];
+	char value[416];
 	int len, ret;
 
 	if (attr != LSM_ATTR_CURRENT || !blob->scope)
@@ -294,6 +427,10 @@ static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
 	len += scnprintf(value + len, sizeof(value) - len,
 			 " module_admission=%d interpreters=%u", blob->module_admission,
 			 blob->chain ? blob->chain->count : 0);
+	len += scnprintf(value + len, sizeof(value) - len,
+			 " build_trusted=%u system_scope=%u pid1_qualified=%u",
+			 blob->principal_build_trusted, irrevia_system_scope(blob),
+			 task_tgid_nr(current) == 1 && irrevia_system_scope(blob));
 	ret = lsm_fill_user_ctx(ctx, size, value, len + 1, irrevia_lsmid.id, 0);
 	return ret ?: 1;
 }
@@ -307,6 +444,12 @@ static struct security_hook_list irrevia_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(bprm_check_interp, irrevia_record_interpreter),
 	LSM_HOOK_INIT(bprm_creds_from_file, irrevia_bprm_creds_from_file),
 	LSM_HOOK_INIT(getselfattr, irrevia_getselfattr),
+#ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES
+	LSM_HOOK_INIT(task_fix_setuid, irrevia_task_fix_setuid),
+	LSM_HOOK_INIT(capset, irrevia_capset),
+	LSM_HOOK_INIT(mmap_file, irrevia_code_mmap),
+	LSM_HOOK_INIT(file_mprotect, irrevia_code_mprotect),
+#endif
 };
 
 static int __init irrevia_init(void)
@@ -320,8 +463,11 @@ static int __init irrevia_init_manifest(void)
 {
 	int ret;
 
-	if (!irrevia_enabled)
+	if (!irrevia_enabled) {
+		if (IS_ENABLED(CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES))
+			panic("Irrevia system roles require Application Permissions in the LSM stack");
 		return 0;
+	}
 	if (!rodata_enabled)
 		panic("Irrevia Application Permissions requires read-only kernel data");
 	ret = irrevia_manifest_init();
