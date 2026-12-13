@@ -42,7 +42,8 @@ record on success and fork inherits it. The ``LSM_ATTR_CURRENT`` result for
 ``LSM_ID_IRREVIA_APP_PERMISSIONS`` exposes this evidence to the current
 process. It has the form ``<manifest|sha384>:<principal> uid=<uid>
 userns=<inum> image=sha384:<digest> purpose=<number> inherited=<0|1>
-module_admission=<errno> interpreters=<count>``.
+module_admission=<errno> interpreters=<count> build_trusted=<0|1>
+system_scope=<0|1> pid1_qualified=<0|1>``.
 A purpose of zero denotes an image without a manifest match. Qualification
 for system authority requires the separate admission checks below.
 
@@ -65,7 +66,23 @@ paths before enabling ``CONFIG_SECURITY_IRREVIA_APP_PERMISSIONS``. The
 kernel verifies the signature and sorted records before userspace starts.
 It matches the held exec file against the initial root's canonical path
 and the measured bytes. A code-only entry supplies executable mapping
-evidence for the subsequent code admission policy.
+evidence for runtime admission.
+
+``CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES`` activates privileged execution
+admission. Global PID 1 must exec an admitted ``init`` entry, including
+on re-exec. Host root and ``CAP_MAC_ADMIN`` require a system role at
+execution and credential changes. ``CONFIG_IRREVIA_FIRST_REGULAR_UID``
+defines the first regular account. An admitted app at a regular UID
+retains UID scope, as does an app invoking a system helper. Protected
+roles use ``AT_SECURE`` and the boot profile's ``no_new_privs`` setting.
+
+The kernel holds the approved main ELF file against writes while its
+protected credentials can be used. Separately opened ELF interpreters
+and executable dependencies require fs-verity and manifest admission.
+Anonymous executable mappings, writable executable mappings, and exec
+transitions with no admitted file are denied in protected roles. A
+protected payload that dispatches through a script interpreter needs
+the authenticated runtime integration before it can qualify.
 
 * ``security_bprm_creds_for_exec()`` runs in ``bprm_execve()`` after
   ``prepare_bprm_creds()`` and ``check_unsafe_exec()``. Inspect the original
