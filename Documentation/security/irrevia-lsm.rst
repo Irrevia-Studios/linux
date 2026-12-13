@@ -1,0 +1,198 @@
+.. SPDX-License-Identifier: GPL-2.0
+
+Irrevia LSM hook inventory
+==========================
+
+The Irrevia design combines Trusted Executable Paths, Boot Integrity
+Enforcement, Application Permissions, Host Process Integrity, and Verified
+Root Rollback Protection. Native code establishes the security facts and
+enforces mandatory decisions. BPF LSM programs can apply additional policy
+using kernel-established facts. The permission service authorizes app
+operations at restartable boundaries.
+
+LSM selection and execution context
+-----------------------------------
+
+``security/lsm_init.c`` uses ``CONFIG_LSM`` and accepts ``lsm=`` at boot.
+The stock Irrevia defconfig builds SELinux, IPE, and LoadPin. Its compiled
+order is ``landlock,lockdown,yama,integrity,bpf``. An authenticated boot
+profile must select each LSM required by its policy. Verify effective
+selection and enforcing state before accepting a privileged principal.
+
+The native dispatcher in ``security/security.c`` stops a permission check
+at a denial. A BPF LSM policy must preserve previous BPF return values
+that deny the operation. For BPF attachment, check the hook's BTF ID against
+``sleepable_lsm_hooks`` in ``kernel/bpf/bpf_lsm.c`` and inspect every caller
+for held locks. For example, ``mmap_file`` is listed there, while
+``file_mprotect`` runs under the mmap write lock and is absent from the
+list. Exec hooks run during a credential transition under the task's exec
+credential guard. Keep permission-service waits out of those hooks.
+
+Exec identity and PID 1
+-----------------------
+
+* ``security_bprm_creds_for_exec()`` runs in ``bprm_execve()`` after
+  ``prepare_bprm_creds()`` and ``check_unsafe_exec()``. Inspect the original
+  file and the pre-exec subject here. ``AT_EXECVE_CHECK`` stops after this
+  hook. An interpreter using that flag must bind a successful check to the
+  same file version it subsequently consumes.
+* ``security_bprm_check()`` runs in ``search_binary_handler()`` for each
+  image presented for format handling. Record the original payload and
+  resolved interpreter images in the pending exec state. In the ELF path,
+  the ``PT_INTERP`` file is separately opened before ``begin_new_exec()``.
+  Provide its held file to the native admission decision before publishing
+  privileged credentials. A direct invocation of the dynamic linker
+  needs an authenticated target and launch path for system authority.
+* ``security_bprm_creds_from_file()`` runs in ``begin_new_exec()`` after
+  ``bprm_fill_uid()``. Combine the candidate credentials, the old principal,
+  and the verified current image here. Account for the distinct file used
+  by ``execfd_creds``. The committing and committed hooks return void and
+  run around ``commit_creds()``. Use them for notifications and lifecycle
+  work after the fallible admission decision.
+* Credential blobs have prepare, blank allocation, transfer, and free
+  hooks. Stage an immutable principal reference in the new credential and
+  release it on failure or credential reclamation. Fork can share the
+  complete record. A credential transition preserves its recorded UID
+  and container scope. Establish kernel-worker and unclassified bootstrap
+  identities explicitly.
+* Separate effective principal, host UID and container scope, trust class,
+  and derivation from current-image evidence. The authenticated manifest
+  or install binding supplies the principal and canonical installed name.
+  A system helper may use its own verified image while carrying the
+  caller's app principal. Identity evidence stays distinct for apps that
+  share a signer or qualify for the same trust class.
+* Qualify global PID 1 through the same pre-commit decision for its first
+  image and each successful re-exec. Bind qualification to an explicit
+  boot role and verified code. The post-handoff image must also match the
+  approved root when rollback enforcement is active. A broker bootstrap
+  transition needs an authenticated role and the required MDWE,
+  ``AT_SECURE``, ``no_new_privs``, and Host Process Integrity facts.
+
+Module-equivalent admission
+---------------------------
+
+``finit_module()`` checks syscall authority with ``may_init_module()``
+before reading through ``kernel_read_file()``. The compressed route passes
+``READING_MODULE_COMPRESSED`` and appraises the decompressed image with
+``security_kernel_post_read_file()``. The memory-based ``init_module()``
+route uses ``security_kernel_load_data()`` and the corresponding post-load
+hook. ``module_sig_check()`` checks the signature and adjusts the module
+length before parsing ELF sections. Signature verification, actual load
+authority, and permission to load modules at runtime are distinct checks.
+
+``CONFIG_MODULE_SIG_BUILD_KEY_ONLY`` supplies an opt-in exact signer for
+actual module admission. The certificates extracted from ``MODULE_SIG_KEY``
+populate a private keyring that must contain a single key. Verification uses
+the module PKCS#7 format and revocation checks and verifies the signature
+directly with that key. This prevents either another built-in key or a
+certificate issued by the build key from authorizing a module. The build
+workflow supplies the public certificate and handles private-key retirement.
+
+The privileged executable check additionally needs authenticated artifact
+purpose and a manifest binding to the exact executed bytes. Before assigning
+ID 0, require an explicit decision from each admission component required
+by the effective profile. Use the executing subject and the held file.
+
+* SELinux's ``selinux_kernel_load_from_file()`` checks the current SID,
+  descriptor use, and ``SYSTEM__MODULE_LOAD`` against the file SID.
+  Preserve that caller-sensitive decision as well as ordinary exec policy.
+* IPE maps ``READING_MODULE`` to ``IPE_OP_KERNEL_MODULE`` and checks
+  execution separately through its exec and executable-mapping hooks.
+  Both policy decisions matter for a trusted executable.
+* IMA's post-read hook appraises whole-file reads with the buffer and
+  records measurement state. Reuse appraisal against the held bytes at
+  an explicit evaluation boundary with defined measurement semantics.
+* LoadPin's ``loadpin_check()`` can establish the first filesystem pin.
+  An executable qualification query needs a side-effect-free origin
+  decision against an established pin or authenticated boot policy.
+
+These entry points identify the existing decisions and their side effects.
+Use a generic admission API for the executable query when it can preserve
+those semantics. Closed module-loading state and ``CAP_SYS_MODULE`` remain
+checks on the actual module syscall. Before enabling ID 0, exercise a
+revoked key, an unrelated built-in key, a valid signature for the wrong
+artifact purpose, and a denial by each required LSM.
+
+Executable authority and boot integrity
+---------------------------------------
+
+* ``security_mmap_file()`` runs before mapping in both the user mmap path
+  and ``vm_mmap()``. ``security_file_mprotect()`` sees effective protection
+  changes, including cases where personality changes the requested flags.
+  Apply Trusted Executable Paths to the held backing file and its ancestry.
+  Resolve initial-namespace ownership, substitution rights, ACLs, aliases,
+  idmapping, and mount provenance. A system role needs immutable trusted
+  code at every executable mapping, including loaders and shared objects.
+* Review write alias creation and later permission changes alongside the
+  exec decision. IPE and SELinux already check executable mappings and
+  native MDWE restrictions apply independently. Apply scoped app policy to
+  anonymous executable memory with a restartable authorization point.
+* ``capset``, UID/GID transitions, and ``task_prctl`` expose proposed
+  changes. Check effective and retained host authority at native credential
+  transitions and actual operations, including ambient capability changes.
+  The mandatory capability set includes ``CAP_MAC_ADMIN``. Evaluate
+  ``CAP_SYS_MODULE`` and ``CAP_MAC_OVERRIDE`` against service requirements.
+* EFI's secure boot result feeds ``arch_get_secureboot()`` for existing
+  integrity policy. Latch Boot Integrity Enforcement using authenticated
+  boot inputs. Establish default ``no_new_privs`` before the first exec
+  credential decision and set secure execution before ELF supplies
+  ``AT_SECURE``. A boot flag that can weaken policy needs the same
+  authentication as the profile selecting the root and LSMs.
+* ``kexec_load()`` checks lockdown. In the file path, the existing lockdown
+  decision is tied to signature verification failure. Add an independent
+  native check for Boot Integrity Enforcement before either kexec path
+  commits, including validly signed images. Trace the hibernation and
+  resume entry points in ``kernel/power/hibernate.c`` separately.
+* BPF syscall admission, program loading, attachment and use have separate
+  boundaries. Use ``security_bpf()``, ``security_bpf_prog_load()``, and
+  the relevant native attachment checks. Cover links, pinned objects,
+  tokens, and map permissions. Review kprobes and ftrace, perf, and BPF
+  tracing that reaches kernel state through other paths. Qualified PID 1
+  delegation depends on an immutable manifest of approved programs.
+
+Permissions and protected processes
+-----------------------------------
+
+* ``file_open``, ``file_permission``, ``file_receive``, native and compat
+  ioctl hooks, and mapping hooks cover different stages of handle use.
+  Apply file scope and ownership to the actual resolved object. Include
+  inherited FDs, SCM_RIGHTS, pidfd access, device mmap, and handles opened
+  before the broker is ready. Combine device and socket checks with service
+  rules for camera, audio, location, network, capture, and similar grants.
+* Track lower-trust writes before readers consume the affected contents.
+  Walk truncation, write paths, writable faults, async writes, reflinks,
+  and copy-up to establish coverage. ``io_uring`` can override worker
+  credentials and has SQPOLL and command hooks. Attribute the operation
+  and policy generation to the original principal. Recheck the object,
+  rights and generation after a restartable wait.
+* ``security_create_user_ns()`` mediates namespace creation with the new
+  credentials. Check ``userns_install()`` for entering an existing
+  namespace. Host Process Integrity uses the initial user namespace as the
+  host boundary. A private mount or PID namespace can contain a guarded
+  host process. Enforce the policy at the receiving host endpoint.
+* ``security_ptrace_access_check()`` is reached by ptrace and related
+  checks for procfs, ``process_vm_*`` and ``pidfd_getfd()``. Audit their
+  differing access modes. Review existing descriptors and later use,
+  including proc memory writes, and apply ``task_kill`` where signals
+  carry control. Keep the target credential reference valid through the
+  decision. The permission service enforces higher-level IPC methods and
+  relies on authenticated original identities across relays.
+
+First verified root and handoff
+-------------------------------
+
+``fs/namespace.c`` has distinct checks for legacy mount, superblock
+creation, move, and pivot. File-descriptor mount operations can create a
+detached mount before attaching it. Use a native transaction at the actual
+commit point to pin the first approved mount. Check the requested root
+digest and integrity parameters before admission, publish the pin after a
+successful mount, and define behavior for failed and competing attempts.
+``security_sb_mount()`` alone covers legacy path operations.
+
+The dm-verity target exposes live-table properties. Hold the approved
+mapping across the mount transaction and protect table activation, reload,
+and removal in ``drivers/md/dm-ioctl.c`` and the device-mapper core. Check
+both pivot and move when qualifying the root switch. Match the post-handoff
+PID 1 and broker to that root. The enrolled deployment record, dedicated
+ticket authority, and hardware-bound nonce provide the authenticated boot
+inputs for the rollback decision.
