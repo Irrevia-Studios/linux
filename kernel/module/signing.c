@@ -63,6 +63,10 @@ int mod_verify_sig(const void *mod, struct load_info *info)
 	modlen -= sig_len + sizeof(ms);
 	info->len = modlen;
 
+	if (IS_ENABLED(CONFIG_MODULE_SIG_BUILD_KEY_ONLY))
+		return verify_pkcs7_module_build_signature(mod, modlen,
+							  mod + modlen, sig_len);
+
 	return verify_pkcs7_signature(mod, modlen, mod + modlen, sig_len,
 				      trusted_keys,
 				      VERIFYING_MODULE_SIGNATURE,
