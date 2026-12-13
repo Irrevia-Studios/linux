@@ -63,6 +63,9 @@ extern int verify_pkcs7_message_sig(const void *data, size_t len,
 				    void *ctx);
 extern int verify_pkcs7_module_build_signature(const void *data, size_t len,
 					      const void *raw_pkcs7, size_t pkcs7_len);
+extern int verify_pkcs7_build_manifest_signature(const void *data, size_t len,
+						const void *raw_pkcs7,
+						size_t pkcs7_len);
 
 #ifdef CONFIG_SIGNED_PE_FILE_VERIFICATION
 extern int verify_pefile_signature(const void *pebuf, unsigned pelen,

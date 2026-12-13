@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0
+
+obj-$(CONFIG_SECURITY_IRREVIA_APP_PERMISSIONS) += app_permissions.o manifest.o manifest_data.o
+
+$(obj)/manifest_data.o: $(CONFIG_IRREVIA_EXEC_MANIFEST) $(CONFIG_IRREVIA_EXEC_MANIFEST_SIGNATURE)

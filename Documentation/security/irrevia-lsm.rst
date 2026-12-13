@@ -31,6 +31,41 @@ credential guard. Keep permission-service waits out of those hooks.
 Exec identity and PID 1
 -----------------------
 
+The opt-in Application Permissions LSM establishes image and principal
+evidence in the pending exec credentials. Select ``irrevia_app_permissions``
+in ``CONFIG_LSM`` or the authenticated boot LSM order. The LSM reports a
+manifest-backed principal or an artifact-specific SHA-384 identity. The
+effective record carries its original UID and user namespace. An app that
+execs a manifest-approved system image or helper retains its app principal
+and scope. The loaded image retains its own measurement. Exec publishes the
+record on success and fork inherits it. The ``LSM_ATTR_CURRENT`` result for
+``LSM_ID_IRREVIA_APP_PERMISSIONS`` exposes this evidence to the current
+process. It has the form ``<manifest|sha384>:<principal> uid=<uid>
+userns=<inum> image=sha384:<digest> purpose=<number> inherited=<0|1>``.
+A purpose of zero denotes an image without a manifest match. Qualification
+for system authority requires the separate admission checks below.
+
+Build the manifest with ``scripts/irrevia/exec-manifest.py``. Each input
+line has a purpose, a 32-byte hexadecimal principal, an absolute installed
+path, and the source image path, separated by tabs. The output starts with
+the ASCII bytes ``IRREVIA-EXEC-1`` and a newline, followed by a little-endian
+32-bit record count. Each record contains the SHA-384 of the installed path,
+the SHA-384 of the complete image, the 32-byte principal, one purpose byte,
+then the path's little-endian 32-bit offset and 16-bit byte length. The path
+table directly follows the records. Each name is followed by a NUL byte.
+Sort by the two digests and require each pair to be unique. Purpose values
+1 through 6 represent
+``app``, ``system``, ``helper``, ``init``, ``broker``, and ``code``.
+
+Sign the output as detached DER PKCS#7 with the module build key. Set
+``CONFIG_IRREVIA_EXEC_MANIFEST`` and
+``CONFIG_IRREVIA_EXEC_MANIFEST_SIGNATURE`` to the manifest and signature
+paths before enabling ``CONFIG_SECURITY_IRREVIA_APP_PERMISSIONS``. The
+kernel verifies the signature and sorted records before userspace starts.
+It matches the held exec file against the initial root's canonical path
+and the measured bytes. A code-only entry supplies executable mapping
+evidence for the subsequent code admission policy.
+
 * ``security_bprm_creds_for_exec()`` runs in ``bprm_execve()`` after
   ``prepare_bprm_creds()`` and ``check_unsafe_exec()``. Inspect the original
   file and the pre-exec subject here. ``AT_EXECVE_CHECK`` stops after this

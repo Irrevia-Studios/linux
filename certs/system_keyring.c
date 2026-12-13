@@ -477,6 +477,17 @@ int verify_pkcs7_module_build_signature(const void *data, size_t len,
 				      module_build_keys, VERIFYING_MODULE_SIGNATURE,
 				      NULL, NULL);
 }
+
+int verify_pkcs7_build_manifest_signature(const void *data, size_t len,
+					 const void *raw_pkcs7, size_t pkcs7_len)
+{
+	if (!module_build_keys)
+		return -ENOKEY;
+
+	return verify_pkcs7_signature(data, len, raw_pkcs7, pkcs7_len,
+				      module_build_keys,
+				      VERIFYING_UNSPECIFIED_SIGNATURE, NULL, NULL);
+}
 #endif
 
 #endif /* CONFIG_SYSTEM_DATA_VERIFICATION */

@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-2.0
+
+#include <linux/binfmts.h>
+#include <linux/cred.h>
+#include <linux/dcache.h>
+#include <linux/file.h>
+#include <linux/fs_struct.h>
+#include <linux/init.h>
+#include <linux/lsm_hooks.h>
+#include <linux/namei.h>
+#include <linux/sched/signal.h>
+#include <linux/slab.h>
+#include <linux/user_namespace.h>
+
+#include "manifest.h"
+
+struct irrevia_image {
+	const struct irrevia_manifest_entry *entry;
+	u8 digest[SHA384_DIGEST_SIZE];
+};
+
+struct irrevia_cred {
+	struct user_namespace *scope;
+	struct file *exec_origin;
+	struct irrevia_image origin;
+	struct irrevia_image image;
+	struct irrevia_image principal;
+	kuid_t uid;
+	bool inherited;
+};
+
+static struct lsm_blob_sizes irrevia_blobs __ro_after_init = {
+	.lbs_cred = sizeof(struct irrevia_cred),
+};
+
+static const struct lsm_id irrevia_lsmid = {
+	.name = "irrevia_app_permissions",
+	.id = LSM_ID_IRREVIA_APP_PERMISSIONS,
+};
+
+static bool irrevia_enabled __ro_after_init;
+
+static struct irrevia_cred *irrevia_cred(const struct cred *cred)
+{
+	return cred->security + irrevia_blobs.lbs_cred;
+}
+
+static void irrevia_cred_transfer(struct cred *new, const struct cred *old)
+{
+	struct irrevia_cred *dst = irrevia_cred(new);
+	const struct irrevia_cred *src = irrevia_cred(old);
+
+	*dst = *src;
+	get_user_ns(dst->scope);
+	if (dst->exec_origin)
+		get_file(dst->exec_origin);
+}
+
+static int irrevia_cred_prepare(struct cred *new, const struct cred *old,
+			     gfp_t gfp)
+{
+	irrevia_cred_transfer(new, old);
+	return 0;
+}
+
+static void irrevia_cred_free(struct cred *cred)
+{
+	struct irrevia_cred *blob = irrevia_cred(cred);
+
+	put_user_ns(blob->scope);
+	if (blob->exec_origin)
+		fput(blob->exec_origin);
+}
+
+static int irrevia_measure_file(struct file *file, u8 *digest)
+{
+	struct sha384_ctx ctx;
+	loff_t pos = 0, size = i_size_read(file_inode(file));
+	u8 *buffer;
+	int ret = 0;
+
+	/* The exec write denial must cover hashing and code admission. */
+	if (FMODE_FSNOTIFY_HSM(file->f_mode))
+		return -EACCES;
+
+	buffer = kmalloc(PAGE_SIZE, GFP_KERNEL);
+	if (!buffer)
+		return -ENOMEM;
+	sha384_init(&ctx);
+	while (pos < size) {
+		ssize_t got;
+
+		if (fatal_signal_pending(current)) {
+			ret = -EINTR;
+			break;
+		}
+		got = kernel_read(file, buffer, min_t(loff_t, PAGE_SIZE, size - pos),
+				  &pos);
+		if (got <= 0) {
+			ret = got ?: -EIO;
+			break;
+		}
+		sha384_update(&ctx, buffer, got);
+		cond_resched();
+	}
+	if (!ret)
+		sha384_final(&ctx, digest);
+	kfree(buffer);
+	return ret;
+}
+
+static int irrevia_measure_image(struct file *file, struct irrevia_image *image)
+{
+	const struct irrevia_manifest_entry *entry = NULL;
+	struct path root, found;
+	char *buffer, *name;
+	int ret;
+
+	image->entry = NULL;
+	ret = irrevia_measure_file(file, image->digest);
+	if (ret || !userspace_init_fs)
+		return ret;
+
+	buffer = kmalloc(PATH_MAX, GFP_KERNEL);
+	if (!buffer)
+		return -ENOMEM;
+	get_fs_root(userspace_init_fs, &root);
+	name = __d_path(&file->f_path, &root, buffer, PATH_MAX);
+	if (!IS_ERR_OR_NULL(name))
+		entry = irrevia_manifest_find(name, image->digest);
+	if (entry &&
+	    !vfs_path_lookup(root.dentry, root.mnt, name,
+			     LOOKUP_FOLLOW | LOOKUP_NO_SYMLINKS | LOOKUP_NO_MAGICLINKS,
+			     &found)) {
+		if (path_equal(&file->f_path, &found))
+			image->entry = entry;
+		path_put(&found);
+	}
+	path_put(&root);
+	kfree(buffer);
+	return 0;
+}
+
+static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
+{
+	struct irrevia_cred *blob = irrevia_cred(bprm->cred);
+	int ret;
+
+	if (bprm->is_check)
+		return 0;
+	ret = irrevia_measure_image(bprm->file, &blob->origin);
+	if (ret)
+		return ret;
+	blob->exec_origin = get_file(bprm->file);
+	return 0;
+}
+
+static bool irrevia_app_principal(const struct irrevia_cred *blob)
+{
+	return blob->scope && (!blob->principal.entry ||
+			       blob->principal.entry->purpose == IRREVIA_EXEC_APP);
+}
+
+static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
+				       const struct file *file)
+{
+	struct irrevia_cred *blob = irrevia_cred(bprm->cred);
+	const struct irrevia_cred *old = irrevia_cred(current_cred());
+	const struct irrevia_manifest_entry *entry = blob->origin.entry;
+	int ret;
+
+	if (blob->exec_origin == bprm->file) {
+		blob->image = blob->origin;
+	} else {
+		ret = irrevia_measure_image(bprm->file, &blob->image);
+		if (ret)
+			return ret;
+	}
+
+	blob->inherited = entry &&
+		(entry->purpose == IRREVIA_EXEC_SYSTEM ||
+		 entry->purpose == IRREVIA_EXEC_HELPER) && irrevia_app_principal(old);
+	if (!blob->inherited) {
+		blob->principal = blob->origin;
+		if (entry && (entry->purpose == IRREVIA_EXEC_CODE ||
+			      (entry->purpose == IRREVIA_EXEC_INIT &&
+			       !is_global_init(current))))
+			blob->principal.entry = NULL;
+		blob->uid = bprm->cred->euid;
+	}
+	if (!blob->scope)
+		blob->scope = get_user_ns(bprm->cred->user_ns);
+	fput(blob->exec_origin);
+	blob->exec_origin = NULL;
+	return 0;
+}
+
+static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
+			       u32 *size, u32 flags)
+{
+	const struct irrevia_cred *blob = irrevia_cred(current_cred());
+	const struct irrevia_manifest_entry *principal = blob->principal.entry;
+	char value[320];
+	int len, ret;
+
+	if (attr != LSM_ATTR_CURRENT || !blob->scope)
+		return -EOPNOTSUPP;
+	len = scnprintf(value, sizeof(value),
+			"%s:%*phN uid=%u userns=%u image=sha384:%*phN purpose=%u inherited=%u",
+			principal ? "manifest" : "sha384",
+			principal ? SHA256_DIGEST_SIZE : SHA384_DIGEST_SIZE,
+			principal ? principal->principal : blob->principal.digest,
+			__kuid_val(blob->uid), blob->scope->ns.inum,
+			SHA384_DIGEST_SIZE, blob->image.digest,
+			blob->image.entry ? blob->image.entry->purpose : 0,
+			blob->inherited);
+	ret = lsm_fill_user_ctx(ctx, size, value, len + 1, irrevia_lsmid.id, 0);
+	return ret ?: 1;
+}
+
+static struct security_hook_list irrevia_hooks[] __ro_after_init = {
+	LSM_HOOK_INIT(cred_prepare, irrevia_cred_prepare),
+	LSM_HOOK_INIT(cred_transfer, irrevia_cred_transfer),
+	LSM_HOOK_INIT(cred_free, irrevia_cred_free),
+	LSM_HOOK_INIT(bprm_creds_for_exec, irrevia_bprm_creds_for_exec),
+	LSM_HOOK_INIT(bprm_creds_from_file, irrevia_bprm_creds_from_file),
+	LSM_HOOK_INIT(getselfattr, irrevia_getselfattr),
+};
+
+static int __init irrevia_init(void)
+{
+	security_add_hooks(irrevia_hooks, ARRAY_SIZE(irrevia_hooks), &irrevia_lsmid);
+	irrevia_enabled = true;
+	return 0;
+}
+
+static int __init irrevia_init_manifest(void)
+{
+	int ret;
+
+	if (!irrevia_enabled)
+		return 0;
+	if (!rodata_enabled)
+		panic("Irrevia Application Permissions requires read-only kernel data");
+	ret = irrevia_manifest_init();
+	if (ret)
+		panic("Irrevia executable manifest rejected (%d)", ret);
+	return 0;
+}
+late_initcall_sync(irrevia_init_manifest);
+
+DEFINE_LSM(irrevia_app_permissions) = {
+	.id = &irrevia_lsmid,
+	.init = irrevia_init,
+	.blobs = &irrevia_blobs,
+};
