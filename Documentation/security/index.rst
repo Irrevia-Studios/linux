@@ -12,6 +12,7 @@ Security Documentation
    keys/index
    lsm
    lsm-development
+   irrevia-lsm
    sak
    SCTP
    self-protection
