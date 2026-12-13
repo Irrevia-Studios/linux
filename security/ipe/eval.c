@@ -416,6 +416,27 @@ int ipe_evaluate_event(const struct ipe_eval_ctx *const ctx)
 	return decision.action == IPE_ACTION_DENY && READ_ONCE(enforce) ? -EACCES : 0;
 }
 
+int ipe_evaluate_module_admission(const struct ipe_eval_ctx *ctx)
+{
+	const struct ipe_policy *pol;
+	struct ipe_decision decision;
+	bool boot_closed;
+	int ret = -EACCES;
+
+	rcu_read_lock();
+	pol = rcu_dereference(ipe_active_policy);
+	if (pol && READ_ONCE(enforce)) {
+		boot_closed = READ_ONCE(ipe_boot_verified_disabled);
+		decision = ipe_evaluate_policy(ctx, pol->parsed, boot_closed);
+		if (decision.match_type == IPE_MATCH_RULE &&
+		    decision.action == IPE_ACTION_ALLOW &&
+		    (!boot_closed || !rule_uses_boot_verified(decision.rule)))
+			ret = 0;
+	}
+	rcu_read_unlock();
+	return ret;
+}
+
 /* Set the right module name */
 #ifdef KBUILD_MODNAME
 #undef KBUILD_MODNAME

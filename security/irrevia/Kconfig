@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config SECURITY_IRREVIA_APP_PERMISSIONS
+	bool "Irrevia Application Permissions"
+	depends on SECURITY && MODULE_SIG_BUILD_KEY_ONLY && STRICT_KERNEL_RWX
+	depends on IRREVIA_EXEC_MANIFEST != "" && IRREVIA_EXEC_MANIFEST_SIGNATURE != ""
+	select CRYPTO_LIB_SHA512
+	help
+	  Record the executable identity and authenticated build evidence in
+	  process credentials. Select irrevia_app_permissions in the effective
+	  LSM order. Provide a signed manifest that binds installed paths and
+	  executable contents to application principals and purposes.
+
+config IRREVIA_EXEC_MANIFEST
+	string "Irrevia executable manifest file"
+	depends on SECURITY && MODULE_SIG_BUILD_KEY_ONLY
+	help
+	  File containing the canonical Irrevia executable manifest. The
+	  kernel embeds the manifest in its read-only data and verifies it
+	  before the first userspace execution.
+
+config IRREVIA_EXEC_MANIFEST_SIGNATURE
+	string "Irrevia executable manifest signature file"
+	depends on SECURITY && MODULE_SIG_BUILD_KEY_ONLY
+	help
+	  Detached DER PKCS#7 signature made with the build's module key.

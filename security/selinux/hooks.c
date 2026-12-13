@@ -4545,7 +4545,22 @@ static int selinux_kernel_module_request(char *kmod_name)
 			    SYSTEM__MODULE_REQUEST, &ad);
 }
 
-static int selinux_kernel_load_from_file(struct file *file, u32 requested)
+static int selinux_kernel_load_perm(u32 sid, u32 target, u16 class,
+				   u32 requested, struct common_audit_data *ad,
+				   bool strict)
+{
+	struct av_decision avd;
+	int rc, audit;
+
+	if (!strict)
+		return avc_has_perm(sid, target, class, requested, ad);
+	rc = avc_has_perm_noaudit(sid, target, class, requested, AVC_STRICT, &avd);
+	audit = avc_audit(sid, target, class, requested, &avd, rc, ad);
+	return audit ?: rc;
+}
+
+static int selinux_kernel_file_policy(struct file *file, u32 requested,
+				     bool strict)
 {
 	struct common_audit_data ad;
 	struct inode_security_struct *isec;
@@ -4554,20 +4569,35 @@ static int selinux_kernel_load_from_file(struct file *file, u32 requested)
 	int rc;
 
 	if (file == NULL)
-		return avc_has_perm(sid, sid, SECCLASS_SYSTEM, requested, NULL);
+		return selinux_kernel_load_perm(sid, sid, SECCLASS_SYSTEM,
+						requested, NULL, strict);
 
 	ad.type = LSM_AUDIT_DATA_FILE;
 	ad.u.file = file;
 
 	fsec = selinux_file(file);
 	if (sid != fsec->sid) {
-		rc = avc_has_perm(sid, fsec->sid, SECCLASS_FD, FD__USE, &ad);
+		rc = selinux_kernel_load_perm(sid, fsec->sid, SECCLASS_FD,
+					      FD__USE, &ad, strict);
 		if (rc)
 			return rc;
 	}
 
 	isec = inode_security(file_inode(file));
-	return avc_has_perm(sid, isec->sid, SECCLASS_SYSTEM, requested, &ad);
+	return selinux_kernel_load_perm(sid, isec->sid, SECCLASS_SYSTEM,
+					requested, &ad, strict);
+}
+
+static int selinux_kernel_load_from_file(struct file *file, u32 requested)
+{
+	return selinux_kernel_file_policy(file, requested, false);
+}
+
+static int selinux_kernel_module_admission(struct file *file)
+{
+	if (!selinux_initialized() || !enforcing_enabled())
+		return -EACCES;
+	return selinux_kernel_file_policy(file, SYSTEM__MODULE_LOAD, true);
 }
 
 static int selinux_kernel_read_file(struct file *file,
@@ -7813,6 +7843,7 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(kernel_module_request, selinux_kernel_module_request),
 	LSM_HOOK_INIT(kernel_load_data, selinux_kernel_load_data),
 	LSM_HOOK_INIT(kernel_read_file, selinux_kernel_read_file),
+	LSM_HOOK_INIT(kernel_module_admission, selinux_kernel_module_admission),
 	LSM_HOOK_INIT(task_setpgid, selinux_task_setpgid),
 	LSM_HOOK_INIT(task_getpgid, selinux_task_getpgid),
 	LSM_HOOK_INIT(task_getsid, selinux_task_getsid),

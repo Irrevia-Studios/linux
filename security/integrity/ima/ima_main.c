@@ -446,7 +446,7 @@ static int process_measurement(struct file *file, const struct cred *cred,
 			rc = ima_appraise_measurement(func, iint, file,
 						      pathname, xattr_value,
 						      xattr_len, modsig,
-						      bprm_is_check);
+						      bprm_is_check, false);
 			inode_unlock(inode);
 		}
 		if (!rc)
@@ -988,6 +988,62 @@ static int ima_post_read_file(struct file *file, char *buf, loff_t size,
 				   MAY_READ, func, read_id, false);
 }
 
+static int ima_module_admission(struct file *file)
+{
+	struct ima_iint_cache collected = {};
+	struct evm_ima_xattr_data *xattr = NULL;
+	struct inode *inode = file_inode(file);
+	struct lsm_prop prop;
+	enum ima_hooks func = MODULE_CHECK;
+	enum hash_algo algo;
+	unsigned int allowed_algos = 0;
+	char filename[NAME_MAX], *pathbuf = NULL;
+	const char *pathname;
+	int len, ret;
+
+	if (!(READ_ONCE(ima_appraise) & IMA_APPRAISE_ENFORCE))
+		return -EACCES;
+	security_current_getlsmprop_subj(&prop);
+	collected.flags = ima_get_action(file_mnt_idmap(file), inode, current_cred(),
+					 &prop, MAY_READ, func, NULL, NULL, NULL,
+					 &allowed_algos);
+	if (!(collected.flags & IMA_APPRAISE))
+		return -EACCES;
+	if (collected.flags & IMA_FILE_APPRAISE)
+		func = FILE_CHECK;
+	collected.flags &= ~IMA_MEASURE;
+
+	len = ima_read_xattr(file_dentry(file), &xattr, 0);
+	if (len <= 0) {
+		ret = len ?: -ENODATA;
+		goto out;
+	}
+	algo = ima_get_hash_algo(xattr, len);
+	if (allowed_algos && !(allowed_algos & BIT(algo))) {
+		ret = -EACCES;
+		goto out;
+	}
+	ret = ima_collect_measurement(&collected, file, NULL, 0, algo, NULL);
+	if (ret)
+		goto out;
+	ret = ima_check_blacklist(&collected, NULL, 0);
+	if (ret)
+		goto out;
+	pathname = ima_d_path(&file->f_path, &pathbuf, filename);
+	inode_lock(inode);
+	ret = ima_appraise_measurement(func, &collected, file, pathname, xattr,
+				       len, NULL, false, true);
+	inode_unlock(inode);
+	if (ret)
+		ret = -EACCES;
+out:
+	if (pathbuf)
+		__putname(pathbuf);
+	kfree(collected.ima_hash);
+	kfree(xattr);
+	return ret;
+}
+
 /**
  * ima_load_data - appraise decision based on policy
  * @id: kernel load data caller identifier
@@ -1365,6 +1421,7 @@ static struct security_hook_list ima_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(kernel_post_load_data, ima_post_load_data),
 	LSM_HOOK_INIT(kernel_read_file, ima_read_file),
 	LSM_HOOK_INIT(kernel_post_read_file, ima_post_read_file),
+	LSM_HOOK_INIT(kernel_module_admission, ima_module_admission),
 	LSM_HOOK_INIT(path_post_mknod, ima_post_path_mknod),
 	LSM_HOOK_INIT(path_truncate, ima_path_truncate),
 #ifdef CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS
