@@ -120,6 +120,12 @@
 #define IRREVIA_TEP_ENABLED
 #endif
 
+#if IS_ENABLED(CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY)
+#define IRREVIA_HOST_INTEGRITY_ENABLED 1,
+#else
+#define IRREVIA_HOST_INTEGRITY_ENABLED
+#endif
+
 /*
  *  There is a trailing comma that we need to be accounted for. This is done by
  *  using a skipped argument in __COUNT_LSMS
@@ -145,7 +151,8 @@
 		IPE_ENABLED		\
 		IRREVIA_APP_PERMISSIONS_ENABLED \
 		IRREVIA_BOOT_INTEGRITY_ENABLED \
-		IRREVIA_TEP_ENABLED)
+		IRREVIA_TEP_ENABLED \
+		IRREVIA_HOST_INTEGRITY_ENABLED)
 
 #else
 
