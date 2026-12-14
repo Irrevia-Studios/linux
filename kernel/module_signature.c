@@ -18,10 +18,11 @@
  * @file_len:	Size of the file to which @ms is appended.
  * @name:	What is being checked. Used for error messages.
  */
-int mod_check_sig(const struct module_signature *ms, size_t file_len,
+int mod_check_sig(const struct module_signature *ms, u64 file_len,
 		  const char *name)
 {
-	if (be32_to_cpu(ms->sig_len) >= file_len - sizeof(*ms))
+	if (file_len <= sizeof(*ms) ||
+	    be32_to_cpu(ms->sig_len) >= file_len - sizeof(*ms))
 		return -EBADMSG;
 
 	if (ms->id_type != MODULE_SIGNATURE_TYPE_PKCS7) {

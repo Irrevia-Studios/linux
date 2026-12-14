@@ -47,6 +47,13 @@ system_scope=<0|1> pid1_qualified=<0|1>``.
 A purpose of zero denotes an image without a manifest match. Qualification
 for system authority requires the separate admission checks below.
 
+For an effective build-trusted principal, the optional ``id`` field is
+``ID:0`` for a qualified initial-user-namespace root role. For a nonzero
+effective host UID, it is ``ID:0:<uid>:<path>``, where the path is the
+unpadded base64url encoding of the principal's verified installed name.
+The scope UID and principal fields still identify the original authority
+after helper exec or a credential change.
+
 Build the manifest with ``scripts/irrevia/exec-manifest.py``. Each input
 line has a purpose, a 32-byte hexadecimal principal, an absolute installed
 path, and the source image path, separated by tabs. The output starts with
@@ -67,6 +74,26 @@ kernel verifies the signature and sorted records before userspace starts.
 It matches the held exec file against the initial root's canonical path
 and the measured bytes. A code-only entry supplies executable mapping
 evidence for runtime admission.
+
+Sign publisher executables after stripping and other build-time changes.
+Use ``scripts/sign-file -c sha384 publisher.key publisher.pem app signed-app``.
+The output ends in the standard module signature trailer, with one
+PKCS#7 signer and its X.509 certificate. The kernel verifies the exact
+file bytes preceding the trailer and rejects malformed trailers or failed
+verification. An executable without a trailer uses its ordinary artifact
+identity. For an ML-DSA certificate, use
+``scripts/sign-file -c none publisher.key publisher.pem app signed-app``
+with OpenSSL 4.0 or newer. The same trailer supports ML-DSA-44,
+ML-DSA-65, and ML-DSA-87.
+The verified SHA-384 of the signer's encoded SubjectPublicKeyInfo
+appears in the optional ``principal_signer`` and ``image_signer``
+fields. The former follows app identity through helper exec, while the
+latter describes the current image. The publisher certificate supplies
+the public key used to prove signing. IPE and the other active LSMs
+enforce their own execution policies. Bind signer evidence and the
+SHA-384 of the complete artifact to an authorized app principal.
+System authority requires the build-manifest and native module admission
+checks.
 
 ``CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES`` activates privileged execution
 admission. Global PID 1 must exec an admitted ``init`` entry, including

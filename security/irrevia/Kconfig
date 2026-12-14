@@ -28,7 +28,8 @@ config SECURITY_IRREVIA_APP_PERMISSIONS
 	bool "Irrevia Application Permissions"
 	depends on SECURITY && MODULE_SIG_BUILD_KEY_ONLY && STRICT_KERNEL_RWX
 	depends on IRREVIA_EXEC_MANIFEST != "" && IRREVIA_EXEC_MANIFEST_SIGNATURE != ""
-	select CRYPTO_LIB_SHA512
+	select CRYPTO_SHA512
+	select CRYPTO_MLDSA
 	help
 	  Record the executable identity and authenticated build evidence in
 	  process credentials. Select irrevia_app_permissions in the effective

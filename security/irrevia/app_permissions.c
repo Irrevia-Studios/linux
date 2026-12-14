@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 
+#include <crypto/pkcs7.h>
+#include <linux/base64.h>
 #include <linux/binfmts.h>
 #include <linux/cred.h>
 #include <linux/dcache.h>
@@ -10,6 +12,7 @@
 #include <linux/init.h>
 #include <linux/lsm_hooks.h>
 #include <linux/mman.h>
+#include <linux/module_signature.h>
 #include <linux/namei.h>
 #include <linux/refcount.h>
 #include <linux/sched.h>
@@ -23,6 +26,8 @@
 struct irrevia_image {
 	const struct irrevia_manifest_entry *entry;
 	u8 digest[SHA384_DIGEST_SIZE];
+	u8 signer_spki[SHA384_DIGEST_SIZE];
+	bool signer_verified;
 };
 
 struct irrevia_exec_chain {
@@ -151,6 +156,73 @@ static int irrevia_measure_file(struct file *file, u8 *digest)
 	return ret;
 }
 
+static int irrevia_read_exact(struct file *file, loff_t pos, void *data,
+			       size_t len)
+{
+	while (len) {
+		ssize_t got = kernel_read(file, data, len, &pos);
+
+		if (got <= 0)
+			return got ?: -EIO;
+		data += got;
+		len -= got;
+	}
+	return 0;
+}
+
+#define IRREVIA_PUBLISHER_SIG_MAX (64 * 1024)
+
+static int irrevia_measure_signer(struct file *file, struct irrevia_image *image)
+{
+	void *signature __free(kvfree) = NULL;
+	char marker[sizeof(MODULE_SIGNATURE_MARKER) - 1];
+	struct module_signature info;
+	loff_t end = i_size_read(file_inode(file)), signed_len;
+	const void *spki;
+	size_t spki_size;
+	u32 sig_len;
+	int ret;
+
+	if (end < sizeof(marker))
+		return 0;
+	end -= sizeof(marker);
+	ret = irrevia_read_exact(file, end, marker, sizeof(marker));
+	if (ret)
+		return ret;
+	if (memcmp(marker, MODULE_SIGNATURE_MARKER, sizeof(marker)))
+		return 0;
+
+	if (end <= sizeof(info))
+		return -EBADMSG;
+	ret = irrevia_read_exact(file, end - sizeof(info), &info, sizeof(info));
+	if (ret)
+		return ret;
+	ret = mod_check_sig(&info, end, "Irrevia executable");
+	if (ret)
+		return ret;
+	sig_len = be32_to_cpu(info.sig_len);
+	if (!sig_len)
+		return -EBADMSG;
+	if (sig_len > IRREVIA_PUBLISHER_SIG_MAX)
+		return -E2BIG;
+
+	signed_len = end - sizeof(info) - sig_len;
+	signature = kvmalloc(sig_len, GFP_KERNEL_ACCOUNT);
+	if (!signature)
+		return -ENOMEM;
+	ret = irrevia_read_exact(file, signed_len, signature, sig_len);
+	if (ret)
+		return ret;
+	ret = pkcs7_verify_file_signer(signature, sig_len, file, signed_len,
+				       &spki, &spki_size);
+	if (ret)
+		return ret;
+
+	sha384(spki, spki_size, image->signer_spki);
+	image->signer_verified = true;
+	return 0;
+}
+
 static int irrevia_measure_image(struct file *file, struct irrevia_image *image)
 {
 	const struct irrevia_manifest_entry *entry = NULL;
@@ -158,8 +230,11 @@ static int irrevia_measure_image(struct file *file, struct irrevia_image *image)
 	char *buffer, *name;
 	int ret;
 
-	image->entry = NULL;
+	memset(image, 0, sizeof(*image));
 	ret = irrevia_measure_file(file, image->digest);
+	if (ret)
+		return ret;
+	ret = irrevia_measure_signer(file, image);
 	if (ret || !userspace_init_fs)
 		return ret;
 
@@ -189,7 +264,7 @@ static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
 	int ret;
 
 	if (bprm->is_check)
-		return 0;
+		return irrevia_measure_image(bprm->file, &blob->origin);
 	irrevia_drop_chain(blob);
 	ret = deny_write_access(bprm->file);
 	if (ret)
@@ -420,17 +495,30 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	return 0;
 }
 
-static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
-			       u32 *size, u32 flags)
+int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity)
 {
-	const struct irrevia_cred *blob = irrevia_cred(current_cred());
+	const struct irrevia_cred *blob = irrevia_cred(cred);
 	const struct irrevia_manifest_entry *principal = blob->principal.entry;
-	char value[416];
-	int len, ret;
+	const char *path = NULL;
+	unsigned int uid = __kuid_val(cred->euid);
+	size_t capacity = 640, path_len = 0, encoded_len = 0;
+	bool system = irrevia_system_scope(blob) && cred->user_ns == &init_user_ns;
+	char *value __free(kfree) = NULL;
+	int len;
 
-	if (attr != LSM_ATTR_CURRENT || !blob->scope)
+	if (!blob->scope)
 		return -EOPNOTSUPP;
-	len = scnprintf(value, sizeof(value),
+	if (blob->principal_build_trusted && uid) {
+		path = irrevia_manifest_path(principal);
+		path_len = strlen(path);
+		encoded_len = BASE64_CHARS(path_len);
+		capacity += encoded_len;
+	}
+	value = kmalloc(capacity, GFP_KERNEL_ACCOUNT);
+	if (!value)
+		return -ENOMEM;
+
+	len = scnprintf(value, capacity,
 			"%s:%*phN uid=%u userns=%u image=sha384:%*phN purpose=%u inherited=%u",
 			principal ? "manifest" : "sha384",
 			principal ? SHA256_DIGEST_SIZE : SHA384_DIGEST_SIZE,
@@ -438,14 +526,47 @@ static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
 			__kuid_val(blob->uid), blob->scope->ns.inum,
 			SHA384_DIGEST_SIZE, blob->image.digest,
 			blob->image.entry ? blob->image.entry->purpose : 0, blob->inherited);
-	len += scnprintf(value + len, sizeof(value) - len,
+	len += scnprintf(value + len, capacity - len,
 			 " module_admission=%d interpreters=%u", blob->module_admission,
 			 blob->chain ? blob->chain->count : 0);
-	len += scnprintf(value + len, sizeof(value) - len,
+	len += scnprintf(value + len, capacity - len,
 			 " build_trusted=%u system_scope=%u pid1_qualified=%u",
-			 blob->principal_build_trusted, irrevia_system_scope(blob),
-			 task_tgid_nr(current) == 1 && irrevia_system_scope(blob));
-	ret = lsm_fill_user_ctx(ctx, size, value, len + 1, irrevia_lsmid.id, 0);
+			 blob->principal_build_trusted, system, pid1 && system);
+	if (blob->principal.signer_verified)
+		len += scnprintf(value + len, capacity - len, " principal_signer=sha384:%*phN",
+				 SHA384_DIGEST_SIZE, blob->principal.signer_spki);
+	if (blob->image.signer_verified)
+		len += scnprintf(value + len, capacity - len, " image_signer=sha384:%*phN",
+				 SHA384_DIGEST_SIZE, blob->image.signer_spki);
+	if (path) {
+		len += scnprintf(value + len, capacity - len, " id=ID:0:%u:", uid);
+		/* base64_encode() writes the whole suffix without a terminator. */
+		if (encoded_len >= capacity - len)
+			return -EOVERFLOW;
+		len += base64_encode((const u8 *)path, path_len, value + len, false,
+				     BASE64_URLSAFE);
+		value[len] = '\0';
+	} else if (blob->principal_build_trusted && system && !uid) {
+		len += scnprintf(value + len, capacity - len, " id=ID:0");
+	}
+
+	*identity = no_free_ptr(value);
+	return len + 1;
+}
+
+static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
+			       u32 *size, u32 flags)
+{
+	char *value;
+	int len, ret;
+
+	if (attr != LSM_ATTR_CURRENT)
+		return -EOPNOTSUPP;
+	len = irrevia_cred_identity(current_cred(), task_tgid_nr(current) == 1, &value);
+	if (len < 0)
+		return len;
+	ret = lsm_fill_user_ctx(ctx, size, value, len, irrevia_lsmid.id, 0);
+	kfree(value);
 	return ret ?: 1;
 }
 

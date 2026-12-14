@@ -13,6 +13,7 @@
 #include <crypto/public_key.h>
 
 struct key;
+struct file;
 struct pkcs7_message;
 
 /*
@@ -39,6 +40,8 @@ extern int pkcs7_validate_direct_signer(struct pkcs7_message *pkcs7,
  */
 extern int pkcs7_verify(struct pkcs7_message *pkcs7,
 			enum key_being_used_for usage);
+int pkcs7_verify_file_signer(const void *raw, size_t raw_len, struct file *file,
+			     loff_t len, const void **spki, size_t *spki_size);
 
 extern int pkcs7_supply_detached_data(struct pkcs7_message *pkcs7,
 				      const void *data, size_t datalen);

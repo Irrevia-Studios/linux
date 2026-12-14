@@ -9,7 +9,9 @@
 #include <crypto/sha3.h>
 #include <kunit/visibility.h>
 #include <linux/export.h>
+#include <linux/fs.h>
 #include <linux/module.h>
+#include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/unaligned.h>
@@ -525,8 +527,32 @@ static size_t encode_w1(u8 out[MAX_W1_ENCODED_LEN],
 	return pos;
 }
 
-int mldsa_verify(enum mldsa_alg alg, const u8 *sig, size_t sig_len,
-		 const u8 *msg, size_t msg_len, const u8 *pk, size_t pk_len)
+static int mldsa_shake_file(struct shake_ctx *shake, struct file *file, loff_t len)
+{
+	u8 *buffer __free(kfree) = kmalloc(PAGE_SIZE, GFP_KERNEL_ACCOUNT);
+	loff_t pos = 0;
+
+	if (!buffer)
+		return -ENOMEM;
+	while (pos < len) {
+		ssize_t bytes;
+
+		if (fatal_signal_pending(current))
+			return -EINTR;
+		bytes = kernel_read(file, buffer, min_t(loff_t, PAGE_SIZE, len - pos),
+				    &pos);
+		if (bytes <= 0)
+			return bytes ?: -EIO;
+		shake_update(shake, buffer, bytes);
+		cond_resched();
+	}
+	return 0;
+}
+
+static int mldsa_verify_message(enum mldsa_alg alg, const u8 *sig, size_t sig_len,
+				const u8 *msg, size_t msg_len,
+				struct file *file, loff_t file_len,
+				const u8 *pk, size_t pk_len)
 {
 	const struct mldsa_parameter_set *params;
 	int k, l;
@@ -580,7 +606,14 @@ int mldsa_verify(enum mldsa_alg alg, const u8 *sig, size_t sig_len,
 	shake256_init(&ws->shake);
 	shake_update(&ws->shake, ws->tr, sizeof(ws->tr));
 	shake_update(&ws->shake, msg_prefix, sizeof(msg_prefix));
-	shake_update(&ws->shake, msg, msg_len);
+	if (file) {
+		int ret = mldsa_shake_file(&ws->shake, file, file_len);
+
+		if (ret)
+			return ret;
+	} else {
+		shake_update(&ws->shake, msg, msg_len);
+	}
 	shake_squeeze(&ws->shake, ws->mu, sizeof(ws->mu));
 
 	/* Start computing ctildeprime = H(mu || w1Encode(w'_1)). */
@@ -653,7 +686,36 @@ int mldsa_verify(enum mldsa_alg alg, const u8 *sig, size_t sig_len,
 	/* ||z||_infinity < gamma1 - beta was already checked in decode_z(). */
 	return 0;
 }
+
+int mldsa_verify(enum mldsa_alg alg, const u8 *sig, size_t sig_len,
+		 const u8 *msg, size_t msg_len, const u8 *pk, size_t pk_len)
+{
+	return mldsa_verify_message(alg, sig, sig_len, msg, msg_len, NULL, 0,
+				     pk, pk_len);
+}
 EXPORT_SYMBOL_GPL(mldsa_verify);
+
+/**
+ * mldsa_verify_file - Verify pure ML-DSA over the prefix of a stable file
+ * @alg: ML-DSA parameter set
+ * @sig: Signature
+ * @sig_len: Length of the signature in bytes
+ * @file: File held stable by the caller
+ * @len: Length of the signed prefix in bytes
+ * @pk: Public key
+ * @pk_len: Length of the public key in bytes
+ *
+ * Like mldsa_verify(), use pure ML-DSA and the empty context string.
+ * Return: 0 on success or a negative error.
+ */
+int mldsa_verify_file(enum mldsa_alg alg, const u8 *sig, size_t sig_len,
+		       struct file *file, loff_t len, const u8 *pk, size_t pk_len)
+{
+	if (!file || len < 0)
+		return -EINVAL;
+	return mldsa_verify_message(alg, sig, sig_len, NULL, 0, file, len, pk, pk_len);
+}
+EXPORT_SYMBOL_GPL(mldsa_verify_file);
 
 #ifdef CONFIG_CRYPTO_FIPS
 static int __init mldsa_mod_init(void)

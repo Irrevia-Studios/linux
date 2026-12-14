@@ -18,6 +18,8 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <string.h>
 #include <getopt.h>
 #include <err.h>
@@ -46,7 +48,9 @@ static __attribute__((noreturn))
 void format(void)
 {
 	fprintf(stderr,
-		"Usage: scripts/sign-file [-dp] <hash algo> <key> <x509> <module> [<dest>]\n");
+		"Usage: scripts/sign-file [-dkp] <hash algo> <key> <x509> <module> [<dest>]\n");
+	fprintf(stderr,
+		"       scripts/sign-file -c [-k] <hash algo> <key> <x509> <file> [<dest>]\n");
 	fprintf(stderr,
 		"       scripts/sign-file -s <raw sig> <hash algo> <x509> <module> [<dest>]\n");
 	exit(2);
@@ -192,6 +196,8 @@ int main(int argc, char **argv)
 	bool save_sig = false, replace_orig;
 	bool sign_only = false;
 	bool raw_sig = false;
+	bool include_cert = false;
+	mode_t file_mode = 0;
 	unsigned char buf[4096];
 	unsigned long module_size, sig_size;
 	const EVP_MD *digest_algo;
@@ -208,8 +214,11 @@ int main(int argc, char **argv)
 	key_pass = getenv("KBUILD_SIGN_PIN");
 
 	do {
-		opt = getopt(argc, argv, "sdpk");
+		opt = getopt(argc, argv, "csdpk");
 		switch (opt) {
+		case 'c':
+			include_cert = true;
+			break;
 		case 's': raw_sig = true; break;
 		case 'p': save_sig = true; break;
 		case 'd': sign_only = true; save_sig = true; break;
@@ -222,6 +231,8 @@ int main(int argc, char **argv)
 	argc -= optind;
 	argv += optind;
 	if (argc < 4 || argc > 5)
+		format();
+	if (include_cert && (save_sig || raw_sig))
 		format();
 
 	if (raw_sig) {
@@ -245,6 +256,14 @@ int main(int argc, char **argv)
 	/* Open the module file */
 	bm = BIO_new_file(module_name, "rb");
 	ERR(!bm, "%s", module_name);
+	if (include_cert) {
+		struct stat st;
+		FILE *fp;
+
+		ERR(BIO_get_fp(bm, &fp) != 1, "%s", module_name);
+		ERR(fstat(fileno(fp), &st) < 0, "%s", module_name);
+		file_mode = st.st_mode & 0777;
+	}
 
 	if (!raw_sig) {
 		bool pure_mldsa = strcmp(hash_algo, "none") == 0;
@@ -277,7 +296,6 @@ int main(int argc, char **argv)
 		}
 
 		unsigned int flags =
-			CMS_NOCERTS |
 			CMS_NOATTR |
 			CMS_PARTIAL |
 			CMS_BINARY |
@@ -288,6 +306,9 @@ int main(int argc, char **argv)
 			CMS_NO_SIGNING_TIME |
 #endif
 			use_keyid;
+
+		if (!include_cert)
+			flags |= CMS_NOCERTS;
 
 		/* OpenSSL earlier than 4.0 needs CMS attributes with ML-DSA. */
 		if (mldsa && !mldsa_noattr)
@@ -327,7 +348,7 @@ int main(int argc, char **argv)
 	bd = BIO_new_file(dest_name, "wb");
 	ERR(!bd, "%s", dest_name);
 
-	/* Append the marker and the PKCS#7 message to the destination file */
+	/* Copy the input before writing its signature trailer. */
 	ERR(BIO_reset(bm) < 0, "%s", module_name);
 	while ((n = BIO_read(bm, buf, sizeof(buf))),
 	       n > 0) {
@@ -358,6 +379,13 @@ int main(int argc, char **argv)
 	ERR(BIO_write(bd, MODULE_SIGNATURE_MARKER, sizeof(MODULE_SIGNATURE_MARKER) - 1) < 0,
 	    "%s", dest_name);
 
+	if (include_cert) {
+		FILE *fp;
+
+		ERR(BIO_flush(bd) != 1, "%s", dest_name);
+		ERR(BIO_get_fp(bd, &fp) != 1, "%s", dest_name);
+		ERR(fchmod(fileno(fp), file_mode) < 0, "%s", dest_name);
+	}
 	ERR(BIO_free(bd) != 1, "%s", dest_name);
 
 	/* Finally, if we're signing in place, replace the original. */

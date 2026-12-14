@@ -79,6 +79,11 @@ int __init irrevia_manifest_init(void)
 	return 0;
 }
 
+const char *irrevia_manifest_path(const struct irrevia_manifest_entry *entry)
+{
+	return manifest_paths + get_unaligned_le32(entry->path_offset);
+}
+
 const struct irrevia_manifest_entry *irrevia_manifest_find(const char *path,
 							  const u8 *digest)
 {
@@ -92,11 +97,8 @@ const struct irrevia_manifest_entry *irrevia_manifest_find(const char *path,
 		const struct irrevia_manifest_entry *entry = &manifest_entries[mid];
 		int order = memcmp(&key, &entry->key, sizeof(key));
 
-		if (!order) {
-			u32 offset = get_unaligned_le32(entry->path_offset);
-
-			return strcmp(path, manifest_paths + offset) ? NULL : entry;
-		}
+		if (!order)
+			return strcmp(path, irrevia_manifest_path(entry)) ? NULL : entry;
 		if (order < 0)
 			high = mid;
 		else
