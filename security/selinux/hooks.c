@@ -4530,9 +4530,11 @@ static int selinux_kernel_load_from_file(struct file *file, u32 requested)
 	return selinux_kernel_file_policy(file, requested, false);
 }
 
-static int selinux_kernel_module_admission(struct file *file)
+static int selinux_kernel_module_admission(struct file *file, bool bootstrap)
 {
-	if (!selinux_initialized() || !enforcing_enabled())
+	if (!selinux_initialized())
+		return bootstrap ? LSM_MODULE_ADMISSION_DEFER : -EACCES;
+	if (!enforcing_enabled())
 		return -EACCES;
 	return selinux_kernel_file_policy(file, SYSTEM__MODULE_LOAD, true);
 }

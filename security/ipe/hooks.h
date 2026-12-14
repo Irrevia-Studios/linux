@@ -35,7 +35,7 @@ int ipe_file_mprotect(struct vm_area_struct *vma, unsigned long reqprot,
 
 int ipe_kernel_read_file(struct file *file, enum kernel_read_file_id id,
 			 bool contents);
-int ipe_kernel_module_admission(struct file *file);
+int ipe_kernel_module_admission(struct file *file, bool bootstrap);
 
 int ipe_kernel_load_data(enum kernel_load_data_id id, bool contents);
 

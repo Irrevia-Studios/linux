@@ -14,6 +14,11 @@ static atomic_t bpf_jit_active = ATOMIC_INIT(0);
 static DECLARE_WAIT_QUEUE_HEAD(bpf_jit_drain);
 static bool bpf_jit_closed __read_mostly;
 
+bool bpf_jit_is_closed(void)
+{
+	return READ_ONCE(bpf_jit_closed);
+}
+
 bool bpf_jit_begin(void)
 {
 	bool allowed;
@@ -34,7 +39,7 @@ void bpf_jit_end(void)
 static ssize_t bpf_jit_cutoff_show(struct kobject *kobj,
 				   struct kobj_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%d\n", READ_ONCE(bpf_jit_closed) &&
+	return sysfs_emit(buf, "%d\n", bpf_jit_is_closed() &&
 			  !atomic_read(&bpf_jit_active));
 }
 

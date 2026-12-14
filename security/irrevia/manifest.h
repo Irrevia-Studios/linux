@@ -14,6 +14,10 @@ enum irrevia_exec_purpose {
 	IRREVIA_EXEC_MODULE,
 };
 
+#define IRREVIA_EXEC_PURPOSE_MASK	0x3f
+#define IRREVIA_EXEC_HOST_DATA_READER	0x40
+#define IRREVIA_EXEC_BPF_LOADER		0x80
+
 /* Each field is a byte array or a single byte in the signed format. */
 struct irrevia_manifest_key {
 	u8 path[SHA384_DIGEST_SIZE];
@@ -27,6 +31,12 @@ struct irrevia_manifest_entry {
 	u8 path_offset[sizeof(__le32)];
 	u8 path_len[sizeof(__le16)];
 };
+
+static inline enum irrevia_exec_purpose
+irrevia_manifest_purpose(const struct irrevia_manifest_entry *entry)
+{
+	return entry ? entry->purpose & IRREVIA_EXEC_PURPOSE_MASK : 0;
+}
 
 extern const u8 irrevia_exec_manifest[], irrevia_exec_manifest_end[];
 extern const u8 irrevia_exec_manifest_signature[];

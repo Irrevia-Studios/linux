@@ -36,6 +36,9 @@ struct task_exec_state *alloc_task_exec_state(struct user_namespace *user_ns)
 	refcount_set(&exec_state->count, 1);
 	exec_state->dumpable = TASK_DUMPABLE_OFF;
 	exec_state->user_ns = get_user_ns(user_ns);
+#ifdef CONFIG_MSEAL_RUNSC_EXCEPTION
+	exec_state->verified_runsc = false;
+#endif
 	return exec_state;
 }
 
@@ -77,6 +80,9 @@ int task_exec_state_copy(struct task_struct *tsk)
 	if (!dst)
 		return -ENOMEM;
 	dst->dumpable = READ_ONCE(src->dumpable);
+#ifdef CONFIG_MSEAL_RUNSC_EXCEPTION
+	dst->verified_runsc = src->verified_runsc;
+#endif
 	rcu_assign_pointer(tsk->exec_state, dst);
 	return 0;
 }

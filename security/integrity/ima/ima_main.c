@@ -1093,7 +1093,7 @@ static int ima_post_read_file(struct file *file, char *buf, loff_t size,
 				   MAY_READ, func, read_id, false);
 }
 
-static int ima_module_admission(struct file *file)
+static int ima_module_admission(struct file *file, bool bootstrap)
 {
 	struct ima_iint_cache collected = {};
 	struct evm_ima_xattr_data *xattr = NULL;
@@ -1115,7 +1115,7 @@ static int ima_module_admission(struct file *file)
 					 &prop, MAY_READ, func, NULL, NULL, NULL,
 					 &allowed_algos, IMA_DO_MASK);
 	if (!(collected.flags & IMA_APPRAISE))
-		return -EACCES;
+		return bootstrap ? LSM_MODULE_ADMISSION_DEFER : -EACCES;
 	if (collected.flags & IMA_FILE_APPRAISE)
 		func = FILE_CHECK;
 	collected.flags &= ~IMA_MEASURE;

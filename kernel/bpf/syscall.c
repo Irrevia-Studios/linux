@@ -2949,6 +2949,7 @@ static int bpf_prog_load(union bpf_attr *attr, bpfptr_t uattr, struct bpf_log_at
 	struct bpf_prog *prog, *dst_prog = NULL;
 	struct btf *attach_btf = NULL;
 	struct bpf_token *token = NULL;
+	bool jit __free(bpf_jit_end) = false;
 	bool bpf_cap;
 	int err;
 	char license[128];
@@ -2956,6 +2957,12 @@ static int bpf_prog_load(union bpf_attr *attr, bpfptr_t uattr, struct bpf_log_at
 
 	if (CHECK_ATTR(BPF_PROG_LOAD))
 		return -EINVAL;
+
+	if (type == BPF_PROG_TYPE_LSM) {
+		jit = bpf_jit_begin();
+		if (!jit)
+			return -EPERM;
+	}
 
 	if (attr->prog_flags & ~(BPF_F_STRICT_ALIGNMENT |
 				 BPF_F_ANY_ALIGNMENT |

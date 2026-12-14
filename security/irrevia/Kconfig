@@ -6,6 +6,7 @@ config SECURITY_IRREVIA_BOOT_INTEGRITY
 	select SECURITYFS
 	select SECURITY_LOCKDOWN_LSM
 	select SECURITY_LOCKDOWN_LSM_EARLY
+	select SYSTEM_DATA_VERIFICATION if BPF_SYSCALL
 	help
 	  Activate boot integrity restrictions when the x86 boot state reports
 	  Secure Boot or the kernel is passed boot_integrity=on. The decision
@@ -80,6 +81,16 @@ config SECURITY_IRREVIA_HOST_INTEGRITY
 	  and control. Include irrevia_host_integrity in the authenticated
 	  LSM order. Qualified global PID 1 can stop or terminate its
 	  protected children under the ordinary signal permissions.
+
+config SECURITY_IRREVIA_HOST_DATA_INTEGRITY
+	bool "Protect host daemons from unprivileged file writes"
+	depends on SECURITY_IRREVIA_HOST_INTEGRITY
+	default y
+	help
+	  Record unprivileged writes to regular files. Qualified host
+	  processes cannot consume marked files or files on mounts marked
+	  MOUNT_ATTR_UNTRUSTED_DATA. Use the signed executable manifest to
+	  enumerate host processes that deliberately consume this data.
 
 config SECURITY_IRREVIA_PERMISSIONS_BROKER
 	bool "Authenticate the Irrevia permissions service"

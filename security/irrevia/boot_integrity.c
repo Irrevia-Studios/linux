@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0
 
+#include <linux/bpf.h>
 #include <linux/efi.h>
+#include <linux/filter.h>
 #include <linux/fs.h>
 #include <linux/init.h>
 #include <linux/irrevia_boot_integrity.h>
 #include <linux/lsm_hooks.h>
 #include <linux/module.h>
 #include <linux/seq_file.h>
-#include <uapi/linux/bpf.h>
 #include <asm/efi.h>
+
+#include "roles.h"
 
 static bool boot_integrity __ro_after_init;
 static enum efi_secureboot_mode firmware_secure_boot __ro_after_init;
@@ -35,6 +38,37 @@ static int __init irrevia_boot_integrity_setup(char *value)
 early_param("boot_integrity", irrevia_boot_integrity_setup);
 
 #ifdef CONFIG_BPF_SYSCALL
+static bool irrevia_bpf_system_type(enum bpf_prog_type type)
+{
+	switch (type) {
+	case BPF_PROG_TYPE_SOCKET_FILTER:
+	case BPF_PROG_TYPE_SCHED_CLS:
+	case BPF_PROG_TYPE_SCHED_ACT:
+	case BPF_PROG_TYPE_XDP:
+	case BPF_PROG_TYPE_CGROUP_SKB:
+	case BPF_PROG_TYPE_CGROUP_SOCK:
+	case BPF_PROG_TYPE_LWT_IN:
+	case BPF_PROG_TYPE_LWT_OUT:
+	case BPF_PROG_TYPE_LWT_XMIT:
+	case BPF_PROG_TYPE_SOCK_OPS:
+	case BPF_PROG_TYPE_SK_SKB:
+	case BPF_PROG_TYPE_CGROUP_DEVICE:
+	case BPF_PROG_TYPE_SK_MSG:
+	case BPF_PROG_TYPE_CGROUP_SOCK_ADDR:
+	case BPF_PROG_TYPE_LWT_SEG6LOCAL:
+	case BPF_PROG_TYPE_LIRC_MODE2:
+	case BPF_PROG_TYPE_SK_REUSEPORT:
+	case BPF_PROG_TYPE_FLOW_DISSECTOR:
+	case BPF_PROG_TYPE_CGROUP_SYSCTL:
+	case BPF_PROG_TYPE_CGROUP_SOCKOPT:
+	case BPF_PROG_TYPE_SK_LOOKUP:
+	case BPF_PROG_TYPE_NETFILTER:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static int irrevia_boot_bpf(int cmd, union bpf_attr *attr, unsigned int size,
 			    bool kernel)
 {
@@ -44,24 +78,35 @@ static int irrevia_boot_bpf(int cmd, union bpf_attr *attr, unsigned int size,
 		return -EPERM;
 	if (cmd != BPF_PROG_LOAD)
 		return 0;
-	switch (attr->prog_type) {
-	case BPF_PROG_TYPE_KPROBE:
-	case BPF_PROG_TYPE_TRACEPOINT:
-	case BPF_PROG_TYPE_PERF_EVENT:
-	case BPF_PROG_TYPE_RAW_TRACEPOINT:
-	case BPF_PROG_TYPE_RAW_TRACEPOINT_WRITABLE:
-	case BPF_PROG_TYPE_TRACING:
-	case BPF_PROG_TYPE_STRUCT_OPS:
-	case BPF_PROG_TYPE_EXT:
-	case BPF_PROG_TYPE_LSM:
-	case BPF_PROG_TYPE_SYSCALL:
-		return -EPERM;
-	default:
-		return 0;
-	}
+	if (attr->prog_type == BPF_PROG_TYPE_LSM)
+		return bpf_jit_is_closed() ? -EPERM : 0;
+	return irrevia_bpf_system_type(attr->prog_type) ? 0 : -EPERM;
 }
+
+static int irrevia_boot_bpf_load(struct bpf_prog *prog, union bpf_attr *attr,
+				 struct bpf_token *token, bool kernel)
+{
+	bool signed_program, trusted_loader;
+
+	if (!irrevia_boot_integrity_active())
+		return 0;
+
+	signed_program = prog->aux->sig.verdict == BPF_SIG_VERIFIED &&
+			 prog->aux->sig.keyring_type == BPF_SIG_KEYRING_BUILTIN;
+	trusted_loader = irrevia_cred_loads_bpf(current_cred());
+
+	if (prog->type == BPF_PROG_TYPE_LSM) {
+		if (bpf_jit_is_closed())
+			return -EPERM;
+	} else if (!irrevia_bpf_system_type(prog->type)) {
+		return -EPERM;
+	}
+	return signed_program || trusted_loader ? 0 : -EKEYREJECTED;
+}
+
 static struct security_hook_list irrevia_boot_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(bpf, irrevia_boot_bpf),
+	LSM_HOOK_INIT(bpf_prog_load, irrevia_boot_bpf_load),
 };
 #endif
 

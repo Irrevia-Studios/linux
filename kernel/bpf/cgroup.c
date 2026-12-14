@@ -938,7 +938,14 @@ static int cgroup_bpf_attach(struct cgroup *cgrp,
 			     enum bpf_attach_type type,
 			     u32 flags, u32 id_or_fd, u64 revision)
 {
+	bool jit __free(bpf_jit_end) = false;
 	int ret;
+
+	if (type == BPF_LSM_CGROUP) {
+		jit = bpf_jit_begin();
+		if (!jit)
+			return -EPERM;
+	}
 
 	cgroup_lock();
 	ret = __cgroup_bpf_attach(cgrp, prog, replace_prog, link, type, flags,
@@ -1110,8 +1117,15 @@ static int __cgroup_bpf_replace(struct cgroup *cgrp,
 static int cgroup_bpf_replace(struct bpf_link *link, struct bpf_prog *new_prog,
 			      struct bpf_prog *old_prog)
 {
+	bool jit __free(bpf_jit_end) = false;
 	struct bpf_cgroup_link *cg_link;
 	int ret;
+
+	if (link->attach_type == BPF_LSM_CGROUP) {
+		jit = bpf_jit_begin();
+		if (!jit)
+			return -EPERM;
+	}
 
 	cg_link = container_of(link, struct bpf_cgroup_link, link);
 

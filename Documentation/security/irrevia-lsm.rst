@@ -14,10 +14,16 @@ LSM selection and execution context
 -----------------------------------
 
 ``security/lsm_init.c`` uses ``CONFIG_LSM`` and accepts ``lsm=`` at boot.
-The stock Irrevia defconfig builds SELinux, IPE, and LoadPin. Its compiled
-order is ``landlock,lockdown,yama,integrity,bpf``. An authenticated boot
-profile must select each LSM required by its policy. Verify effective
-selection and enforcing state before accepting a privileged principal.
+The Irrevia defconfig selects Landlock, Lockdown, Yama, LoadPin, SafeSetID,
+SELinux, IPE, Trusted Executable Paths, Application Permissions, Host
+Process Integrity, integrity, and BPF. IMA and EVM register at the end
+when compiled. Boot Integrity registers early and the defconfig enables
+it with ``boot_integrity=on``. Application Permissions and Host Process
+Integrity also require the release build to supply the signed executable
+manifest. Merge those inputs before resolving the defconfig. An omitted
+Irrevia LSM lets boot proceed. Application
+Permissions and Host Process Integrity log a warning if they were built
+and left out of the effective stack.
 
 The native dispatcher in ``security/security.c`` stops a permission check
 at a denial. A BPF LSM policy must preserve previous BPF return values
@@ -63,8 +69,13 @@ the SHA-384 of the complete image, the 32-byte principal, one purpose byte,
 then the path's little-endian 32-bit offset and 16-bit byte length. The path
 table directly follows the records. Each name is followed by a NUL byte.
 Sort by the two digests and require each pair to be unique. Purpose values
-1 through 7 represent ``app``, ``system``, ``helper``, ``init``, ``broker``,
-``code``, and ``module``.
+1 through 7 in the low six bits represent ``app``, ``system``, ``helper``,
+``init``, ``broker``, ``code``, and ``module``. The optional
+``--host-data-readers`` and ``--bpf-loaders`` files list canonical absolute
+paths, one per line. They set bits ``0x40`` and ``0x80``, respectively, on
+existing ``system``, ``init``, ``helper``, and ``broker`` entries. Blank
+lines and lines starting with ``#`` are accepted. The grants apply to the
+actual executing image in a qualified host-root process.
 
 Sign the output as detached DER PKCS#7 with the module build key. Set
 ``CONFIG_IRREVIA_EXEC_MANIFEST`` and
@@ -356,6 +367,13 @@ and post-read module-file hooks, using the actual current subject. At least
 one native LSM must authorize the file. A manifest match and a successful
 query provide evidence for the later privileged execution decision.
 
+The first global PID 1 can start as a self-contained ELF with a matching
+signed ``init`` entry on the initramfs or authenticated dm-verity root.
+This first exec may proceed before SELinux loads its initial policy,
+LoadPin establishes a pin, or IMA has an appraisal rule for the file.
+A native provider such as enforcing IPE must still approve it. Ordinary
+policy denials still apply, and later execs use the full admission check.
+
 * SELinux's ``selinux_kernel_load_from_file()`` checks the current SID,
   descriptor use, and ``SYSTEM__MODULE_LOAD`` against the file SID.
   The admission query requires an initialized, enforcing policy and
@@ -395,9 +413,20 @@ signatures, and raises early Lockdown to confidentiality. Lockdown can
 only increase from the mode requested by the build or command line.
 It handles hibernation, resume, and restricted kernel interfaces.
 The Irrevia policy also denies all kexec loads, including signed images,
-native probe registration, and selected BPF program types and operations.
-A later authenticated program admission policy must supply any approved
-exceptions.
+and native probe registration. It rejects BPF tracing, raw tracepoints,
+probe and perf programs, kernel extensions, and other unapproved types.
+It admits a program for an approved system use, such as cgroup device
+filtering, when the built-in keyring verifies the program signature or
+the signed manifest authorizes the qualified process loading it. List the
+canonical path of the systemd loader in ``--bpf-loaders`` when it should
+be allowed to load programs it generates locally. Ordinary BPF capability,
+verifier, and attachment checks still apply.
+
+Writing ``1`` to ``/sys/kernel/bpf_jit_cutoff`` closes native code
+generation until reboot. Approved programs that support interpretation
+can load after the cutoff when the interpreter is built. BPF LSM programs
+must be loaded and attached before the cutoff. The cutoff also closes
+cgroup LSM link updates. Established BPF LSM attachments keep running.
 
 ``CONFIG_IRREVIA_BOOT_NO_NEW_PRIVS`` defaults on for this build profile.
 It applies before exec credential preparation, including for the first
@@ -467,8 +496,8 @@ policy, including for store packages on signed dm-verity images.
   boundaries. Use ``security_bpf()``, ``security_bpf_prog_load()``, and
   the relevant native attachment checks. Cover links, pinned objects,
   tokens, and map permissions. Review kprobes and ftrace, perf, and BPF
-  tracing that reaches kernel state through other paths. Qualified PID 1
-  delegation depends on an immutable manifest of approved programs.
+  tracing that reaches kernel state through other paths. The signed
+  executable manifest identifies approved system loaders.
 
 Permissions and protected processes
 -----------------------------------
@@ -479,7 +508,11 @@ with Application Permissions in the authenticated LSM stack. Ptrace
 access checks also govern cross-task proc memory opens,
 ``process_vm_readv()``, ``process_vm_writev()`` and ``pidfd_getfd()``.
 Protect existing system roles from attach and prevent a traced process
-from qualifying for a protected role on exec.
+from qualifying for a protected role on exec. The verified gVisor
+executable selected by ``CONFIG_MSEAL_RUNSC_PATH`` can trace its direct
+children with host root credentials and ``CAP_SYS_PTRACE``. Its exec
+must qualify for ``CONFIG_MSEAL_RUNSC_EXCEPTION``. Standard ptrace
+permissions and the rest of the active LSM stack still apply.
 
 The guard also applies to signals directed by userspace. A protected
 task can signal its own thread group under ordinary signal permissions.
@@ -487,18 +520,33 @@ Qualified global PID 1 can send ``SIGTERM``, ``SIGKILL``, ``SIGSTOP`` and
 ``SIGCONT`` to its protected children for supervision. Audit supervisory
 signals and denials of guarded operations.
 
+``CONFIG_SECURITY_IRREVIA_HOST_DATA_INTEGRITY`` records a regular file's
+unprivileged write exposure as ``security.irrevia_untrusted_write`` with
+the single byte ``0x01``. This covers writers in child user namespaces
+and initial-namespace writers at or above ``CONFIG_IRREVIA_FIRST_REGULAR_UID``.
+The marker persists across rename, hard links, and later permission
+changes. File ownership labels remain separate. Qualified host roles
+receive ``EACCES`` when opening or reading marked data, including through
+an inherited descriptor, or making a new readable mapping of it. Existing
+readable mappings retain their access. Writable shared mappings established
+before a credential drop or fork can also retain their write access without
+a file operation. Use ``--host-data-readers`` to identify the qualified
+host-root executables that intentionally read unprivileged data.
+
+Administrators can mark a separate mount with ``MOUNT_ATTR_UNTRUSTED_DATA``
+in ``fsmount()`` or ``mount_setattr()``. A marked mount denies qualified
+host reads without requiring xattrs on every file. Use ``AT_RECURSIVE``
+with ``mount_setattr()`` to include existing submounts. The new attribute
+is visible through ``statmount()`` and as ``untrusted_data`` in mountinfo.
+Filesystems without the security xattr remain usable. Mark their mounts
+when privileged services should stay away from them.
+
 * ``file_open``, ``file_permission``, ``file_receive``, native and compat
   ioctl hooks, and mapping hooks cover different stages of handle use.
   Apply file scope and ownership to the actual resolved object. Include
   inherited FDs, SCM_RIGHTS, pidfd access, device mmap, and handles opened
   before the broker is ready. Combine device and socket checks with service
   rules for camera, audio, location, network, capture, and similar grants.
-* Track lower-trust writes before readers consume the affected contents.
-  Walk truncation, write paths, writable faults, async writes, reflinks,
-  and copy-up to establish coverage. ``io_uring`` can override worker
-  credentials and has SQPOLL and command hooks. Attribute the operation
-  and policy generation to the original principal. Recheck the object,
-  rights and generation after a restartable wait.
 * ``security_create_user_ns()`` mediates namespace creation with the new
   credentials. Check ``userns_install()`` for entering an existing
   namespace. Host Process Integrity uses the initial user namespace as the

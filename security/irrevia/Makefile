@@ -2,6 +2,7 @@
 
 obj-$(CONFIG_SECURITY_IRREVIA_APP_PERMISSIONS) += app_permissions.o manifest.o manifest_data.o
 obj-$(CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY) += host_integrity.o
+obj-$(CONFIG_SECURITY_IRREVIA_HOST_DATA_INTEGRITY) += host_data.o
 obj-$(CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER) += permissions_broker.o
 obj-$(CONFIG_SECURITY_IRREVIA_APP_GRANTS) += permissions_grants.o
 obj-$(CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE) += permissions_storage.o

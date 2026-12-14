@@ -13,6 +13,9 @@ struct task_exec_state {
 	refcount_t		count;
 	enum task_dumpable	dumpable;
 	struct user_namespace	*user_ns;
+#ifdef CONFIG_MSEAL_RUNSC_EXCEPTION
+	bool			verified_runsc;
+#endif
 	struct rcu_head		rcu;
 };
 
