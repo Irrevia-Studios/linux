@@ -369,7 +369,9 @@ static int irrevia_record_interpreter(struct linux_binprm *bprm, struct file *fi
 	if (!fsverity_active(file_inode(file)))
 		chain->mutable_interpreter = true;
 
-	if (blob->origin.entry && !chain->admission) {
+	if (blob->origin.entry && !chain->admission &&
+	    (blob->origin.entry->purpose != IRREVIA_EXEC_BROKER ||
+	     bprm->cred->user_ns == &init_user_ns)) {
 		if (!image->entry ||
 		    (image->entry->purpose != IRREVIA_EXEC_CODE &&
 		     image->entry->purpose != IRREVIA_EXEC_HELPER))
@@ -673,11 +675,16 @@ static int irrevia_qualify_system_role(struct linux_binprm *bprm,
 	bool pid1 = task_tgid_nr(current) == 1;
 	bool broker = IS_ENABLED(CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER) &&
 		      entry && entry->purpose == IRREVIA_EXEC_BROKER;
-	bool required = pid1 || broker || irrevia_needs_system_scope(bprm->cred);
+	bool required;
 	int ret;
 
+	/* Host roles start in the initial user namespace. */
+	if (bprm->cred->user_ns != &init_user_ns)
+		return pid1 ? -EACCES : 0;
+
+	required = pid1 || broker || irrevia_needs_system_scope(bprm->cred);
 	if (!blob->principal_build_trusted || blob->inherited ||
-	    bprm->cred->user_ns != &init_user_ns || blob->scope != &init_user_ns ||
+	    blob->scope != &init_user_ns ||
 	    __kuid_val(bprm->cred->euid) >= CONFIG_IRREVIA_FIRST_REGULAR_UID ||
 	    blob->exec_origin != bprm->file || memcmp(bprm->buf, ELFMAG, SELFMAG) ||
 	    (chain && chain->mutable_interpreter))
@@ -831,6 +838,8 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	struct irrevia_cred *blob = irrevia_cred(bprm->cred);
 	const struct irrevia_cred *old = irrevia_cred(current_cred());
 	const struct irrevia_manifest_entry *entry = blob->origin.entry;
+	bool sandbox_broker = bprm->cred->user_ns != &init_user_ns &&
+			      entry && entry->purpose == IRREVIA_EXEC_BROKER;
 	int ret;
 
 	if (blob->exec_origin == bprm->file) {
@@ -847,6 +856,7 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	if (!blob->inherited) {
 		blob->principal = blob->origin;
 		if (entry && (entry->purpose == IRREVIA_EXEC_CODE ||
+			      sandbox_broker ||
 			      (entry->purpose == IRREVIA_EXEC_INIT &&
 			       task_tgid_nr(current) != 1)))
 			blob->principal.entry = NULL;
@@ -855,7 +865,7 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	if (!blob->scope)
 		blob->scope = get_user_ns(bprm->cred->user_ns);
 	blob->module_admission = -ENODATA;
-	if (entry && entry->purpose != IRREVIA_EXEC_CODE) {
+	if (entry && entry->purpose != IRREVIA_EXEC_CODE && !sandbox_broker) {
 		if (blob->chain && blob->chain->admission)
 			blob->module_admission = blob->chain->admission;
 		else {
