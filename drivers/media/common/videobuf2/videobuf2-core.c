@@ -23,6 +23,7 @@
 #include <linux/poll.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
+#include <linux/security.h>
 #include <linux/freezer.h>
 #include <linux/kthread.h>
 
@@ -2489,7 +2490,8 @@ static int __find_plane_by_offset(struct vb2_queue *q, unsigned long offset,
 }
 
 int vb2_core_expbuf(struct vb2_queue *q, int *fd, unsigned int type,
-		    struct vb2_buffer *vb, unsigned int plane, unsigned int flags)
+		    struct vb2_buffer *vb, unsigned int plane, unsigned int flags,
+		    struct file *source)
 {
 	struct vb2_plane *vb_plane;
 	int ret;
@@ -2535,6 +2537,14 @@ int vb2_core_expbuf(struct vb2_queue *q, int *fd, unsigned int type,
 		dprintk(q, 1, "failed to export buffer %d, plane %d\n",
 			vb->index, plane);
 		return -EINVAL;
+	}
+
+	if (source) {
+		ret = security_file_capture_export(source, dbuf->file);
+		if (ret) {
+			dma_buf_put(dbuf);
+			return ret;
+		}
 	}
 
 	ret = dma_buf_fd(dbuf, flags & ~O_ACCMODE);

@@ -847,7 +847,7 @@ int v4l2_m2m_expbuf(struct file *file, struct v4l2_m2m_ctx *m2m_ctx,
 	struct vb2_queue *vq;
 
 	vq = v4l2_m2m_get_vq(m2m_ctx, eb->type);
-	return vb2_expbuf(vq, eb);
+	return vb2_expbuf(vq, eb, file);
 }
 EXPORT_SYMBOL_GPL(v4l2_m2m_expbuf);
 

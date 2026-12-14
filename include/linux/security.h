@@ -102,6 +102,11 @@ enum lsm_integrity_type {
 	LSM_INT_FSVERITY_BUILTINSIG_VALID,
 };
 
+enum lsm_capture_device {
+	LSM_CAPTURE_VIDEO,
+	LSM_CAPTURE_AUDIO,
+};
+
 /*
  * These are reasons that can be passed to the security_locked_down()
  * LSM hook. Lockdown reasons that protect kernel integrity (ie, the
@@ -506,6 +511,9 @@ int security_file_send_sigiotask(struct task_struct *tsk,
 				 struct fown_struct *fown, int sig);
 int security_file_receive(struct file *file);
 int security_file_open(struct file *file);
+int security_file_capture_open(struct file *file, enum lsm_capture_device device);
+int security_file_capture_export(struct file *source, struct file *buffer);
+int security_file_capture_use(struct file *file);
 int security_file_post_open(struct file *file, int mask);
 int security_file_truncate(struct file *file);
 int security_task_alloc(struct task_struct *task, u64 clone_flags);
@@ -1254,6 +1262,22 @@ static inline int security_file_receive(struct file *file)
 }
 
 static inline int security_file_open(struct file *file)
+{
+	return 0;
+}
+
+static inline int security_file_capture_open(struct file *file,
+					     enum lsm_capture_device device)
+{
+	return 0;
+}
+
+static inline int security_file_capture_export(struct file *source, struct file *buffer)
+{
+	return 0;
+}
+
+static inline int security_file_capture_use(struct file *file)
 {
 	return 0;
 }

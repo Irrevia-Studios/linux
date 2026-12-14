@@ -21,6 +21,7 @@
 #include <linux/poll.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
+#include <linux/security.h>
 #include <linux/types.h>
 #include <linux/uio.h>
 #include <linux/uaccess.h>
@@ -145,8 +146,12 @@ static int snd_compr_open(struct inode *inode, struct file *f)
 #endif
 	data->stream.runtime = runtime;
 	f->private_data = (void *)data;
+	ret = 0;
 	scoped_guard(mutex, &compr->lock) {
-		ret = compr->ops->open(&data->stream);
+		if (dirn == SND_COMPRESS_CAPTURE)
+			ret = security_file_capture_open(f, LSM_CAPTURE_AUDIO);
+		if (!ret)
+			ret = compr->ops->open(&data->stream);
 		if (!ret)
 			list_add_tail(&data->list, &compr->open_list);
 	}

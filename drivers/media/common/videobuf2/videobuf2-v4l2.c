@@ -873,7 +873,7 @@ int vb2_streamoff(struct vb2_queue *q, enum v4l2_buf_type type)
 }
 EXPORT_SYMBOL_GPL(vb2_streamoff);
 
-int vb2_expbuf(struct vb2_queue *q, struct v4l2_exportbuffer *eb)
+int vb2_expbuf(struct vb2_queue *q, struct v4l2_exportbuffer *eb, struct file *file)
 {
 	struct vb2_buffer *vb;
 
@@ -884,7 +884,7 @@ int vb2_expbuf(struct vb2_queue *q, struct v4l2_exportbuffer *eb)
 	}
 
 	return vb2_core_expbuf(q, &eb->fd, eb->type, vb,
-				eb->plane, eb->flags);
+				eb->plane, eb->flags, file);
 }
 EXPORT_SYMBOL_GPL(vb2_expbuf);
 
@@ -1122,7 +1122,7 @@ int vb2_ioctl_expbuf(struct file *file, void *priv, struct v4l2_exportbuffer *p)
 
 	if (vb2_queue_is_busy(vdev->queue, file))
 		return -EBUSY;
-	return vb2_expbuf(vdev->queue, p);
+	return vb2_expbuf(vdev->queue, p, file);
 }
 EXPORT_SYMBOL_GPL(vb2_ioctl_expbuf);
 

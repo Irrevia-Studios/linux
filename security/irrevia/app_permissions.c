@@ -9,7 +9,9 @@
 #include <linux/file.h>
 #include <linux/fs_struct.h>
 #include <linux/fsverity.h>
+#include <linux/hugetlb.h>
 #include <linux/init.h>
+#include <linux/io_uring/cmd.h>
 #include <linux/irrevia_root.h>
 #include <linux/lsm_hooks.h>
 #include <linux/mm.h>
@@ -19,10 +21,12 @@
 #include <linux/refcount.h>
 #include <linux/sched.h>
 #include <linux/sched/signal.h>
+#include <linux/shmem_fs.h>
 #include <linux/slab.h>
 #include <linux/user_namespace.h>
 
 #include "manifest.h"
+#include "permissions_grants.h"
 #include "roles.h"
 
 struct irrevia_image {
@@ -55,6 +59,9 @@ struct irrevia_cred {
 	int module_admission;
 	bool inherited;
 	bool principal_build_trusted;
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	struct irrevia_grants *grants;
+#endif
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 	bool exec_locked_root;
 #endif
@@ -62,6 +69,9 @@ struct irrevia_cred {
 
 static struct lsm_blob_sizes irrevia_blobs __ro_after_init = {
 	.lbs_cred = sizeof(struct irrevia_cred),
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	.lbs_file = sizeof(u8),
+#endif
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 	.lbs_task = sizeof(bool),
 #endif
@@ -89,6 +99,9 @@ static void irrevia_cred_transfer(struct cred *new, const struct cred *old)
 	dst->exec_origin = NULL;
 	if (dst->chain)
 		refcount_inc(&dst->chain->refs);
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	irrevia_grants_get(dst->grants);
+#endif
 }
 
 static int irrevia_cred_prepare(struct cred *new, const struct cred *old,
@@ -131,6 +144,9 @@ static void irrevia_cred_free(struct cred *cred)
 	put_user_ns(blob->scope);
 	irrevia_drop_exec_origin(blob);
 	irrevia_drop_chain(blob);
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	irrevia_grants_put(blob->grants);
+#endif
 }
 
 static int irrevia_measure_file(struct file *file, u8 *digest)
@@ -357,6 +373,139 @@ bool irrevia_cred_has_host_role(const struct cred *cred)
 }
 #endif
 
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+struct irrevia_grants *irrevia_cred_grants(const struct cred *cred)
+{
+	struct irrevia_grants *grants = irrevia_cred(cred)->grants;
+
+	return irrevia_grants_match(grants, cred) ? grants : NULL;
+}
+
+static int irrevia_check_grant(unsigned int permission)
+{
+	const struct cred *cred = current_cred();
+
+	if (irrevia_cred_has_host_role(cred))
+		return 0;
+	return irrevia_grants_check(irrevia_cred_grants(cred), permission);
+}
+
+static u8 *irrevia_file_capture(const struct file *file)
+{
+	return file->f_security + irrevia_blobs.lbs_file;
+}
+
+static int irrevia_file_capture_open(struct file *file, enum lsm_capture_device device)
+{
+	unsigned int permission;
+	int ret;
+
+	switch (device) {
+	case LSM_CAPTURE_VIDEO:
+		permission = IRREVIA_PERMISSION_CAMERA;
+		break;
+	case LSM_CAPTURE_AUDIO:
+		permission = IRREVIA_PERMISSION_MICROPHONE;
+		break;
+	default:
+		return -EINVAL;
+	}
+	ret = irrevia_check_grant(permission);
+	if (!ret)
+		*irrevia_file_capture(file) = permission;
+	return ret;
+}
+
+static int irrevia_file_capture_use(struct file *file)
+{
+	u8 permission = *irrevia_file_capture(file);
+
+	return permission ? irrevia_check_grant(permission) : 0;
+}
+
+static int irrevia_file_capture_export(struct file *source, struct file *buffer)
+{
+	u8 permission = *irrevia_file_capture(source);
+	int ret;
+
+	if (!permission)
+		return 0;
+	ret = irrevia_check_grant(permission);
+	if (!ret)
+		*irrevia_file_capture(buffer) = permission;
+	return ret;
+}
+
+static int irrevia_file_permission(struct file *file, int mask)
+{
+	return irrevia_file_capture_use(file);
+}
+
+static int irrevia_file_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	return irrevia_file_capture_use(file);
+}
+
+static int irrevia_userns_create(const struct cred *cred)
+{
+	return irrevia_check_grant(IRREVIA_PERMISSION_USER_NAMESPACE);
+}
+
+static bool irrevia_memory_backed(struct file *file)
+{
+	return !file || shmem_file(file) || is_file_hugepages(file);
+}
+
+#ifdef CONFIG_IO_URING
+static int irrevia_uring_sqpoll(void)
+{
+	/* The shared submission ring does not carry the submitting app's identity. */
+	return -EACCES;
+}
+
+static int irrevia_uring_override_creds(const struct cred *new)
+{
+	const struct cred *cred = current_cred();
+	const struct irrevia_grants *grants = irrevia_cred_grants(cred);
+
+	if (cred == new || (grants && irrevia_cred_grants(new) == grants))
+		return 0;
+	return -EACCES;
+}
+
+static int irrevia_uring_cmd(struct io_uring_cmd *cmd)
+{
+	return irrevia_file_capture_use(cmd->file);
+}
+#endif
+
+static int irrevia_exec_grants(const struct cred *cred, struct irrevia_cred *blob)
+{
+	if (blob->inherited && irrevia_grants_match(blob->grants, cred))
+		return 0;
+	irrevia_grants_put(blob->grants);
+	blob->grants = NULL;
+	if (irrevia_system_scope(blob))
+		return 0;
+	blob->grants = irrevia_grants_alloc(cred);
+	return blob->grants ? 0 : -ENOMEM;
+}
+
+static int irrevia_grant_identity(const struct cred *cred, char *value, size_t capacity)
+{
+	struct irrevia_grants *grants = irrevia_cred_grants(cred);
+	u64 instance, generation;
+
+	if (!grants)
+		return 0;
+	irrevia_grants_identity(grants, &instance, &generation);
+	return scnprintf(value, capacity,
+			 " grant_instance=%llu grant_generation=%llu policy_generation=%llu grant_uid=%u grant_userns=%u",
+			 instance, generation, irrevia_broker_generation(),
+			 __kuid_val(cred->euid), cred->user_ns->ns.inum);
+}
+#endif
+
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 static bool *irrevia_broker_launch(const struct task_struct *task)
 {
@@ -487,8 +636,22 @@ static int irrevia_code_mmap(struct file *file, unsigned long reqprot,
 	unsigned int i;
 	int ret;
 
-	if (!(prot & PROT_EXEC) || !irrevia_system_scope(blob))
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	if (file) {
+		ret = irrevia_file_capture_use(file);
+		if (ret)
+			return ret;
+	}
+#endif
+	if (!(prot & PROT_EXEC))
 		return 0;
+	if (!irrevia_system_scope(blob)) {
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+		if ((prot & PROT_WRITE) || (flags & MAP_ANONYMOUS) || irrevia_memory_backed(file))
+			return irrevia_check_grant(IRREVIA_PERMISSION_EXEC_MEMORY);
+#endif
+		return 0;
+	}
 	if (!file || (prot & PROT_WRITE))
 		return -EACCES;
 	if (file == blob->chain->protected_file)
@@ -513,9 +676,27 @@ static int irrevia_code_mprotect(struct vm_area_struct *vma, unsigned long reqpr
 				 unsigned long prot)
 {
 	const struct irrevia_cred *blob = irrevia_cred(current_cred());
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	vm_flags_t added = calc_vm_prot_bits(prot, 0) & VM_ACCESS_FLAGS & ~vma->vm_flags;
 
-	if (!(prot & PROT_EXEC) || !irrevia_system_scope(blob))
+	if (vma->vm_file && added) {
+		int ret = irrevia_file_capture_use(vma->vm_file);
+
+		if (ret)
+			return ret;
+	}
+#endif
+
+	if (!(prot & PROT_EXEC))
 		return 0;
+	if (!irrevia_system_scope(blob)) {
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+		if ((added & (VM_EXEC | VM_WRITE)) &&
+		    ((prot & PROT_WRITE) || vma->anon_vma || irrevia_memory_backed(vma->vm_file)))
+			return irrevia_check_grant(IRREVIA_PERMISSION_EXEC_MEMORY);
+#endif
+		return 0;
+	}
 	if (!vma->vm_file || vma->anon_vma || (prot & PROT_WRITE))
 		return -EACCES;
 	if (!(vma->vm_flags & VM_EXEC) && vma->vm_file != blob->chain->protected_file)
@@ -573,6 +754,11 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	if (!irrevia_system_scope(blob) && !irrevia_broker_ready())
 		return -EACCES;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	ret = irrevia_exec_grants(bprm->cred, blob);
+	if (ret)
+		return ret;
+#endif
 	irrevia_drop_exec_origin(blob);
 	return 0;
 }
@@ -583,7 +769,7 @@ int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity)
 	const struct irrevia_manifest_entry *principal = blob->principal.entry;
 	const char *path = NULL;
 	unsigned int uid = __kuid_val(cred->euid);
-	size_t capacity = 640, path_len = 0, encoded_len = 0;
+	size_t capacity = 896, path_len = 0, encoded_len = 0;
 	bool system = irrevia_system_scope(blob) && cred->user_ns == &init_user_ns;
 	char *value __free(kfree) = NULL;
 	int len;
@@ -620,6 +806,9 @@ int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity)
 	if (blob->image.signer_verified)
 		len += scnprintf(value + len, capacity - len, " image_signer=sha384:%*phN",
 				 SHA384_DIGEST_SIZE, blob->image.signer_spki);
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	len += irrevia_grant_identity(cred, value + len, capacity - len);
+#endif
 	if (path) {
 		len += scnprintf(value + len, capacity - len, " id=ID:0:%u:", uid);
 		/* base64_encode() writes the whole suffix without a terminator. */
@@ -663,6 +852,21 @@ static struct security_hook_list irrevia_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(getselfattr, irrevia_getselfattr),
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 	LSM_HOOK_INIT(task_alloc, irrevia_broker_task_alloc),
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	LSM_HOOK_INIT(file_capture_open, irrevia_file_capture_open),
+	LSM_HOOK_INIT(file_capture_export, irrevia_file_capture_export),
+	LSM_HOOK_INIT(file_capture_use, irrevia_file_capture_use),
+	LSM_HOOK_INIT(file_permission, irrevia_file_permission),
+	LSM_HOOK_INIT(file_ioctl, irrevia_file_ioctl),
+	LSM_HOOK_INIT(file_ioctl_compat, irrevia_file_ioctl),
+	LSM_HOOK_INIT(file_receive, irrevia_file_capture_use),
+	LSM_HOOK_INIT(userns_create, irrevia_userns_create),
+#ifdef CONFIG_IO_URING
+	LSM_HOOK_INIT(uring_sqpoll, irrevia_uring_sqpoll),
+	LSM_HOOK_INIT(uring_override_creds, irrevia_uring_override_creds),
+	LSM_HOOK_INIT(uring_cmd, irrevia_uring_cmd),
+#endif
 #endif
 #ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES
 	LSM_HOOK_INIT(task_fix_setuid, irrevia_task_fix_setuid),

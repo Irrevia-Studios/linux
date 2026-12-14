@@ -14,6 +14,7 @@ int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity);
 bool irrevia_broker_cred_matches(const struct cred *cred, struct pid *pid,
 				 const struct cred *owner);
 bool irrevia_broker_ready(void);
+u64 irrevia_broker_generation(void);
 #endif
 
 #ifdef CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY

@@ -23,6 +23,7 @@
 #include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/kmod.h>
+#include <linux/security.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 
@@ -428,6 +429,14 @@ static int v4l2_open(struct inode *inode, struct file *filp)
 	if (!video_is_registered(vdev)) {
 		ret = -ENODEV;
 		goto done;
+	}
+
+	if (vdev->vfl_type == VFL_TYPE_VIDEO && vdev->vfl_dir == VFL_DIR_RX &&
+	    (vdev->device_caps & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE |
+				 V4L2_CAP_META_CAPTURE))) {
+		ret = security_file_capture_open(filp, LSM_CAPTURE_VIDEO);
+		if (ret)
+			goto done;
 	}
 
 	ret = vdev->fops->open(filp);

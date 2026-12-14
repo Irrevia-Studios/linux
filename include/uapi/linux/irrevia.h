@@ -40,4 +40,23 @@ struct irrevia_root_ticket_submit {
 
 #define IRREVIA_ROOT_SUBMIT_TICKET _IOW(0xe6, 2, struct irrevia_root_ticket_submit)
 
+enum irrevia_permission {
+	IRREVIA_PERMISSION_CAMERA = 1,
+	IRREVIA_PERMISSION_MICROPHONE = 2,
+	IRREVIA_PERMISSION_USER_NAMESPACE = 3,
+	IRREVIA_PERMISSION_EXEC_MEMORY = 4,
+};
+
+struct irrevia_broker_grant {
+	__s32 pidfd;
+	__u32 permission;
+	__aligned_u64 instance;
+	__aligned_u64 policy_generation;
+	__aligned_u64 grant_generation;
+	__aligned_u64 expires_boottime_ns;	/* Zero revokes the grant. */
+};
+
+#define IRREVIA_BROKER_SET_GRANT _IOW(0xe6, 3, struct irrevia_broker_grant)
+#define IRREVIA_BROKER_RESET_GRANTS _IO(0xe6, 4)
+
 #endif /* _UAPI_LINUX_IRREVIA_H */

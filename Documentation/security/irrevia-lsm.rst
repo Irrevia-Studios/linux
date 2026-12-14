@@ -171,6 +171,63 @@ exec again.
   transition needs an authenticated role and the required MDWE,
   ``AT_SECURE``, ``no_new_privs``, and Host Process Integrity facts.
 
+Application instance grants
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``CONFIG_SECURITY_IRREVIA_APP_GRANTS`` enables native enforcement by
+``irrevia_app_permissions``. Ordinary exec creates an app instance. Fork
+and exec of an approved helper with the inherited app principal carry the
+instance in the same effective UID and user namespace. A separate app exec
+gets a new instance, including when the images share a publisher or UID.
+
+The broker's identity response includes ``grant_instance``,
+``grant_generation``, ``policy_generation``, ``grant_uid`` and
+``grant_userns`` for an eligible target. The principal and UID provenance
+in the identity record retain their existing meaning. Supply a pidfd and
+the three generation and instance fields with ``IRREVIA_BROKER_SET_GRANT``.
+The kernel uses the target's credentials and rejects stale instances,
+grant generations or policy generations with ``-ESTALE``. Read a fresh
+identity before submitting or retrying a verdict.
+
+Each verdict selects a permission and a future absolute ``CLOCK_BOOTTIME``
+expiration in nanoseconds. Use zero to revoke that permission. Every
+successful update advances the instance's grant generation. The
+authenticated broker can advance the policy generation with
+``IRREVIA_BROKER_RESET_GRANTS`` to invalidate the current grants across
+all instances without closing the service. Service death, exec out of the
+verified role, or handle closure also invalidates existing grants. A new
+session starts with a fresh policy generation.
+
+``IRREVIA_PERMISSION_CAMERA`` covers V4L2 receiving video and video
+metadata capture nodes. ``IRREVIA_PERMISSION_MICROPHONE`` covers ALSA PCM
+and compressed capture. Drivers identify the resource at open. Read, write,
+native and compat ioctl, mmap, increases in mapping protections, descriptor receipt,
+and io_uring commands check the acting app's current grant on the marked
+file. The record follows the file description including across ``dup()``,
+fork and kernel-mediated descriptor passing. Qualified host roles rely on
+the ordinary stacked access rules. V4L2 output, memory-to-memory devices
+and ALSA PCM playback retain their regular paths. VB2 capture DMA-BUF
+exports carry the capture classification. Importing or mapping a marked
+buffer through DMA-BUF, and receiving its descriptor, require a live grant.
+
+``IRREVIA_PERMISSION_USER_NAMESPACE`` gates user namespace creation at the
+hook shared by ``clone()``, ``clone3()`` and ``unshare()``. A grant in the
+original namespace confers no authority on the new namespace. Existing
+kernel limits still apply. ``IRREVIA_PERMISSION_EXEC_MEMORY`` covers
+anonymous and memory-backed executable mappings, writable executable
+mappings, and comparable ``mprotect()`` transitions. Native MDWE, IPE,
+and the other executable mapping restrictions continue to apply. Revocation
+applies to future mapping or protection requests.
+
+These hooks use cached verdicts and never wait for user input. The profile
+blocks io_uring SQPOLL because its shared queue cannot establish an app
+identity for each submission, and rejects personality switches across
+app instances. Ordinary stacking and DAC checks still apply. Revocation
+controls subsequent checks. Previously mapped or queued buffers and streams
+delivered by other services need mediation at their own delivery boundaries.
+Consent, restartable waits and client
+authorization in those services require a cooperating permissions service.
+
 Module-equivalent admission
 ---------------------------
 

@@ -29,6 +29,7 @@
 #include <linux/mm.h>
 #include <linux/mount.h>
 #include <linux/pseudo_fs.h>
+#include <linux/security.h>
 
 #include <uapi/linux/dma-buf.h>
 #include <uapi/linux/magic.h>
@@ -835,6 +836,7 @@ struct dma_buf *dma_buf_get(int fd)
 {
 	struct file *file;
 	struct dma_buf *dmabuf;
+	int ret;
 
 	file = fget(fd);
 
@@ -842,15 +844,23 @@ struct dma_buf *dma_buf_get(int fd)
 		return ERR_PTR(-EBADF);
 
 	if (!is_dma_buf_file(file)) {
-		fput(file);
-		return ERR_PTR(-EINVAL);
+		ret = -EINVAL;
+		goto err;
 	}
+
+	ret = security_file_capture_use(file);
+	if (ret)
+		goto err;
 
 	dmabuf = file->private_data;
 
 	DMA_BUF_TRACE(trace_dma_buf_get, dmabuf, fd);
 
 	return dmabuf;
+
+err:
+	fput(file);
+	return ERR_PTR(ret);
 }
 EXPORT_SYMBOL_NS_GPL(dma_buf_get, "DMA_BUF");
 
@@ -1607,6 +1617,8 @@ EXPORT_SYMBOL_NS_GPL(dma_buf_end_cpu_access, "DMA_BUF");
 int dma_buf_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma,
 		 unsigned long pgoff)
 {
+	int ret;
+
 	if (WARN_ON(!dmabuf || !vma))
 		return -EINVAL;
 
@@ -1622,6 +1634,10 @@ int dma_buf_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma,
 	if (pgoff + vma_pages(vma) >
 	    dmabuf->size >> PAGE_SHIFT)
 		return -EINVAL;
+
+	ret = security_file_capture_use(dmabuf->file);
+	if (ret)
+		return ret;
 
 	/* readjust the vma */
 	vma_set_file(vma, dmabuf->file);

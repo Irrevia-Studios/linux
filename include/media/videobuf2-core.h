@@ -968,6 +968,7 @@ int vb2_core_streamoff(struct vb2_queue *q, unsigned int type);
  *		include/uapi/asm-generic/fcntl.h.
  *		Currently, the only used flag is %O_CLOEXEC.
  *		is supported, refer to manual of open syscall for more details.
+ * @source:	device file for capture access checks, or NULL if unavailable.
  *
  *
  * Videobuf2 core helper to implement VIDIOC_EXPBUF() operation. It is called
@@ -976,7 +977,8 @@ int vb2_core_streamoff(struct vb2_queue *q, unsigned int type);
  * Return: returns zero on success; an error code otherwise.
  */
 int vb2_core_expbuf(struct vb2_queue *q, int *fd, unsigned int type,
-		    struct vb2_buffer *vb, unsigned int plane, unsigned int flags);
+		    struct vb2_buffer *vb, unsigned int plane, unsigned int flags,
+		    struct file *source);
 
 /**
  * vb2_core_queue_init() - initialize a videobuf2 queue
