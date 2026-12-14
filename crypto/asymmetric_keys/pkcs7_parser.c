@@ -37,6 +37,7 @@ struct pkcs7_parse_context {
 	const void	*raw_skid;
 	unsigned	raw_skid_size;
 	bool		expect_skid;
+	bool		cert_key_only;
 };
 
 /*
@@ -128,12 +129,9 @@ inconsistent:
 	return -EINVAL;
 }
 
-/**
- * pkcs7_parse_message - Parse a PKCS#7 message
- * @data: The raw binary ASN.1 encoded message to be parsed
- * @datalen: The size of the encoded message
- */
-struct pkcs7_message *pkcs7_parse_message(const void *data, size_t datalen)
+static struct pkcs7_message *__pkcs7_parse_message(const void *data,
+						   size_t datalen,
+						   bool cert_key_only)
 {
 	struct pkcs7_parse_context *ctx;
 	struct pkcs7_message *msg = ERR_PTR(-ENOMEM);
@@ -153,6 +151,7 @@ struct pkcs7_message *pkcs7_parse_message(const void *data, size_t datalen)
 		goto out_no_sig;
 
 	ctx->data = (unsigned long)data;
+	ctx->cert_key_only = cert_key_only;
 	ctx->ppcerts = &ctx->certs;
 	ctx->ppsinfo = &ctx->msg->signed_infos;
 
@@ -187,7 +186,22 @@ out_no_msg:
 out_no_ctx:
 	return msg;
 }
+
+/**
+ * pkcs7_parse_message - Parse a PKCS#7 message
+ * @data: The raw binary ASN.1 encoded message to be parsed
+ * @datalen: The size of the encoded message
+ */
+struct pkcs7_message *pkcs7_parse_message(const void *data, size_t datalen)
+{
+	return __pkcs7_parse_message(data, datalen, false);
+}
 EXPORT_SYMBOL_GPL(pkcs7_parse_message);
+
+struct pkcs7_message *pkcs7_parse_signer_message(const void *data, size_t datalen)
+{
+	return __pkcs7_parse_message(data, datalen, true);
+}
 
 /**
  * pkcs7_get_content_data - Get access to the PKCS#7 content
@@ -460,7 +474,10 @@ int pkcs7_extract_cert(void *context, size_t hdrlen,
 	if (((u8*)value)[1] == 0x80)
 		vlen += 2; /* Indefinite length - there should be an EOC */
 
-	x509 = x509_cert_parse(value, vlen);
+	if (ctx->cert_key_only)
+		x509 = x509_cert_parse_key(value, vlen);
+	else
+		x509 = x509_cert_parse(value, vlen);
 	if (IS_ERR(x509))
 		return PTR_ERR(x509);
 
@@ -731,6 +748,7 @@ int pkcs7_note_signed_info(void *context, size_t hdrlen,
 	pr_devel("SINFO KID: %u [%*phN]\n", kid->len, kid->len, kid->data);
 
 	sinfo->sig->auth_ids[0] = kid;
+	sinfo->signer_id_is_skid = ctx->expect_skid;
 	sinfo->index = ++ctx->sinfo_index;
 	*ctx->ppsinfo = sinfo;
 	ctx->ppsinfo = &sinfo->next;

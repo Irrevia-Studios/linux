@@ -11,16 +11,49 @@
 #include <linux/slab.h>
 #include <linux/err.h>
 #include <linux/asn1.h>
+#include <linux/fs.h>
+#include <linux/sched/signal.h>
 #include <crypto/hash.h>
 #include <crypto/hash_info.h>
 #include <crypto/public_key.h>
 #include "pkcs7_parser.h"
 
+static int pkcs7_digest_file(struct shash_desc *desc, struct file *file,
+			      loff_t len, u8 *digest)
+{
+	u8 *buffer __free(kfree) = kmalloc(PAGE_SIZE, GFP_KERNEL_ACCOUNT);
+	loff_t pos = 0;
+	int ret;
+
+	if (!buffer)
+		return -ENOMEM;
+	ret = crypto_shash_init(desc);
+	if (ret)
+		return ret;
+
+	while (pos < len) {
+		ssize_t n;
+
+		if (fatal_signal_pending(current))
+			return -EINTR;
+		n = kernel_read(file, buffer, min_t(loff_t, PAGE_SIZE, len - pos),
+				&pos);
+		if (n <= 0)
+			return n ?: -EIO;
+		ret = crypto_shash_update(desc, buffer, n);
+		if (ret)
+			return ret;
+		cond_resched();
+	}
+	return crypto_shash_final(desc, digest);
+}
+
 /*
  * Digest the relevant parts of the PKCS#7 data
  */
 static int pkcs7_digest(struct pkcs7_message *pkcs7,
-			struct pkcs7_signed_info *sinfo)
+			struct pkcs7_signed_info *sinfo,
+			struct file *file, loff_t file_len)
 {
 	struct public_key_signature *sig = sinfo->sig;
 	struct crypto_shash *tfm;
@@ -34,6 +67,8 @@ static int pkcs7_digest(struct pkcs7_message *pkcs7,
 		/* There's no intermediate digest and the signature algo
 		 * doesn't want the data prehashing.
 		 */
+		if (file)
+			return -ENOPKG;
 		sig->m = (void *)pkcs7->data;
 		sig->m_size = pkcs7->data_len;
 		sig->m_free = false;
@@ -70,7 +105,11 @@ static int pkcs7_digest(struct pkcs7_message *pkcs7,
 	desc->tfm   = tfm;
 
 	/* Digest the message [RFC2315 9.3] */
-	ret = crypto_shash_digest(desc, pkcs7->data, pkcs7->data_len, sig->m);
+	if (file)
+		ret = pkcs7_digest_file(desc, file, file_len, sig->m);
+	else
+		ret = crypto_shash_digest(desc, pkcs7->data, pkcs7->data_len,
+					  sig->m);
 	if (ret < 0)
 		goto error;
 	pr_devel("MsgDigest = [%*ph]\n", 8, sig->m);
@@ -147,7 +186,7 @@ int pkcs7_get_digest(struct pkcs7_message *pkcs7, const u8 **buf, u32 *len,
 	if (sinfo == NULL || sinfo->next != NULL)
 		return -EBADMSG;
 
-	ret = pkcs7_digest(pkcs7, sinfo);
+	ret = pkcs7_digest(pkcs7, sinfo, NULL, 0);
 	if (ret)
 		return ret;
 	if (!sinfo->sig->m_free) {
@@ -182,12 +221,15 @@ static int pkcs7_find_key(struct pkcs7_message *pkcs7,
 	kenter("%u", sinfo->index);
 
 	for (x509 = pkcs7->certs; x509; x509 = x509->next, certix++) {
+		const struct asymmetric_key_id *id = sinfo->signer_id_is_skid ?
+			x509->skid : x509->id;
+
 		/* I'm _assuming_ that the generator of the PKCS#7 message will
 		 * encode the fields from the X.509 cert in the same way in the
 		 * PKCS#7 message - but I can't be 100% sure of that.  It's
 		 * possible this will need element-by-element comparison.
 		 */
-		if (!asymmetric_key_id_same(x509->id, sinfo->sig->auth_ids[0]))
+		if (!asymmetric_key_id_same(id, sinfo->sig->auth_ids[0]))
 			continue;
 		pr_devel("Sig %u: Found cert serial match X.509[%u]\n",
 			 sinfo->index, certix);
@@ -341,7 +383,7 @@ static int pkcs7_verify_one(struct pkcs7_message *pkcs7,
 	/* First of all, digest the data in the PKCS#7 message and the
 	 * signed information block
 	 */
-	ret = pkcs7_digest(pkcs7, sinfo);
+	ret = pkcs7_digest(pkcs7, sinfo, NULL, 0);
 	if (ret < 0)
 		return ret;
 
@@ -379,45 +421,9 @@ static int pkcs7_verify_one(struct pkcs7_message *pkcs7,
 	return pkcs7_verify_sig_chain(pkcs7, sinfo);
 }
 
-/**
- * pkcs7_verify - Verify a PKCS#7 message
- * @pkcs7: The PKCS#7 message to be verified
- * @usage: The use to which the key is being put
- *
- * Verify a PKCS#7 message is internally consistent - that is, the data digest
- * matches the digest in the AuthAttrs and any signature in the message or one
- * of the X.509 certificates it carries that matches another X.509 cert in the
- * message can be verified.
- *
- * This does not look to match the contents of the PKCS#7 message against any
- * external public keys.
- *
- * Returns, in order of descending priority:
- *
- *  (*) -EKEYREJECTED if a key was selected that had a usage restriction at
- *      odds with the specified usage, or:
- *
- *  (*) -EKEYREJECTED if a signature failed to match for which we found an
- *	appropriate X.509 certificate, or:
- *
- *  (*) -EBADMSG if some part of the message was invalid, or:
- *
- *  (*) 0 if a signature chain passed verification, or:
- *
- *  (*) -EKEYREJECTED if a blacklisted key was encountered, or:
- *
- *  (*) -ENOPKG if none of the signature chains are verifiable because suitable
- *	crypto modules couldn't be found.
- */
-int pkcs7_verify(struct pkcs7_message *pkcs7,
-		 enum key_being_used_for usage)
+static int pkcs7_check_usage(struct pkcs7_message *pkcs7,
+			      enum key_being_used_for usage)
 {
-	struct pkcs7_signed_info *sinfo;
-	int actual_ret = -ENOPKG;
-	int ret;
-
-	kenter("");
-
 	switch (usage) {
 	case VERIFYING_MODULE_SIGNATURE:
 		if (pkcs7->data_type != OID_data) {
@@ -462,6 +468,51 @@ int pkcs7_verify(struct pkcs7_message *pkcs7,
 	default:
 		return -EINVAL;
 	}
+	return 0;
+}
+
+/**
+ * pkcs7_verify - Verify a PKCS#7 message
+ * @pkcs7: The PKCS#7 message to be verified
+ * @usage: The use to which the key is being put
+ *
+ * Verify a PKCS#7 message is internally consistent - that is, the data digest
+ * matches the digest in the AuthAttrs and any signature in the message or one
+ * of the X.509 certificates it carries that matches another X.509 cert in the
+ * message can be verified.
+ *
+ * This does not look to match the contents of the PKCS#7 message against any
+ * external public keys.
+ *
+ * Returns, in order of descending priority:
+ *
+ *  (*) -EKEYREJECTED if a key was selected that had a usage restriction at
+ *      odds with the specified usage, or:
+ *
+ *  (*) -EKEYREJECTED if a signature failed to match for which we found an
+ *	appropriate X.509 certificate, or:
+ *
+ *  (*) -EBADMSG if some part of the message was invalid, or:
+ *
+ *  (*) 0 if a signature chain passed verification, or:
+ *
+ *  (*) -EKEYREJECTED if a blacklisted key was encountered, or:
+ *
+ *  (*) -ENOPKG if none of the signature chains are verifiable because suitable
+ *	crypto modules couldn't be found.
+ */
+int pkcs7_verify(struct pkcs7_message *pkcs7,
+		 enum key_being_used_for usage)
+{
+	struct pkcs7_signed_info *sinfo;
+	int actual_ret = -ENOPKG;
+	int ret;
+
+	kenter("");
+
+	ret = pkcs7_check_usage(pkcs7, usage);
+	if (ret)
+		return ret;
 
 	for (sinfo = pkcs7->signed_infos; sinfo; sinfo = sinfo->next) {
 		ret = pkcs7_verify_one(pkcs7, sinfo);
@@ -485,6 +536,59 @@ int pkcs7_verify(struct pkcs7_message *pkcs7,
 	return actual_ret;
 }
 EXPORT_SYMBOL_GPL(pkcs7_verify);
+
+/**
+ * pkcs7_verify_file_signer - Prove the signer of a file with its trailer
+ * @raw: PKCS#7 message from the trailer
+ * @raw_len: Length of the message
+ * @file: Stable file containing the signed bytes
+ * @len: Length of the signed prefix
+ * @spki: Receives the verified signer's encoded SubjectPublicKeyInfo
+ * @spki_size: Receives the encoded key size
+ *
+ * The message must have one signer and include its certificate. The SPKI
+ * belongs to @raw. The included certificate supplies only the public key;
+ * the caller is responsible for deciding whether the signer is authorized.
+ *
+ * Return: 0 on success or a negative error.
+ */
+int pkcs7_verify_file_signer(const void *raw, size_t raw_len, struct file *file,
+			     loff_t len, const void **spki, size_t *spki_size)
+{
+	struct pkcs7_message *pkcs7;
+	struct pkcs7_signed_info *sinfo;
+	int ret;
+
+	pkcs7 = pkcs7_parse_signer_message(raw, raw_len);
+	if (IS_ERR(pkcs7))
+		return PTR_ERR(pkcs7);
+
+	sinfo = pkcs7->signed_infos;
+	ret = -EBADMSG;
+	if (!sinfo || sinfo->next || pkcs7->data)
+		goto out;
+	ret = pkcs7_check_usage(pkcs7, VERIFYING_MODULE_SIGNATURE);
+	if (ret)
+		goto out;
+
+	pkcs7_find_key(pkcs7, sinfo);
+	if (!sinfo->signer) {
+		ret = -ENOKEY;
+		goto out;
+	}
+	ret = pkcs7_digest(pkcs7, sinfo, file, len);
+	if (ret)
+		goto out;
+	ret = public_key_verify_signature(sinfo->signer->pub, sinfo->sig);
+	if (ret)
+		goto out;
+
+	*spki = sinfo->signer->raw_spki;
+	*spki_size = sinfo->signer->raw_spki_size;
+out:
+	pkcs7_free_message(pkcs7);
+	return ret;
+}
 
 /**
  * pkcs7_supply_detached_data - Supply the data needed to verify a PKCS#7 message

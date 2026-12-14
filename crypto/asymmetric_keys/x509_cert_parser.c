@@ -58,7 +58,8 @@ EXPORT_SYMBOL_GPL(x509_free_certificate);
 /*
  * Parse an X.509 certificate
  */
-struct x509_certificate *x509_cert_parse(const void *data, size_t datalen)
+static struct x509_certificate *__x509_cert_parse(const void *data,
+						   size_t datalen, bool key_only)
 {
 	struct x509_certificate *cert __free(x509_free_certificate) = NULL;
 	struct x509_parse_context *ctx __free(kfree) = NULL;
@@ -87,7 +88,7 @@ struct x509_certificate *x509_cert_parse(const void *data, size_t datalen)
 		return ERR_PTR(ret);
 
 	/* Decode the AuthorityKeyIdentifier */
-	if (ctx->raw_akid) {
+	if (!key_only && ctx->raw_akid) {
 		pr_devel("AKID: %u %*phN\n",
 			 ctx->raw_akid_size, ctx->raw_akid_size, ctx->raw_akid);
 		ret = asn1_ber_decoder(&x509_akid_decoder, ctx,
@@ -111,11 +112,6 @@ struct x509_certificate *x509_cert_parse(const void *data, size_t datalen)
 	cert->pub->paramlen = ctx->params_size;
 	cert->pub->algo = ctx->key_algo;
 
-	/* Grab the signature bits */
-	ret = x509_get_sig_params(cert);
-	if (ret < 0)
-		return ERR_PTR(ret);
-
 	/* Generate cert issuer + serial number key ID */
 	kid = asymmetric_key_generate_id(cert->raw_serial,
 					 cert->raw_serial_size,
@@ -125,14 +121,29 @@ struct x509_certificate *x509_cert_parse(const void *data, size_t datalen)
 		return ERR_CAST(kid);
 	cert->id = kid;
 
-	/* Detect self-signed certificates */
-	ret = x509_check_for_self_signed(cert);
-	if (ret < 0)
-		return ERR_PTR(ret);
+	if (!key_only) {
+		ret = x509_get_sig_params(cert);
+		if (ret < 0)
+			return ERR_PTR(ret);
+		ret = x509_check_for_self_signed(cert);
+		if (ret < 0)
+			return ERR_PTR(ret);
+	}
 
 	return_ptr(cert);
 }
+
+struct x509_certificate *x509_cert_parse(const void *data, size_t datalen)
+{
+	return __x509_cert_parse(data, datalen, false);
+}
 EXPORT_SYMBOL_GPL(x509_cert_parse);
+
+struct x509_certificate *x509_cert_parse_key(const void *data, size_t datalen)
+{
+	return __x509_cert_parse(data, datalen, true);
+}
+EXPORT_SYMBOL_GPL(x509_cert_parse_key);
 
 /*
  * Note an OID when we find one for later processing when we know how
@@ -169,6 +180,16 @@ int x509_note_tbs_certificate(void *context, size_t hdrlen,
 
 	ctx->cert->tbs = value - hdrlen;
 	ctx->cert->tbs_size = vlen + hdrlen;
+	return 0;
+}
+
+int x509_note_spki(void *context, size_t hdrlen, unsigned char tag,
+		   const void *value, size_t vlen)
+{
+	struct x509_parse_context *ctx = context;
+
+	ctx->cert->raw_spki = value - hdrlen;
+	ctx->cert->raw_spki_size = vlen + hdrlen;
 	return 0;
 }
 

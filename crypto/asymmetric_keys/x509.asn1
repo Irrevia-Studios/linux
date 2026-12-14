@@ -18,7 +18,7 @@ TBSCertificate ::= SEQUENCE {
 	issuer			Name ({ x509_note_issuer }),
 	validity		Validity,
 	subject			Name ({ x509_note_subject }),
-	subjectPublicKeyInfo	SubjectPublicKeyInfo,
+	subjectPublicKeyInfo	SubjectPublicKeyInfo ({ x509_note_spki }),
 	issuerUniqueID    [ 1 ]	IMPLICIT UniqueIdentifier OPTIONAL,
 	subjectUniqueID   [ 2 ]	IMPLICIT UniqueIdentifier OPTIONAL,
 	extensions        [ 3 ]	Extensions OPTIONAL

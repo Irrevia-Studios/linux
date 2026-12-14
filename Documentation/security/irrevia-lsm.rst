@@ -68,6 +68,23 @@ It matches the held exec file against the initial root's canonical path
 and the measured bytes. A code-only entry supplies executable mapping
 evidence for runtime admission.
 
+Sign publisher executables after stripping and other build-time changes.
+Use ``scripts/sign-file -c sha384 publisher.key publisher.pem app signed-app``.
+The output ends in the standard module signature trailer, with one
+PKCS#7 signer and its X.509 certificate. The kernel verifies the exact
+file bytes preceding the trailer and rejects malformed trailers or failed
+verification. An executable without a trailer uses its ordinary artifact
+identity. Use a signing algorithm with a supported file digest.
+The verified SHA-384 of the signer's encoded SubjectPublicKeyInfo
+appears in the optional ``principal_signer`` and ``image_signer``
+fields. The former follows app identity through helper exec, while the
+latter describes the current image. The publisher certificate supplies
+the public key used to prove signing. IPE and the other active LSMs
+enforce their own execution policies. Bind signer evidence and the
+SHA-384 of the complete artifact to an authorized app principal.
+System authority requires the build-manifest and native module admission
+checks.
+
 ``CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES`` activates privileged execution
 admission. Global PID 1 must exec an admitted ``init`` entry, including
 on re-exec. Host root and ``CAP_MAC_ADMIN`` require a system role at
