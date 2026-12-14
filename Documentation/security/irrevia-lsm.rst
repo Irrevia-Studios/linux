@@ -111,6 +111,27 @@ transitions with no admitted file are denied in protected roles. A
 protected payload that dispatches through a script interpreter needs
 the authenticated runtime integration before it can qualify.
 
+``CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER`` enables the opt-in
+permissions service bootstrap. Global PID 1 must directly fork the
+process that execs the build-approved ``broker`` image at
+``/permissionsd``. The held executable must reside on the initial
+userspace root's direct read-only filesystem, backed by a signed and
+locked dm-verity mapping. The kernel qualifies the image for a system
+role, forces ``AT_SECURE`` and inheritable MDWE, and preserves
+``no_new_privs`` and Host Process Integrity coverage.
+
+The authenticated process opens ``/sys/kernel/security/irrevia_permissionsd``
+and calls ``IRREVIA_BROKER_READY`` after loading its initial policy. Until
+a live broker reports readiness, exec admits only qualified system roles.
+Check-only exec also requires a ready broker in this profile.
+An authenticated broker can use ``IRREVIA_BROKER_IDENTITY`` to get the
+identity record described above for the task referenced by a pidfd.
+The request provides a buffer and size in bytes. A too-small buffer
+returns ``-ERANGE`` and the required size including the trailing NUL.
+The handle grants access to the verified broker execution instance.
+Closing the broker handle or loss of that instance blocks new ordinary
+exec again.
+
 * ``security_bprm_creds_for_exec()`` runs in ``bprm_execve()`` after
   ``prepare_bprm_creds()`` and ``check_unsafe_exec()``. Inspect the original
   file and the pre-exec subject here. ``AT_EXECVE_CHECK`` stops after this

@@ -1127,6 +1127,26 @@ static struct file *bprm_identity_file(const struct linux_binprm *bprm)
 	return bprm->file;
 }
 
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+bool irrevia_exec_on_locked_root(const struct file *file)
+{
+	const struct path *path = &file->f_path;
+	const struct mount *mnt = real_mount(path->mnt);
+	const struct super_block *sb = file_inode(file)->i_sb;
+	struct path root __free(path_put) = {};
+
+	if (!userspace_init_fs || !sb_rdonly(sb) ||
+	    (sb->s_iflags & SB_I_EXTERNAL_DATA) ||
+	    mnt_idmap(path->mnt) != &nop_mnt_idmap || mnt->mnt_origin_is_bind)
+		return false;
+
+	get_fs_root(userspace_init_fs, &root);
+	return root.mnt == path->mnt && root.dentry == sb->s_root &&
+	       root.dentry == path->mnt->mnt_root &&
+	       dm_verity_bdev_has_locked_signature(sb->s_bdev);
+}
+#endif
+
 #ifdef CONFIG_HOST_EXEC_PROVENANCE
 static bool canonical_host_exec_path(const char *path, size_t len)
 {

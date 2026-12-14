@@ -1777,7 +1777,7 @@ int dm_verity_get_root_digest(struct dm_target *ti, u8 **root_digest, unsigned i
 	return 0;
 }
 
-#if defined(CONFIG_HOST_EXEC_PROVENANCE) || \
+#if defined(CONFIG_HOST_EXEC_PROVENANCE) || defined(CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER) || \
 	(IS_BUILTIN(CONFIG_DM_VERITY) && defined(CONFIG_SECURITY_IRREVIA_TEP))
 static bool verity_bdev_enforces_integrity(struct block_device *bdev,
 					   bool require_signature, bool require_lock)
@@ -1820,6 +1820,13 @@ out:
 bool dm_verity_bdev_is_verified(struct block_device *bdev)
 {
 	return verity_bdev_enforces_integrity(bdev, true, false);
+}
+#endif
+
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+bool dm_verity_bdev_has_locked_signature(struct block_device *bdev)
+{
+	return verity_bdev_enforces_integrity(bdev, true, true);
 }
 #endif
 

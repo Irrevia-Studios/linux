@@ -8,6 +8,10 @@ struct block_device;
 
 bool dm_verity_bdev_is_verified(struct block_device *bdev);
 
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+bool dm_verity_bdev_has_locked_signature(struct block_device *bdev);
+#endif
+
 #if IS_BUILTIN(CONFIG_DM_VERITY) && defined(CONFIG_SECURITY_IRREVIA_TEP)
 bool dm_verity_bdev_has_locked_integrity(struct block_device *bdev);
 #else

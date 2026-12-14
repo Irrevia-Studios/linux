@@ -2919,6 +2919,9 @@ ssize_t __kernel_read(struct file *file, void *buf, size_t count, loff_t *pos);
 extern ssize_t kernel_write(struct file *, const void *, size_t, loff_t *);
 extern ssize_t __kernel_write(struct file *, const void *, size_t, loff_t *);
 extern struct file * open_exec(const char *);
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+bool irrevia_exec_on_locked_root(const struct file *file);
+#endif
  
 /* fs/dcache.c -- generic fs support functions */
 extern bool is_subdir(struct dentry *, struct dentry *);
