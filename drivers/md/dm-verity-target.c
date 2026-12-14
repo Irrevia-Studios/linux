@@ -1770,62 +1770,119 @@ int dm_verity_get_root_digest(struct dm_target *ti, u8 **root_digest, unsigned i
 }
 
 #if defined(CONFIG_HOST_EXEC_PROVENANCE) || defined(CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER) || \
+	defined(CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT) || \
 	(IS_BUILTIN(CONFIG_DM_VERITY) && defined(CONFIG_SECURITY_IRREVIA_TEP))
-static bool verity_bdev_enforces_integrity(struct block_device *bdev,
-					   bool require_signature, bool require_lock)
+static int verity_bdev_check_integrity(struct block_device *bdev,
+				       bool require_signature, bool require_lock,
+				       const struct dm_verity_root_hash *root)
 {
 	struct mapped_device *md;
 	struct dm_table *table;
 	struct dm_target *ti;
 	struct dm_verity *v;
-	bool verified = false;
+	int ret = -ENODEV;
 	int idx;
 
-	if (!bdev || bdev_is_partition(bdev))
-		return false;
+	if (!bdev)
+		return -ENODEV;
 
-	md = dm_get_md(bdev->bd_dev);
+	md = dm_get_md(bdev->bd_disk->part0->bd_dev);
 	if (!md)
-		return false;
+		return -ENODEV;
 
 	table = dm_get_live_table(md, &idx);
 	if (!table || table->num_targets != 1)
 		goto out;
 	ti = dm_table_get_target(table, 0);
-	if (!dm_is_verity_target(ti) || ti->begin ||
-	    ti->len != bdev_nr_sectors(bdev))
+	if (!dm_is_verity_target(ti))
+		goto out;
+
+	ret = -EACCES;
+	if (bdev_is_partition(bdev) || ti->begin || ti->len != bdev_nr_sectors(bdev))
 		goto out;
 
 	v = ti->private;
-	verified = (!require_signature || (v->root_digest_sig && v->sig_size)) &&
-		   (!require_lock || v->backing_locked) && !v->validated_blocks &&
-		   (v->mode == DM_VERITY_MODE_EIO ||
-		    v->mode == DM_VERITY_MODE_RESTART ||
-		    v->mode == DM_VERITY_MODE_PANIC);
+	if ((require_signature && (!v->root_digest_sig || !v->sig_size)) ||
+	    (require_lock && !v->backing_locked) || v->validated_blocks ||
+	    (v->mode != DM_VERITY_MODE_EIO && v->mode != DM_VERITY_MODE_RESTART &&
+	     v->mode != DM_VERITY_MODE_PANIC))
+		goto out;
+	if (root && (strcmp(root->algorithm, crypto_shash_alg_name(v->shash_tfm)) ||
+		     root->size != v->digest_size ||
+		     memcmp(root->hash, v->root_digest, root->size)))
+		goto out;
+	ret = 0;
 out:
 	dm_put_live_table(md, idx);
 	dm_put(md);
-	return verified;
+	return ret;
 }
+
+#ifdef CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT
+static bool verity_bdev_has_lower_target(struct block_device *bdev,
+					 unsigned int depth, unsigned int *remaining)
+{
+	struct mapped_device *md = dm_get_md(bdev->bd_disk->part0->bd_dev);
+	struct dm_dev_internal *device;
+	struct dm_table *table;
+	int idx;
+	bool found = false;
+
+	if (!md)
+		return false;
+	table = dm_get_live_table(md, &idx);
+	if (!table || !depth || !*remaining) {
+		/* Defer mounts whose backing cannot be checked during bootstrap. */
+		found = true;
+		goto out;
+	}
+	(*remaining)--;
+	if (table->num_targets == 1 && dm_is_verity_target(dm_table_get_target(table, 0))) {
+		found = true;
+		goto out;
+	}
+	list_for_each_entry(device, dm_table_get_devices(table), list) {
+		if (verity_bdev_has_lower_target(device->bdev, depth - 1, remaining)) {
+			found = true;
+			break;
+		}
+	}
+out:
+	dm_put_live_table(md, idx);
+	dm_put(md);
+	return found;
+}
+
+int dm_verity_bdev_check_root(struct block_device *bdev,
+			      const struct dm_verity_root_hash *root)
+{
+	unsigned int remaining = 256;
+	int ret = verity_bdev_check_integrity(bdev, false, true, root);
+
+	if (ret == -ENODEV && bdev && verity_bdev_has_lower_target(bdev, 16, &remaining))
+		return -EACCES;
+	return ret;
+}
+#endif
 
 #ifdef CONFIG_HOST_EXEC_PROVENANCE
 bool dm_verity_bdev_is_verified(struct block_device *bdev)
 {
-	return verity_bdev_enforces_integrity(bdev, true, false);
+	return !verity_bdev_check_integrity(bdev, true, false, NULL);
 }
 #endif
 
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 bool dm_verity_bdev_has_locked_signature(struct block_device *bdev)
 {
-	return verity_bdev_enforces_integrity(bdev, true, true);
+	return !verity_bdev_check_integrity(bdev, true, true, NULL);
 }
 #endif
 
-#ifdef CONFIG_SECURITY_IRREVIA_TEP
+#if defined(CONFIG_SECURITY_IRREVIA_TEP) || defined(CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT)
 bool dm_verity_bdev_has_locked_integrity(struct block_device *bdev)
 {
-	return verity_bdev_enforces_integrity(bdev, false, true);
+	return !verity_bdev_check_integrity(bdev, false, true, NULL);
 }
 #endif
 #endif

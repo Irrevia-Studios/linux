@@ -109,3 +109,45 @@ config IRREVIA_TEP_OWNER_UIDS
 	  Comma-separated initial-namespace owner UIDs through 1000.
 	  Host UID 0 is trusted by default. The same owner rules apply
 	  at every installation path.
+
+config SECURITY_IRREVIA_VERIFIED_ROOT
+	bool "Irrevia Verified Root Rollback Protection"
+	depends on SECURITY_IRREVIA_SYSTEM_ROLES && DM_VERITY=y
+	depends on IRREVIA_KERNEL_ROLLBACK_INDEX > 0
+	depends on IRREVIA_ROOT_TICKET_CERTIFICATE != "" && IRREVIA_ROOT_DEPLOYMENT_ID != ""
+	select MOUNT_ORIGIN
+	help
+	  Verify a release ticket during the initial userspace boot phase
+	  and bind the real-root handoff to the approved dm-verity mount.
+	  The ticket binds the kernel release and SBAT generation, deployment
+	  identity, verity root digest, and hardware-backed nonce commitment.
+
+config IRREVIA_ROOT_TICKET_CERTIFICATE
+	string "DER certificate for Irrevia root tickets"
+	depends on SECURITY_IRREVIA_SYSTEM_ROLES
+	help
+	  Path to the single DER-encoded public certificate whose key may
+	  sign tickets for this release.
+
+config IRREVIA_ROOT_DEPLOYMENT_ID
+	string "Irrevia root ticket deployment identifier"
+	depends on SECURITY_IRREVIA_SYSTEM_ROLES
+	help
+	  One to 31 ASCII letters, digits, periods, dashes, or underscores,
+	  matching the deployment registered with the ticket issuer.
+
+config IRREVIA_ROOT_TICKET_REQUIRED
+	bool "Require a root ticket for this release profile"
+	depends on SECURITY_IRREVIA_VERIFIED_ROOT
+	help
+	  Enforce enrollment from the authenticated kernel configuration
+	  regardless of firmware enrollment marker availability. The
+	  verified initramfs must submit a matching ticket before mounting
+	  and entering the production root.
+
+config IRREVIA_ROOT_ENROLLMENT_HASH
+	string "SHA-256 enrollment marker in dbx or MokListXRT"
+	depends on SECURITY_IRREVIA_VERIFIED_ROOT && LOAD_UEFI_KEYS
+	help
+	  Optional 64-hex-digit SHA-256 hash. A matching binary hash in either
+	  authenticated firmware revocation list activates the ticket gate.

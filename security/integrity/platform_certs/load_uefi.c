@@ -6,6 +6,7 @@
 #include <linux/dmi.h>
 #include <linux/err.h>
 #include <linux/efi.h>
+#include <linux/irrevia_root.h>
 #include <linux/slab.h>
 #include <linux/ima.h>
 #include <keys/asymmetric-type.h>
@@ -163,6 +164,7 @@ static int __init load_uefi_certs(void)
 	efi_guid_t mok_var = EFI_SHIM_LOCK_GUID;
 	void *db = NULL, *dbx = NULL, *mokx = NULL;
 	unsigned long dbsize = 0, dbxsize = 0, mokxsize = 0;
+	bool dbx_read, mokx_read;
 	efi_status_t status;
 	int rc = 0;
 	const struct dmi_system_id *dmi_id;
@@ -198,6 +200,7 @@ static int __init load_uefi_certs(void)
 
 	dbx = get_cert_list(L"dbx", &secure_var, &dbxsize, &status);
 	if (!dbx) {
+		dbx_read = status == EFI_NOT_FOUND;
 		if (status == EFI_NOT_FOUND)
 			pr_debug("dbx variable wasn't found\n");
 		else
@@ -206,17 +209,21 @@ static int __init load_uefi_certs(void)
 		rc = parse_efi_signature_list("UEFI:dbx",
 					      dbx, dbxsize,
 					      get_handler_for_dbx);
+		dbx_read = !rc;
 		if (rc)
 			pr_err("Couldn't parse dbx signatures: %d\n", rc);
 		kfree(dbx);
 	}
 
 	/* the MOK/MOKx can not be trusted when secure boot is disabled */
-	if (!arch_get_secureboot())
+	if (!arch_get_secureboot()) {
+		irrevia_root_enrollment_status(dbx_read, true);
 		return 0;
+	}
 
 	mokx = get_cert_list(L"MokListXRT", &mok_var, &mokxsize, &status);
 	if (!mokx) {
+		mokx_read = status == EFI_NOT_FOUND;
 		if (status == EFI_NOT_FOUND)
 			pr_debug("mokx variable wasn't found\n");
 		else
@@ -225,10 +232,12 @@ static int __init load_uefi_certs(void)
 		rc = parse_efi_signature_list("UEFI:MokListXRT",
 					      mokx, mokxsize,
 					      get_handler_for_dbx);
+		mokx_read = !rc;
 		if (rc)
 			pr_err("Couldn't parse mokx signatures %d\n", rc);
 		kfree(mokx);
 	}
+	irrevia_root_enrollment_status(dbx_read, mokx_read);
 
 	/* Load the MokListRT certs */
 	rc = load_moklist_certs();

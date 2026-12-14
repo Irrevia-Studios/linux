@@ -362,18 +362,51 @@ Release signing includes the generated section. The authenticated boot
 authority enforces the SBAT floor, and release CI checks generation
 reuse across distinct signed images.
 
-``fs/namespace.c`` has distinct checks for legacy mount, superblock
-creation, move, and pivot. File-descriptor mount operations can create a
-detached mount before attaching it. Use a native transaction at the actual
-commit point to pin the first approved mount. Check the requested root
-digest and integrity parameters before admission, publish the pin after a
-successful mount, and define behavior for failed and competing attempts.
-``security_sb_mount()`` alone covers legacy path operations.
+``CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT`` enables the native root gate.
+Set ``CONFIG_IRREVIA_ROOT_TICKET_CERTIFICATE`` to the deployment's DER
+public certificate and set its deployment identifier. Keep the issuer's
+private key in the separate ticket-signing environment. The kernel
+verifies tickets directly with the configured certificate. The build
+rejects the module signing key for this purpose. The authenticated
+configuration can require a
+ticket through ``CONFIG_IRREVIA_ROOT_TICKET_REQUIRED``. An authenticated
+EFI ``dbx`` or ``MokListXRT`` binary hash matching the configured SHA-256
+enrollment marker also requires a ticket. The status distinguishes
+unreadable firmware lists from confirmed absence. The build's enrollment
+requirement applies regardless of the observed marker status.
 
-The dm-verity target exposes live-table properties. Hold the approved
-mapping across the mount transaction and protect table activation, reload,
-and removal in ``drivers/md/dm-ioctl.c`` and the device-mapper core. Check
-both pivot and move when qualifying the root switch. Match the post-handoff
-PID 1 and broker to that root. The enrolled deployment record, dedicated
-ticket authority, and hardware-bound nonce provide the authenticated boot
-inputs for the rollback decision.
+During the initial userspace root phase, a process with host mount
+authority can submit an attached CMS SignedData message and a 32-byte
+nonce via ``IRREVIA_ROOT_SUBMIT_TICKET`` on
+``/sys/kernel/security/irrevia_verified_root``. The message contains one
+``irrevia_root_ticket_v1`` payload. Use the specified purpose, the exact
+little-endian SBAT generation, deployment identifier, kernel release,
+and the dm-verity algorithm and root digest. Zero-fill unused array
+bytes and reserved fields. Include SHA-384 of the nonce and the hardware
+ID and endorsement-key certificate commitments. Compute the latter
+fields with HMAC-SHA-384 keyed by the nonce and prefixed by
+``IRREVIA-HARDWARE-ID-V1\0`` and ``IRREVIA-TPM-EK-V1\0`` respectively.
+The verified initramfs unseals the nonce and checks those device bindings.
+The kernel compares the nonce digest and verifies the exact ticket
+signer. Rotate the signing certificate through authenticated kernel
+releases and select the corresponding issuer key for each release in
+the catalog.
+
+The first direct dm-verity mount requires the ticket's digest and an
+enforcing, full-device table with locked backing devices. Use a covered,
+read-only ext4, EROFS, squashfs, or ROMFS filesystem. The backing device
+must already be locked when the filesystem first reads it. Device-mapper
+stacks with a verity dependency wait until the direct root is approved.
+Legacy mount
+and ``fsmount()`` serialize competing candidates and pin the exact mount
+only on success. Attach a detached approved mount with ``move_mount()``.
+The first approved mount must be directly accessible via a mount
+descriptor or legacy mount. Cloning it into a namespace descriptor
+cannot publish that mount as the approved root.
+
+``chroot()``, ``fchroot()``, and ``pivot_root()`` require the pinned
+mount for the real-root handoff and then close ticket submission.
+Post-handoff PID 1 and ``/permissionsd`` exec must use that same root.
+Once the first root is approved, subsequent data mounts use the
+ordinary stacked mount policies. The status reports acceptance and
+handoff without exporting the nonce or device commitments.
