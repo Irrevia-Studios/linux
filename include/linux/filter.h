@@ -1293,9 +1293,11 @@ void bpf_jit_compile(struct bpf_prog *prog);
 #ifdef CONFIG_BPF_JIT_CUTOFF
 bool bpf_jit_begin(void);
 void bpf_jit_end(void);
+bool bpf_jit_is_closed(void);
 #else
 static inline bool bpf_jit_begin(void) { return true; }
 static inline void bpf_jit_end(void) { }
+static inline bool bpf_jit_is_closed(void) { return false; }
 #endif
 
 DEFINE_FREE(bpf_jit_end, bool, if (_T) bpf_jit_end())

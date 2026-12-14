@@ -180,7 +180,7 @@ int ipe_kernel_read_file(struct file *file, enum kernel_read_file_id id,
 	return ipe_evaluate_event(&ctx);
 }
 
-int ipe_kernel_module_admission(struct file *file)
+int ipe_kernel_module_admission(struct file *file, bool bootstrap)
 {
 	struct ipe_eval_ctx ctx = IPE_EVAL_CTX_INIT;
 

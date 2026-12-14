@@ -208,7 +208,7 @@ static int loadpin_load_data(enum kernel_load_data_id id, bool contents)
 	return loadpin_check(NULL, (enum kernel_read_file_id) id);
 }
 
-static int loadpin_module_admission(struct file *file)
+static int loadpin_module_admission(struct file *file, bool bootstrap)
 {
 	const struct super_block *root = file->f_path.mnt->mnt_sb;
 	const struct super_block *pin = READ_ONCE(pinned_root);
@@ -217,6 +217,8 @@ static int loadpin_module_admission(struct file *file)
 		return -EACCES;
 	if (root == pin || dm_verity_loadpin_is_bdev_trusted(root->s_bdev))
 		return 0;
+	if (bootstrap && !pin)
+		return LSM_MODULE_ADMISSION_DEFER;
 	return -EACCES;
 }
 

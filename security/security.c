@@ -3099,6 +3099,7 @@ static bool lsm_has_module_admission(const struct lsm_id *id)
 /**
  * security_kernel_module_admission() - Check module policy for an executable
  * @file: the held executable file
+ * @bootstrap: signed first PID 1 image can initialize userspace policy
  *
  * Evaluate active file-based module admission policies using the current
  * subject. The caller supplies the held file and owns content verification
@@ -3107,7 +3108,7 @@ static bool lsm_has_module_admission(const struct lsm_id *id)
  *
  * Return: 0 on explicit admission, negative errno otherwise.
  */
-int security_kernel_module_admission(struct file *file)
+int security_kernel_module_admission(struct file *file, bool bootstrap)
 {
 	struct lsm_static_call *scall;
 	bool native_check = false;
@@ -3122,8 +3123,11 @@ int security_kernel_module_admission(struct file *file)
 	}
 
 	lsm_for_each_hook(scall, kernel_module_admission) {
-		int ret = scall->hl->hook.kernel_module_admission(file);
+		int ret = scall->hl->hook.kernel_module_admission(file, bootstrap);
 
+		if (ret == LSM_MODULE_ADMISSION_DEFER && bootstrap &&
+		    scall->hl->lsmid->id != LSM_ID_BPF)
+			continue;
 		if (ret)
 			return ret < 0 ? ret : -EACCES;
 		if (scall->hl->lsmid->id != LSM_ID_BPF)

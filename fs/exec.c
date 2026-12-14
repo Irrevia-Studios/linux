@@ -862,6 +862,9 @@ static int exec_mmap(struct linux_binprm *bprm)
 	exec_state = alloc_task_exec_state(bprm->user_ns);
 	if (!exec_state)
 		return -ENOMEM;
+#ifdef CONFIG_MSEAL_RUNSC_EXCEPTION
+	exec_state->verified_runsc = mm_flags_test(MMF_NO_SYSTEM_MAPPING_SEAL, mm);
+#endif
 
 	/* Notify parent that we're no longer interested in the old VM */
 	tsk = current;

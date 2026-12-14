@@ -51,12 +51,16 @@ int __init irrevia_manifest_init(void)
 	path_bytes = len - header_len - count * sizeof(*entries);
 	for (i = 0; i < count; i++) {
 		const struct irrevia_manifest_entry *entry = &entries[i];
+		enum irrevia_exec_purpose purpose = irrevia_manifest_purpose(entry);
 		size_t path_len = get_unaligned_le16(entry->path_len);
 		u8 digest[SHA384_DIGEST_SIZE];
 
-		if (entry->purpose < IRREVIA_EXEC_APP ||
-		    entry->purpose > IRREVIA_EXEC_MODULE ||
+		if (purpose < IRREVIA_EXEC_APP || purpose > IRREVIA_EXEC_MODULE ||
 		    !memchr_inv(entry->principal, 0, sizeof(entry->principal)))
+			return -EBADMSG;
+		if (entry->purpose != purpose && purpose != IRREVIA_EXEC_INIT &&
+		    purpose != IRREVIA_EXEC_SYSTEM && purpose != IRREVIA_EXEC_HELPER &&
+		    purpose != IRREVIA_EXEC_BROKER)
 			return -EBADMSG;
 		if (i && memcmp(&entries[i - 1].key, &entry->key,
 				 sizeof(entry->key)) >= 0)
