@@ -109,12 +109,15 @@ vmlinux-libs-$(CONFIG_X86_64)	+= $(objtree)/arch/x86/boot/startup/lib.a
 vmlinux-objs-$(CONFIG_EFI_SBAT) += $(obj)/sbat.o
 
 ifdef CONFIG_EFI_SBAT
-$(obj)/sbat.o: $(CONFIG_EFI_SBAT_FILE)
 AFLAGS_sbat.o += -I $(srctree)
 endif
 
 $(obj)/vmlinux: $(vmlinux-objs-y) $(vmlinux-libs-y) FORCE
 	$(call if_changed,ld)
+
+sbat-check-object := $(obj)/sbat.o
+sbat-check-image := $(obj)/vmlinux
+include $(srctree)/scripts/Makefile.irrevia-sbat
 
 OBJCOPYFLAGS_vmlinux.bin :=  -R .comment -S
 $(obj)/vmlinux.bin: vmlinux FORCE

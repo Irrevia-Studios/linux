@@ -136,9 +136,7 @@ __efistub_efi_zboot_header:
 			IMAGE_SCN_MEM_READ | \
 			IMAGE_SCN_MEM_DISCARDABLE
 
-	.pushsection ".sbat", "a", @progbits
-	.incbin CONFIG_EFI_SBAT_FILE
-	.popsection
+#include <linux/efi-sbat.h>
 #endif
 
 	.ascii		".data\0\0\0"

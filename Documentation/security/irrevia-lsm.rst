@@ -304,6 +304,16 @@ signals and denials of guarded operations.
 First verified root and handoff
 -------------------------------
 
+A positive ``CONFIG_IRREVIA_KERNEL_ROLLBACK_INDEX`` generates the SBAT
+section directly in the x86 EFI image or EFI zboot. The ``irrevia``
+record contains that generation and the kernel release string. The
+build checks the assembled section before linking the image. A zero
+index uses the ordinary ``CONFIG_EFI_SBAT_FILE`` path.
+
+Release signing includes the generated section. The authenticated boot
+authority enforces the SBAT floor, and release CI checks generation
+reuse across distinct signed images.
+
 ``fs/namespace.c`` has distinct checks for legacy mount, superblock
 creation, move, and pivot. File-descriptor mount operations can create a
 detached mount before attaching it. Use a native transaction at the actual
