@@ -18,6 +18,7 @@
 #include <linux/user_namespace.h>
 
 #include "manifest.h"
+#include "roles.h"
 
 struct irrevia_image {
 	const struct irrevia_manifest_entry *entry;
@@ -252,6 +253,14 @@ static bool irrevia_system_scope(const struct irrevia_cred *blob)
 	return blob->chain && blob->chain->protected_file;
 }
 
+#ifdef CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY
+bool irrevia_cred_has_host_role(const struct cred *cred)
+{
+	return irrevia_enabled && cred->user_ns == &init_user_ns &&
+	       irrevia_system_scope(irrevia_cred(cred));
+}
+#endif
+
 #ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES
 static bool irrevia_needs_system_scope(const struct cred *cred)
 {
@@ -268,6 +277,7 @@ static int irrevia_qualify_system_role(struct linux_binprm *bprm,
 	struct irrevia_exec_chain *chain = blob->chain;
 	bool pid1 = task_tgid_nr(current) == 1;
 	bool required = pid1 || irrevia_needs_system_scope(bprm->cred);
+	int ret;
 
 	if (!blob->principal_build_trusted || blob->inherited ||
 	    bprm->cred->user_ns != &init_user_ns || blob->scope != &init_user_ns ||
@@ -279,6 +289,10 @@ static int irrevia_qualify_system_role(struct linux_binprm *bprm,
 	    (entry->purpose != IRREVIA_EXEC_SYSTEM &&
 	     entry->purpose != IRREVIA_EXEC_HELPER))
 		return required ? -EACCES : 0;
+
+	ret = irrevia_host_integrity_check_exec(bprm);
+	if (ret)
+		return ret;
 
 	if (!chain) {
 		chain = kzalloc_obj(*chain, GFP_KERNEL_ACCOUNT);

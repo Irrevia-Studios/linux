@@ -71,6 +71,15 @@ config IRREVIA_FIRST_REGULAR_UID
 	  the build key signed them and module-equivalent admission passed.
 	  Account provisioning must reserve the low IDs for system services.
 
+config SECURITY_IRREVIA_HOST_INTEGRITY
+	bool "Irrevia Host Process Integrity"
+	depends on SECURITY_IRREVIA_SYSTEM_ROLES
+	help
+	  Protect qualified host system roles from cross-process inspection
+	  and control. Include irrevia_host_integrity in the authenticated
+	  LSM order. Qualified global PID 1 can stop or terminate its
+	  protected children under the ordinary signal permissions.
+
 config SECURITY_IRREVIA_TEP
 	bool "Irrevia Trusted Executable Paths"
 	depends on SECURITY && MMU

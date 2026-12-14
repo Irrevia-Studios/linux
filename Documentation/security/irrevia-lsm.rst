@@ -266,6 +266,20 @@ policy, including for store packages on signed dm-verity images.
 Permissions and protected processes
 -----------------------------------
 
+``CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY`` protects qualified system
+roles in the initial user namespace. Enable ``irrevia_host_integrity``
+with Application Permissions in the authenticated LSM stack. Ptrace
+access checks also govern cross-task proc memory opens,
+``process_vm_readv()``, ``process_vm_writev()`` and ``pidfd_getfd()``.
+Protect existing system roles from attach and prevent a traced process
+from qualifying for a protected role on exec.
+
+The guard also applies to signals directed by userspace. A protected
+task can signal its own thread group under ordinary signal permissions.
+Qualified global PID 1 can send ``SIGTERM``, ``SIGKILL``, ``SIGSTOP`` and
+``SIGCONT`` to its protected children for supervision. Audit supervisory
+signals and denials of guarded operations.
+
 * ``file_open``, ``file_permission``, ``file_receive``, native and compat
   ioctl hooks, and mapping hooks cover different stages of handle use.
   Apply file scope and ownership to the actual resolved object. Include
@@ -283,13 +297,9 @@ Permissions and protected processes
   namespace. Host Process Integrity uses the initial user namespace as the
   host boundary. A private mount or PID namespace can contain a guarded
   host process. Enforce the policy at the receiving host endpoint.
-* ``security_ptrace_access_check()`` is reached by ptrace and related
-  checks for procfs, ``process_vm_*`` and ``pidfd_getfd()``. Audit their
-  differing access modes. Review existing descriptors and later use,
-  including proc memory writes, and apply ``task_kill`` where signals
-  carry control. Keep the target credential reference valid through the
-  decision. The permission service enforces higher-level IPC methods and
-  relies on authenticated original identities across relays.
+* Review existing descriptors and later use, including proc memory writes.
+  The permission service enforces higher-level IPC methods and relies on
+  authenticated original identities across relays.
 
 First verified root and handoff
 -------------------------------
