@@ -34,6 +34,8 @@ struct irrevia_image {
 	u8 digest[SHA384_DIGEST_SIZE];
 	u8 signer_spki[SHA384_DIGEST_SIZE];
 	bool signer_verified;
+	u8 signature_tag[SHA384_DIGEST_SIZE];
+	bool signer_tagged;
 };
 
 struct irrevia_exec_chain {
@@ -212,6 +214,7 @@ static int irrevia_measure_signer(struct file *file, struct irrevia_image *image
 	size_t spki_size;
 	u32 sig_len;
 	int ret;
+	char elf_magic[SELFMAG];
 
 	if (end < sizeof(marker))
 		return 0;
@@ -221,6 +224,9 @@ static int irrevia_measure_signer(struct file *file, struct irrevia_image *image
 		return ret;
 	if (memcmp(marker, MODULE_SIGNATURE_MARKER, sizeof(marker)))
 		return 0;
+	ret = irrevia_read_exact(file, 0, elf_magic, sizeof(elf_magic));
+	if (ret || memcmp(elf_magic, ELFMAG, SELFMAG))
+		return ret;
 
 	if (end <= sizeof(info))
 		return -EBADMSG;
@@ -243,13 +249,15 @@ static int irrevia_measure_signer(struct file *file, struct irrevia_image *image
 	ret = irrevia_read_exact(file, signed_len, signature, sig_len);
 	if (ret)
 		return ret;
-	ret = pkcs7_verify_file_signer(signature, sig_len, file, signed_len,
-				       &spki, &spki_size);
+	ret = pkcs7_get_file_signer(signature, sig_len, image->entry ? file : NULL,
+				    signed_len, &spki, &spki_size);
 	if (ret)
 		return ret;
 
 	sha384(spki, spki_size, image->signer_spki);
-	image->signer_verified = true;
+	sha384(signature, sig_len, image->signature_tag);
+	image->signer_tagged = true;
+	image->signer_verified = image->entry != NULL;
 	return 0;
 }
 
@@ -264,9 +272,8 @@ static int irrevia_measure_image(struct file *file, struct irrevia_image *image)
 	ret = irrevia_measure_file(file, image->digest);
 	if (ret)
 		return ret;
-	ret = irrevia_measure_signer(file, image);
-	if (ret || !userspace_init_fs)
-		return ret;
+	if (!userspace_init_fs)
+		return 0;
 
 	buffer = kmalloc(PATH_MAX, GFP_KERNEL);
 	if (!buffer)
@@ -285,7 +292,8 @@ static int irrevia_measure_image(struct file *file, struct irrevia_image *image)
 	}
 	path_put(&root);
 	kfree(buffer);
-	return 0;
+	ret = irrevia_measure_signer(file, image);
+	return image->entry ? ret : 0;
 }
 
 static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
@@ -769,7 +777,7 @@ int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity)
 	const struct irrevia_manifest_entry *principal = blob->principal.entry;
 	const char *path = NULL;
 	unsigned int uid = __kuid_val(cred->euid);
-	size_t capacity = 896, path_len = 0, encoded_len = 0;
+	size_t capacity = 1408, path_len = 0, encoded_len = 0;
 	bool system = irrevia_system_scope(blob) && cred->user_ns == &init_user_ns;
 	char *value __free(kfree) = NULL;
 	int len;
@@ -900,6 +908,16 @@ static int __init irrevia_init_manifest(void)
 	return 0;
 }
 late_initcall_sync(irrevia_init_manifest);
+	if (blob->principal.signer_tagged)
+		len += scnprintf(value + len, capacity - len,
+				 " principal_publisher=sha384:%*phN principal_trailer=sha384:%*phN",
+				 SHA384_DIGEST_SIZE, blob->principal.signer_spki,
+				 SHA384_DIGEST_SIZE, blob->principal.signature_tag);
+	if (blob->image.signer_tagged)
+		len += scnprintf(value + len, capacity - len,
+				 " image_publisher=sha384:%*phN image_trailer=sha384:%*phN",
+				 SHA384_DIGEST_SIZE, blob->image.signer_spki,
+				 SHA384_DIGEST_SIZE, blob->image.signature_tag);
 
 DEFINE_LSM(irrevia_app_permissions) = {
 	.id = &irrevia_lsmid,

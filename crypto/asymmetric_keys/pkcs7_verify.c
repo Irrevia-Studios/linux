@@ -621,22 +621,22 @@ static int pkcs7_verify_direct_file(const struct pkcs7_signed_info *sinfo,
 }
 
 /**
- * pkcs7_verify_file_signer - Prove the signer of a file with its trailer
+ * pkcs7_get_file_signer - Extract an included signer identity from a trailer
  * @raw: PKCS#7 message from the trailer
  * @raw_len: Length of the message
- * @file: Stable file containing the signed bytes
+ * @file: Stable file containing the signed bytes, or NULL for a claimed identity
  * @len: Length of the signed prefix
- * @spki: Receives the verified signer's encoded SubjectPublicKeyInfo
+ * @spki: Receives the included signer's encoded SubjectPublicKeyInfo
  * @spki_size: Receives the encoded key size
  *
  * The message must have one signer and include its certificate. The SPKI
- * belongs to @raw. The included certificate supplies only the public key;
- * the caller is responsible for deciding whether the signer is authorized.
+ * belongs to @raw. A caller supplying @file verifies the signature over the
+ * file prefix and still needs its own authorization policy.
  *
  * Return: 0 on success or a negative error.
  */
-int pkcs7_verify_file_signer(const void *raw, size_t raw_len, struct file *file,
-			     loff_t len, const void **spki, size_t *spki_size)
+int pkcs7_get_file_signer(const void *raw, size_t raw_len, struct file *file,
+			  loff_t len, const void **spki, size_t *spki_size)
 {
 	struct pkcs7_message *pkcs7;
 	struct pkcs7_signed_info *sinfo;
@@ -650,24 +650,26 @@ int pkcs7_verify_file_signer(const void *raw, size_t raw_len, struct file *file,
 	ret = -EBADMSG;
 	if (!sinfo || sinfo->next || pkcs7->data)
 		goto out;
-	ret = pkcs7_check_usage(pkcs7, VERIFYING_MODULE_SIGNATURE);
-	if (ret)
-		goto out;
-
 	pkcs7_find_key(pkcs7, sinfo);
 	if (!sinfo->signer) {
 		ret = -ENOKEY;
 		goto out;
 	}
-	if (!sinfo->authattrs && sinfo->sig->algo_takes_data) {
-		ret = pkcs7_verify_direct_file(sinfo, file, len);
-	} else {
-		ret = pkcs7_digest(pkcs7, sinfo, file, len);
-		if (!ret)
-			ret = public_key_verify_signature(sinfo->signer->pub, sinfo->sig);
+	ret = 0;
+	if (file) {
+		ret = pkcs7_check_usage(pkcs7, VERIFYING_MODULE_SIGNATURE);
+		if (ret)
+			goto out;
+		if (!sinfo->authattrs && sinfo->sig->algo_takes_data) {
+			ret = pkcs7_verify_direct_file(sinfo, file, len);
+		} else {
+			ret = pkcs7_digest(pkcs7, sinfo, file, len);
+			if (!ret)
+				ret = public_key_verify_signature(sinfo->signer->pub, sinfo->sig);
+		}
+		if (ret)
+			goto out;
 	}
-	if (ret)
-		goto out;
 
 	*spki = sinfo->signer->raw_spki;
 	*spki_size = sinfo->signer->raw_spki_size;
