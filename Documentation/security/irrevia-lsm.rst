@@ -78,22 +78,25 @@ evidence for runtime admission.
 Sign publisher executables after stripping and other build-time changes.
 Use ``scripts/sign-file -c sha384 publisher.key publisher.pem app signed-app``.
 The output ends in the standard module signature trailer, with one
-PKCS#7 signer and its X.509 certificate. The kernel verifies the exact
-file bytes preceding the trailer and rejects malformed trailers or failed
-verification. An executable without a trailer uses its ordinary artifact
-identity. For an ML-DSA certificate, use
+PKCS#7 signer and its X.509 certificate. The kernel reads publisher tags
+from the held executable. For an ML-DSA certificate, use
 ``scripts/sign-file -c none publisher.key publisher.pem app signed-app``
 with OpenSSL 4.0 or newer. The same trailer supports ML-DSA-44,
 ML-DSA-65, and ML-DSA-87.
-The verified SHA-384 of the signer's encoded SubjectPublicKeyInfo
-appears in the optional ``principal_signer`` and ``image_signer``
-fields. The former follows app identity through helper exec, while the
-latter describes the current image. The publisher certificate supplies
-the public key used to prove signing. IPE and the other active LSMs
-enforce their own execution policies. Bind signer evidence and the
-SHA-384 of the complete artifact to an authorized app principal.
-System authority requires the build-manifest and native module admission
-checks.
+The ``principal_publisher`` and ``image_publisher`` fields contain the
+SHA-384 of the supplied SubjectPublicKeyInfo. The corresponding
+``principal_trailer`` and ``image_trailer`` fields contain the SHA-384 of
+the appended PKCS#7. The principal fields follow app identity through
+helper exec. Ordinary publisher trailers supply metadata for the daemon's
+app database. Missing or malformed publisher metadata leaves the ordinary
+artifact identity available. The daemon associates saved grants with its
+authenticated app ID and UID scope.
+
+For a build-manifest entry, the kernel verifies any appended ELF
+signature over the file prefix. The ``principal_signer`` and
+``image_signer`` fields report verified signer evidence. ID 0 requires
+the signed build manifest and native module admission checks. IPE and the
+other active LSMs enforce their own execution policies.
 
 ``CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES`` activates privileged execution
 admission. Global PID 1 must exec an admitted ``init`` entry, including
