@@ -10,6 +10,7 @@
 #include <linux/file.h>
 #include <linux/slab.h>
 #include <linux/sched/signal.h>
+#include <linux/security.h>
 #include <linux/time.h>
 #include <linux/pm_qos.h>
 #include <linux/io.h>
@@ -2939,6 +2940,11 @@ static int snd_pcm_open(struct file *file, struct snd_pcm *pcm, int stream)
 	add_wait_queue(&pcm->open_wait, &wait);
 	mutex_lock(&pcm->open_mutex);
 	while (1) {
+		if (stream == SNDRV_PCM_STREAM_CAPTURE) {
+			err = security_file_capture_open(file, LSM_CAPTURE_AUDIO);
+			if (err)
+				break;
+		}
 		err = snd_pcm_open_file(file, pcm, stream);
 		if (err >= 0)
 			break;

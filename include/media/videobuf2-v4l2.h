@@ -163,11 +163,12 @@ int vb2_qbuf(struct vb2_queue *q, struct media_device *mdev,
  * @q:		pointer to &struct vb2_queue with videobuf2 queue.
  * @eb:		export buffer structure passed from userspace to
  *		&v4l2_ioctl_ops->vidioc_expbuf handler in driver
+ * @file:	device file used by the caller
  *
  * The return values from this function are intended to be directly returned
  * from &v4l2_ioctl_ops->vidioc_expbuf handler in driver.
  */
-int vb2_expbuf(struct vb2_queue *q, struct v4l2_exportbuffer *eb);
+int vb2_expbuf(struct vb2_queue *q, struct v4l2_exportbuffer *eb, struct file *file);
 
 /**
  * vb2_dqbuf() - Dequeue a buffer to the userspace

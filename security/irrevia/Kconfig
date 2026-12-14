@@ -93,6 +93,17 @@ config SECURITY_IRREVIA_PERMISSIONS_BROKER
 	  securityfs interface for querying the kernel identity of a process
 	  identified by a pidfd.
 
+config SECURITY_IRREVIA_APP_GRANTS
+	bool "Enforce Irrevia application permission grants"
+	depends on SECURITY_IRREVIA_PERMISSIONS_BROKER
+	help
+	  Allow the authenticated permissions service to issue expiring
+	  grants scoped to an application instance. Require a live grant
+	  for ordinary applications to use V4L2 or ALSA capture, create user
+	  namespaces or use executable memory for JIT code. The permissions
+	  service must implement the grant interface before enabling this
+	  option in a deployment.
+
 config SECURITY_IRREVIA_TEP
 	bool "Irrevia Trusted Executable Paths"
 	depends on SECURITY && MMU

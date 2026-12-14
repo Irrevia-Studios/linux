@@ -2757,6 +2757,53 @@ int security_file_open(struct file *file)
 }
 
 /**
+ * security_file_capture_open() - Authorize opening a capture device
+ * @file: pending file description
+ * @device: capture class determined by the driver
+ *
+ * Drivers call this before starting the capture device's open operation.
+ * The hook may also label the file description for checks after open.
+ *
+ * Return: Returns 0 if permission is granted.
+ */
+int security_file_capture_open(struct file *file, enum lsm_capture_device device)
+{
+	return call_int_hook(file_capture_open, file, device);
+}
+EXPORT_SYMBOL_GPL(security_file_capture_open);
+
+/**
+ * security_file_capture_export() - Authorize a capture buffer export
+ * @source: file description used to capture the buffer
+ * @buffer: new buffer file description before descriptor installation
+ *
+ * The hook can carry access restrictions from the capture device to the
+ * exported buffer.
+ *
+ * Return: Returns 0 if the export is allowed.
+ */
+int security_file_capture_export(struct file *source, struct file *buffer)
+{
+	return call_int_hook(file_capture_export, source, buffer);
+}
+EXPORT_SYMBOL_GPL(security_file_capture_export);
+
+/**
+ * security_file_capture_use() - Check access to a capture file in a driver
+ * @file: device or exported capture buffer that the driver will use
+ *
+ * Use when acquiring a capture buffer for DMA or mapping it through another
+ * device. The buffer may have entered the process through an older handle.
+ *
+ * Return: Returns 0 if access is allowed.
+ */
+int security_file_capture_use(struct file *file)
+{
+	return call_int_hook(file_capture_use, file);
+}
+EXPORT_SYMBOL_GPL(security_file_capture_use);
+
+/**
  * security_file_post_open() - Evaluate a file after it has been opened
  * @file: the file
  * @mask: access mask
