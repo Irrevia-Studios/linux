@@ -63,8 +63,8 @@ the SHA-384 of the complete image, the 32-byte principal, one purpose byte,
 then the path's little-endian 32-bit offset and 16-bit byte length. The path
 table directly follows the records. Each name is followed by a NUL byte.
 Sort by the two digests and require each pair to be unique. Purpose values
-1 through 6 represent
-``app``, ``system``, ``helper``, ``init``, ``broker``, and ``code``.
+1 through 7 represent ``app``, ``system``, ``helper``, ``init``, ``broker``,
+``code``, and ``module``.
 
 Sign the output as detached DER PKCS#7 with the module build key. Set
 ``CONFIG_IRREVIA_EXEC_MANIFEST`` and
@@ -300,10 +300,36 @@ remains accessible through that mapping.
 Module-equivalent admission
 ---------------------------
 
+IMA and EVM can use the kernel's verification of a dm-verity root
+signature. This applies to a read-only native filesystem whose data and
+metadata are covered by the signed mapping. Ext4 with its journal on the
+same device, EROFS without external data, SquashFS and ROMFS are supported.
+The kernel pins the original mapping for the mounted lifetime. The
+selected dm-verity trust paths apply independently of any IMA or EVM keys.
+EVM returns success for protected metadata on this filesystem without
+checking a ``security.evm`` label.
+
+For file reads, execution and executable mappings, a matching signed
+manifest entry on this filesystem satisfies IMA appraisal. IMA caches
+the image digest with the inode and uses the file's current canonical
+path for each decision. IMA still follows its measurement policy.
+
+The static usermode-helper dispatcher needs its own matching executable
+manifest entry when Application Permissions is active. Any interpreter
+used to launch it needs an admitted helper or code entry. Executables
+started by the dispatcher go through the ordinary exec policy. The kernel
+checks the dispatcher against the manifest even when IMA is disabled.
+
 ``finit_module()`` checks syscall authority with ``may_init_module()``
 before reading through ``kernel_read_file()``. The compressed route passes
 ``READING_MODULE_COMPRESSED`` and appraises the decompressed image with
-``security_kernel_post_read_file()``. The memory-based ``init_module()``
+``security_kernel_post_read_file()`` and ``READING_MODULE_DECOMPRESSED``.
+A ``module`` manifest entry may describe the installed module bytes, the
+compressed package, or the unpacked module at the package's installed
+path. IMA accepts a matching entry on the signed verity filesystem and
+still measures the unpacked image when measurement policy asks for it.
+Module entries confer module appraisal trust and carry no executable
+identity. The memory-based ``init_module()``
 route uses ``security_kernel_load_data()`` and the corresponding post-load
 hook. ``module_sig_check()`` checks the signature and adjusts the module
 length before parsing ELF sections. Signature verification, actual load
@@ -333,9 +359,11 @@ query provide evidence for the later privileged execution decision.
   execution separately through its exec and executable-mapping hooks.
   Admission requires a matching allow rule for the module operation in
   enforcing mode, including the boot-verified cutoff.
-* IMA applies the module appraisal rule and verifies the file's
-  ``security.ima`` evidence against a fresh digest. The query uses a private
-  measurement record and disables appraisal repair.
+* IMA in enforcing appraisal mode accepts verified executable manifest
+  evidence from the signed verity filesystem. Otherwise IMA applies the
+  module appraisal rule and verifies the file's ``security.ima`` evidence
+  against a fresh digest. This appraisal uses a private measurement
+  record and disables appraisal repair.
 * LoadPin's ``loadpin_check()`` can establish the first filesystem pin.
   The admission query accepts an established enforcing pin or an approved
   verity device without establishing a new pin.

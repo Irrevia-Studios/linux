@@ -15,6 +15,7 @@
 
 #include <linux/init.h>
 #include <linux/audit.h>
+#include <linux/dm-verity.h>
 #include <linux/xattr.h>
 #include <linux/integrity.h>
 #include <linux/evm.h>
@@ -445,7 +446,11 @@ enum integrity_status evm_verifyxattr(struct dentry *dentry,
 				      const char *xattr_name,
 				      void *xattr_value, size_t xattr_value_len)
 {
-	if (!evm_key_loaded() || !evm_protected_xattr(xattr_name))
+	if (!evm_protected_xattr(xattr_name))
+		return INTEGRITY_UNKNOWN;
+	if (dm_verity_sb_is_authenticated(dentry->d_sb))
+		return INTEGRITY_PASS;
+	if (!evm_key_loaded())
 		return INTEGRITY_UNKNOWN;
 
 	return evm_verify_hmac(dentry, xattr_name, xattr_value,
@@ -464,7 +469,8 @@ static enum integrity_status evm_verify_current_integrity(struct dentry *dentry)
 {
 	struct inode *inode = d_backing_inode(dentry);
 
-	if (!evm_key_loaded() || !S_ISREG(inode->i_mode) || evm_fixmode)
+	if (!evm_key_loaded() || !S_ISREG(inode->i_mode) || evm_fixmode ||
+	    dm_verity_sb_is_authenticated(dentry->d_sb))
 		return INTEGRITY_PASS;
 	return evm_verify_hmac(dentry, NULL, NULL, 0);
 }

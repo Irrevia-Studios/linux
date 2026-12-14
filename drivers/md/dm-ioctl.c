@@ -1636,6 +1636,12 @@ static int table_load(struct file *filp, struct dm_ioctl *param, size_t param_si
 	if (!md)
 		return -ENXIO;
 
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	if (atomic_read(&md->authenticated_mounts)) {
+		r = -EBUSY;
+		goto err;
+	}
+#endif
 	if (dm_has_locked_table(md)) {
 		r = -EPERM;
 		goto err;

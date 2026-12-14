@@ -2335,6 +2335,9 @@ static struct mapped_device *alloc_dev(int minor)
 	md->init_tio_pdu = false;
 	md->type = DM_TYPE_NONE;
 	mutex_init(&md->suspend_lock);
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	atomic_set(&md->authenticated_mounts, 0);
+#endif
 	mutex_init(&md->type_lock);
 	mutex_init(&md->table_devices_lock);
 	spin_lock_init(&md->deferred_lock);
@@ -2532,6 +2535,9 @@ static struct dm_table *__bind(struct mapped_device *md, struct dm_table *t,
 	t->mempools = NULL;
 
 	old_map = rcu_dereference_protected(md->map, lockdep_is_held(&md->suspend_lock));
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	t->replaces_table = old_map != NULL;
+#endif
 	rcu_assign_pointer(md->map, (void *)t);
 	md->immutable_target_type = dm_table_get_immutable_target_type(t);
 
@@ -2904,6 +2910,12 @@ struct dm_table *dm_swap_table(struct mapped_device *md, struct dm_table *table)
 
 	mutex_lock(&md->suspend_lock);
 
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	if (atomic_read(&md->authenticated_mounts)) {
+		map = ERR_PTR(-EBUSY);
+		goto out;
+	}
+#endif
 	if (dm_has_locked_table(md)) {
 		map = ERR_PTR(-EPERM);
 		goto out;

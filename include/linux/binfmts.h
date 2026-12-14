@@ -63,6 +63,8 @@ struct linux_binprm {
 		secureexec:1,
 		/* Kernel-requested secure execution, independent of LSM options. */
 		force_secureexec:1,
+		/* Native launch of the static usermode-helper dispatcher. */
+		static_umh:1,
 		/*
 		 * Set when errors can no longer be returned to the
 		 * original userspace.
@@ -203,6 +205,9 @@ extern ssize_t read_code(struct file *, unsigned long, loff_t, size_t);
 
 int kernel_execve(const char *filename,
 		  const char *const *argv, const char *const *envp,
-		  bool force_secureexec);
+		  unsigned int flags);
+
+#define KERNEL_EXEC_SECURE	0x01
+#define KERNEL_EXEC_STATIC_UMH	0x02
 
 #endif /* _LINUX_BINFMTS_H */

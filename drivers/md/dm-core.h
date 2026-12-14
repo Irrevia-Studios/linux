@@ -49,6 +49,9 @@ struct dm_md_mempools {
 struct mapped_device {
 	struct mutex suspend_lock;
 
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	atomic_t authenticated_mounts;
+#endif
 	struct mutex table_devices_lock;
 	struct list_head table_devices;
 
@@ -205,6 +208,9 @@ struct dm_table {
 	bool integrity_supported:1;
 	bool singleton:1;
 	bool locked:1;
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	bool replaces_table:1;
+#endif
 	/* set if all the targets in the table have "flush_bypasses_map" set */
 	bool flush_bypasses_map:1;
 

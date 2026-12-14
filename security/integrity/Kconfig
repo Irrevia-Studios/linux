@@ -134,4 +134,13 @@ config INTEGRITY_AUDIT
 source "security/integrity/ima/Kconfig"
 source "security/integrity/evm/Kconfig"
 
+config INTEGRITY_DM_VERITY
+	def_bool y
+	depends on DM_VERITY=y && DM_VERITY_VERIFY_ROOTHASH_SIG
+	depends on EVM || (IMA_APPRAISE && SECURITY_IRREVIA_APP_PERMISSIONS)
+
+config IMA_IRREVIA_MANIFEST
+	def_bool y
+	depends on INTEGRITY_DM_VERITY && IMA_APPRAISE && SECURITY_IRREVIA_APP_PERMISSIONS
+
 endif   # if INTEGRITY

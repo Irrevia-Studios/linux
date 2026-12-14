@@ -12,6 +12,7 @@
 #include <linux/hugetlb.h>
 #include <linux/init.h>
 #include <linux/io_uring/cmd.h>
+#include <linux/irrevia_exec.h>
 #include <linux/irrevia_root.h>
 #include <linux/lsm_hooks.h>
 #include <linux/mm.h>
@@ -157,7 +158,7 @@ static void irrevia_cred_free(struct cred *cred)
 #endif
 }
 
-static int irrevia_measure_file(struct file *file, u8 *digest)
+int irrevia_exec_manifest_hash(struct file *file, u8 *digest)
 {
 	struct sha384_ctx ctx;
 	loff_t pos = 0, size = i_size_read(file_inode(file));
@@ -267,37 +268,50 @@ static int irrevia_measure_signer(struct file *file, struct irrevia_image *image
 	return 0;
 }
 
-static int irrevia_measure_image(struct file *file, struct irrevia_image *image)
+const struct irrevia_manifest_entry *
+irrevia_exec_manifest_lookup(struct file *file, const u8 *digest)
 {
-	const struct irrevia_manifest_entry *entry = NULL;
-	struct path root, found;
-	char *buffer, *name;
-	int ret;
+	const struct irrevia_manifest_entry *entry;
+	struct path root __free(path_put) = {};
+	struct path found __free(path_put) = {};
+	char *buffer __free(kfree) = NULL;
+	char *name;
 
-	memset(image, 0, sizeof(*image));
-	ret = irrevia_measure_file(file, image->digest);
-	if (ret)
-		return ret;
-	if (!userspace_init_fs)
-		return 0;
+	if (!irrevia_enabled || !userspace_init_fs)
+		return NULL;
 
 	buffer = kmalloc(PATH_MAX, GFP_KERNEL);
 	if (!buffer)
-		return -ENOMEM;
+		return NULL;
 	get_fs_root(userspace_init_fs, &root);
 	name = __d_path(&file->f_path, &root, buffer, PATH_MAX);
-	if (!IS_ERR_OR_NULL(name))
-		entry = irrevia_manifest_find(name, image->digest);
-	if (entry &&
-	    !vfs_path_lookup(root.dentry, root.mnt, name,
-			     LOOKUP_FOLLOW | LOOKUP_NO_SYMLINKS | LOOKUP_NO_MAGICLINKS,
-			     &found)) {
-		if (path_equal(&file->f_path, &found))
-			image->entry = entry;
-		path_put(&found);
-	}
-	path_put(&root);
-	kfree(buffer);
+	if (IS_ERR_OR_NULL(name))
+		return NULL;
+	entry = irrevia_manifest_find(name, digest);
+	if (!entry || vfs_path_lookup(root.dentry, root.mnt, name,
+				     LOOKUP_FOLLOW | LOOKUP_NO_SYMLINKS | LOOKUP_NO_MAGICLINKS,
+				     &found) ||
+	    !path_equal(&file->f_path, &found))
+		return NULL;
+	return entry;
+}
+
+bool irrevia_exec_manifest_module(const struct irrevia_manifest_entry *entry)
+{
+	return entry && entry->purpose == IRREVIA_EXEC_MODULE;
+}
+
+static int irrevia_measure_image(struct file *file, struct irrevia_image *image)
+{
+	int ret;
+
+	memset(image, 0, sizeof(*image));
+	ret = irrevia_exec_manifest_hash(file, image->digest);
+	if (ret)
+		return ret;
+	image->entry = irrevia_exec_manifest_lookup(file, image->digest);
+	if (irrevia_exec_manifest_module(image->entry))
+		image->entry = NULL;
 	ret = irrevia_measure_signer(file, image);
 	return image->entry ? ret : 0;
 }
@@ -321,7 +335,10 @@ static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 	blob->exec_locked_root = irrevia_exec_on_locked_root(bprm->file);
 #endif
-	return irrevia_measure_image(bprm->file, &blob->origin);
+	ret = irrevia_measure_image(bprm->file, &blob->origin);
+	if (!ret && bprm->static_umh && !blob->origin.entry)
+		ret = -EACCES;
+	return ret;
 }
 
 static int irrevia_record_interpreter(struct linux_binprm *bprm, struct file *file)
@@ -344,6 +361,10 @@ static int irrevia_record_interpreter(struct linux_binprm *bprm, struct file *fi
 	ret = irrevia_measure_image(file, image);
 	if (ret)
 		return ret;
+	if (bprm->static_umh &&
+	    (!image->entry || (image->entry->purpose != IRREVIA_EXEC_CODE &&
+			      image->entry->purpose != IRREVIA_EXEC_HELPER)))
+		return -EACCES;
 	chain->count++;
 	if (!fsverity_active(file_inode(file)))
 		chain->mutable_interpreter = true;

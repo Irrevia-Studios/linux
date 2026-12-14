@@ -28,6 +28,8 @@
 #include <linux/hashtable.h>
 #include <linux/mount.h>
 #include <linux/security.h>
+#include <linux/dm-verity.h>
+#include <linux/magic.h>
 #include <linux/irrevia_root.h>
 #include <linux/writeback.h>		/* for the emergency remount stuff */
 #include <linux/idr.h>
@@ -41,6 +43,7 @@
 #include <linux/fs_context.h>
 #include <linux/fserror.h>
 #include <uapi/linux/mount.h>
+#include <uapi/linux/romfs_fs.h>
 #include "internal.h"
 
 static int thaw_super_locked(struct super_block *sb, enum freeze_holder who,
@@ -1754,10 +1757,34 @@ EXPORT_SYMBOL_GPL(fs_bdev_unregister);
  */
 void fs_bdev_file_release(struct file *bdev_file, struct super_block *sb)
 {
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	if (bdev_file == sb->s_bdev_file && (sb->s_iflags & SB_I_VERITY_SIGNED))
+		dm_verity_bdev_unpin_mount(file_bdev(bdev_file));
+#endif
 	fs_bdev_unregister(bdev_file, sb);
 	bdev_fput(bdev_file);
 }
 EXPORT_SYMBOL_GPL(fs_bdev_file_release);
+
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+bool dm_verity_sb_is_authenticated(const struct super_block *sb)
+{
+	if (!sb_rdonly(sb) || !(sb->s_iflags & SB_I_VERITY_SIGNED) ||
+	    (sb->s_iflags & SB_I_EXTERNAL_DATA))
+		return false;
+
+	/* These native filesystems keep their metadata on the verified bdev. */
+	switch (sb->s_magic) {
+	case EXT4_SUPER_MAGIC:
+	case EROFS_SUPER_MAGIC_V1:
+	case SQUASHFS_MAGIC:
+	case ROMFS_MAGIC:
+		return true;
+	default:
+		return false;
+	}
+}
+#endif
 
 int setup_bdev_super(struct super_block *sb, int sb_flags,
 		struct fs_context *fc)
@@ -1802,6 +1829,10 @@ int setup_bdev_super(struct super_block *sb, int sb_flags,
 
 	irrevia_tep_set_bdev(sb);
 	irrevia_root_record_bdev(sb);
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	if ((sb_flags & SB_RDONLY) && dm_verity_bdev_pin_mount(bdev))
+		sb->s_iflags |= SB_I_VERITY_SIGNED;
+#endif
 	snprintf(sb->s_id, sizeof(sb->s_id), "%pg", bdev);
 	shrinker_debugfs_rename(sb->s_shrink, "sb-%s:%s", sb->s_type->name,
 				sb->s_id);

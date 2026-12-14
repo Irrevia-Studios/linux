@@ -365,7 +365,8 @@ struct super_block {
 #define SB_I_ALLOW_HSM	0x00004000	/* Allow HSM events on this superblock */
 #define SB_I_NO_DATA_INTEGRITY	0x00008000 /* fs cannot guarantee data persistence on sync */
 #define SB_I_MULTIROOT	0x00010000	/* Multiple roots to the dentry tree */
-#define SB_I_EXTERNAL_DATA	0x00020000 /* file data can reside beyond s_bdev */
+#define SB_I_EXTERNAL_DATA	0x00020000 /* data or metadata beyond s_bdev */
 #define SB_I_VERITY_LOCKED	0x00040000 /* bdev was locked before the fs read it */
+#define SB_I_VERITY_SIGNED	0x00080000 /* bdev authenticated before fs reads */
 
 #endif /* _LINUX_FS_SUPER_TYPES_H */

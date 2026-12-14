@@ -5,8 +5,20 @@
 #include <linux/types.h>
 
 struct block_device;
+struct super_block;
 
 bool dm_verity_bdev_is_verified(struct block_device *bdev);
+
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+bool dm_verity_bdev_pin_mount(struct block_device *bdev);
+void dm_verity_bdev_unpin_mount(struct block_device *bdev);
+bool dm_verity_sb_is_authenticated(const struct super_block *sb);
+#else
+static inline bool dm_verity_sb_is_authenticated(const struct super_block *sb)
+{
+	return false;
+}
+#endif
 
 struct dm_verity_root_hash {
 	const char *algorithm;

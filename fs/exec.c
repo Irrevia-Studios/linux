@@ -2205,7 +2205,7 @@ static int do_execveat_common(int fd, struct filename *filename,
 
 int kernel_execve(const char *kernel_filename,
 		  const char *const *argv, const char *const *envp,
-		  bool force_secureexec)
+		  unsigned int flags)
 {
 	int retval;
 
@@ -2217,7 +2217,8 @@ int kernel_execve(const char *kernel_filename,
 	CLASS(bprm, bprm)(AT_FDCWD, filename, 0);
 	if (IS_ERR(bprm))
 		return PTR_ERR(bprm);
-	bprm->force_secureexec = force_secureexec;
+	bprm->force_secureexec = flags & KERNEL_EXEC_SECURE;
+	bprm->static_umh = !!(flags & KERNEL_EXEC_STATIC_UMH);
 
 	retval = count_strings_kernel(argv);
 	if (WARN_ON_ONCE(retval == 0))
