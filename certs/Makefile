@@ -80,6 +80,24 @@ $(obj)/signing_key.x509: $(filter-out $(PKCS11_URI),$(CONFIG_MODULE_SIG_KEY)) $(
 
 targets += signing_key.x509
 
+ifdef CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT
+quiet_cmd_check_root_ticket_key = CHECK   $@
+      cmd_check_root_ticket_key = set -e; \
+	ticket_key="$$(openssl x509 -inform DER -in "$(CONFIG_IRREVIA_ROOT_TICKET_CERTIFICATE)" -pubkey -noout)"; \
+	module_key="$$(openssl x509 -inform DER -in "$(obj)/signing_key.x509" -pubkey -noout)"; \
+	if [ "$$ticket_key" = "$$module_key" ]; then \
+		echo "Irrevia root tickets require a key distinct from the module signing key" >&2; \
+		exit 1; \
+	fi; \
+	touch $@
+
+$(obj)/root_ticket_key_checked: $(CONFIG_IRREVIA_ROOT_TICKET_CERTIFICATE) $(obj)/signing_key.x509 FORCE
+	$(call if_changed,check_root_ticket_key)
+
+$(obj)/system_certificates.o: $(obj)/root_ticket_key_checked
+targets += root_ticket_key_checked
+endif
+
 $(obj)/revocation_certificates.o: $(obj)/x509_revocation_list
 
 $(obj)/x509_revocation_list: $(CONFIG_SYSTEM_REVOCATION_KEYS) $(obj)/extract-cert FORCE

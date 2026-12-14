@@ -28,6 +28,7 @@
 #include <linux/hashtable.h>
 #include <linux/mount.h>
 #include <linux/security.h>
+#include <linux/irrevia_root.h>
 #include <linux/writeback.h>		/* for the emergency remount stuff */
 #include <linux/idr.h>
 #include <linux/mutex.h>
@@ -1800,6 +1801,7 @@ int setup_bdev_super(struct super_block *sb, int sb_flags,
 	spin_unlock(&sb_lock);
 
 	irrevia_tep_set_bdev(sb);
+	irrevia_root_record_bdev(sb);
 	snprintf(sb->s_id, sizeof(sb->s_id), "%pg", bdev);
 	shrinker_debugfs_rename(sb->s_shrink, "sb-%s:%s", sb->s_type->name,
 				sb->s_id);

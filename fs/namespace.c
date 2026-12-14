@@ -11,6 +11,7 @@
 #include <linux/syscalls.h>
 #include <linux/export.h>
 #include <linux/capability.h>
+#include <linux/irrevia_root.h>
 #include <linux/mnt_namespace.h>
 #include <linux/user_namespace.h>
 #include <linux/namei.h>
@@ -3956,7 +3957,7 @@ static int do_new_mount_fc(struct fs_context *fc, const struct path *mountpoint,
 {
 	struct super_block *sb;
 	struct vfsmount *mnt __free(mntput) = fc_mount(fc);
-	int error;
+	int error, approval;
 
 	if (IS_ERR(mnt))
 		return PTR_ERR(mnt);
@@ -3974,7 +3975,14 @@ static int do_new_mount_fc(struct fs_context *fc, const struct path *mountpoint,
 	mnt_warn_timestamp_expiry(mountpoint, mnt);
 
 	LOCK_MOUNT(mp, mountpoint);
+	if (IS_ERR(mp.parent))
+		return PTR_ERR(mp.parent);
+	approval = irrevia_root_mount_begin(mnt);
+	if (approval < 0)
+		return approval;
 	error = do_add_mount(real_mount(mnt), &mp, mnt_flags);
+	if (approval)
+		irrevia_root_mount_end(mnt, !error);
 	if (!error)
 		retain_and_null_ptr(mnt); // consumed on success
 	return error;
@@ -4677,6 +4685,7 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 	struct vfsmount *new_mnt;
 	struct mount *mnt;
 	unsigned int mnt_flags = 0;
+	int approval;
 	long ret;
 
 	if ((flags & ~(FSMOUNT_CLOEXEC | FSMOUNT_NAMESPACE)) != 0)
@@ -4768,6 +4777,14 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 			   open_new_namespace(&new_path, MOUNT_COPY_NEW));
 		if (fdf.err)
 			return fdf.err;
+		approval = irrevia_root_mount_begin(new_mnt);
+		if (approval < 0)
+			return approval;
+		if (approval) {
+			/* The namespace descriptor does not expose this mount. */
+			irrevia_root_mount_end(new_mnt, false);
+			return -EOPNOTSUPP;
+		}
 		if (lock_restrictions) {
 			ret = lock_super_noflush(new_mnt->mnt_sb);
 			if (ret)
@@ -4797,11 +4814,19 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 	 * need to unmount it, not just simply put it.
 	 */
 	fd_prepare_file(fdf)->f_mode |= FMODE_NEED_UNMOUNT;
+	approval = irrevia_root_mount_begin(new_mnt);
+	if (approval < 0)
+		return approval;
 	if (lock_restrictions) {
 		ret = lock_super_noflush(new_mnt->mnt_sb);
-		if (ret)
+		if (ret) {
+			if (approval)
+				irrevia_root_mount_end(new_mnt, false);
 			return ret;
+		}
 	}
+	if (approval)
+		irrevia_root_mount_end(new_mnt, true);
 	return fd_publish(fdf);
 }
 
@@ -4927,7 +4952,7 @@ int path_pivot_root(struct path *new, struct path *old)
 {
 	struct path root __free(path_put) = {};
 	struct mount *new_mnt, *root_mnt, *old_mnt, *root_parent, *ex_parent;
-	int error;
+	int error, approval;
 
 	if (!may_mount())
 		return -EPERM;
@@ -4974,6 +4999,9 @@ int path_pivot_root(struct path *new, struct path *old)
 	/* make certain new is below the root */
 	if (!is_path_reachable(new_mnt, new->dentry, &root))
 		return -EINVAL;
+	approval = irrevia_root_pivot_begin(&root, new);
+	if (approval < 0)
+		return approval;
 	lock_mount_hash();
 	umount_mnt(new_mnt);
 	if (root_mnt->mnt.mnt_flags & MNT_LOCKED) {
@@ -4992,6 +5020,8 @@ int path_pivot_root(struct path *new, struct path *old)
 	mnt_notify_add(root_mnt);
 	mnt_notify_add(new_mnt);
 	chroot_fs_refs(&root, new);
+	if (approval)
+		irrevia_root_pivot_end();
 	return 0;
 }
 

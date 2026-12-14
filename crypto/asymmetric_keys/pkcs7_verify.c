@@ -538,6 +538,59 @@ int pkcs7_verify(struct pkcs7_message *pkcs7,
 }
 EXPORT_SYMBOL_GPL(pkcs7_verify);
 
+/**
+ * pkcs7_verify_cert_data - Verify embedded content with a pinned certificate
+ * @raw: PKCS#7 message containing signed data
+ * @raw_len: Length of the PKCS#7 message
+ * @certificate: The exact trusted X.509 certificate
+ * @certificate_len: Length of the certificate
+ * @data: Receives the signed content, which aliases @raw
+ * @data_len: Receives the length of the signed content
+ *
+ * Verify one signer directly using the pinned certificate's public key.
+ * The message's certificate list contributes no trust.
+ * Return: 0 on success or a negative error.
+ */
+int pkcs7_verify_cert_data(const void *raw, size_t raw_len,
+			    const void *certificate, size_t certificate_len,
+			    const void **data, size_t *data_len)
+{
+	struct x509_certificate *trusted __free(x509_free_certificate) = NULL;
+	const struct asymmetric_key_id *id;
+	struct pkcs7_signed_info *sinfo;
+	struct pkcs7_message *pkcs7;
+	int ret;
+
+	trusted = x509_cert_parse_key(certificate, certificate_len);
+	if (IS_ERR(trusted))
+		return PTR_ERR(trusted);
+	pkcs7 = pkcs7_parse_signer_message(raw, raw_len);
+	if (IS_ERR(pkcs7))
+		return PTR_ERR(pkcs7);
+
+	sinfo = pkcs7->signed_infos;
+	ret = -EBADMSG;
+	if (!sinfo || sinfo->next || !pkcs7->data)
+		goto out;
+	id = sinfo->signer_id_is_skid ? trusted->skid : trusted->id;
+	if (!asymmetric_key_id_same(id, sinfo->sig->auth_ids[0])) {
+		ret = -EKEYREJECTED;
+		goto out;
+	}
+	ret = pkcs7_check_usage(pkcs7, VERIFYING_UNSPECIFIED_SIGNATURE);
+	if (ret)
+		goto out;
+	ret = pkcs7_digest(pkcs7, sinfo, NULL, 0);
+	if (ret)
+		goto out;
+	ret = public_key_verify_signature(trusted->pub, sinfo->sig);
+	if (!ret)
+		ret = pkcs7_get_content_data(pkcs7, data, data_len, NULL);
+out:
+	pkcs7_free_message(pkcs7);
+	return ret;
+}
+
 static int pkcs7_verify_direct_file(const struct pkcs7_signed_info *sinfo,
 				    struct file *file, loff_t len)
 {

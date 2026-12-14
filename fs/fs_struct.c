@@ -6,6 +6,7 @@
 #include <linux/path.h>
 #include <linux/slab.h>
 #include <linux/fs_struct.h>
+#include <linux/irrevia_root.h>
 #include <linux/init_task.h>
 #include "internal.h"
 #include "mount.h"
@@ -237,4 +238,5 @@ void __init init_userspace_fs(void)
 	read_sequnlock_excl(&current->fs->seq);
 
 	userspace_init_fs = current->fs;
+	irrevia_root_capture_initramfs(&root);
 }

@@ -42,6 +42,9 @@ extern int pkcs7_verify(struct pkcs7_message *pkcs7,
 			enum key_being_used_for usage);
 int pkcs7_verify_file_signer(const void *raw, size_t raw_len, struct file *file,
 			     loff_t len, const void **spki, size_t *spki_size);
+int pkcs7_verify_cert_data(const void *raw, size_t raw_len,
+			    const void *certificate, size_t certificate_len,
+			    const void **data, size_t *data_len);
 
 extern int pkcs7_supply_detached_data(struct pkcs7_message *pkcs7,
 				      const void *data, size_t datalen);

@@ -22,6 +22,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/fs.h>
+#include <linux/irrevia_root.h>
 #include <linux/personality.h>
 #include <linux/pagemap.h>
 #include <linux/syscalls.h>
@@ -613,7 +614,7 @@ retry:
 		goto dput_and_out;
 	error = security_path_chroot(&path);
 	if (!error)
-		set_fs_root(current->fs, &path);
+		error = irrevia_root_chroot(current->fs, &path);
 dput_and_out:
 	path_put(&path);
 	if (retry_estale(error, lookup_flags)) {
@@ -664,7 +665,7 @@ SYSCALL_DEFINE2(fchroot, int, fd, unsigned int, flags)
 
 	error = security_path_chroot(&path);
 	if (!error)
-		set_fs_root(current->fs, &path);
+		error = irrevia_root_chroot(current->fs, &path);
 	path_put(&path);
 	return error;
 }

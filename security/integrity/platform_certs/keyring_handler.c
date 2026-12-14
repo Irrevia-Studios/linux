@@ -5,6 +5,7 @@
 #include <linux/cred.h>
 #include <linux/err.h>
 #include <linux/efi.h>
+#include <linux/irrevia_root.h>
 #include <linux/slab.h>
 #include <keys/asymmetric-type.h>
 #include <keys/system_keyring.h>
@@ -31,6 +32,7 @@ static __init void uefi_blacklist_x509_tbs(const char *source,
 static __init void uefi_blacklist_binary(const char *source,
 					 const void *data, size_t len)
 {
+	irrevia_root_enrollment_hash(data, len);
 	mark_hash_blacklisted(data, len, BLACKLIST_HASH_BINARY);
 }
 

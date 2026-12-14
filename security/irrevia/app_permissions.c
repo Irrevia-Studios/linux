@@ -10,6 +10,7 @@
 #include <linux/fs_struct.h>
 #include <linux/fsverity.h>
 #include <linux/init.h>
+#include <linux/irrevia_root.h>
 #include <linux/lsm_hooks.h>
 #include <linux/mm.h>
 #include <linux/mman.h>
@@ -432,6 +433,8 @@ static int irrevia_qualify_system_role(struct linux_binprm *bprm,
 			(entry->purpose != IRREVIA_EXEC_SYSTEM &&
 			 entry->purpose != IRREVIA_EXEC_HELPER)))
 		return required ? -EACCES : 0;
+	if ((pid1 || broker) && !irrevia_root_exec_allowed(bprm->file, pid1))
+		return -EACCES;
 
 	ret = irrevia_host_integrity_check_exec(bprm);
 	if (ret)

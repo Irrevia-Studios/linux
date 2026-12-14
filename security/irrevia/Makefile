@@ -5,5 +5,7 @@ obj-$(CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY) += host_integrity.o
 obj-$(CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER) += permissions_broker.o
 obj-$(CONFIG_SECURITY_IRREVIA_BOOT_INTEGRITY) += boot_integrity.o
 obj-$(CONFIG_SECURITY_IRREVIA_TEP) += trusted_paths.o
+obj-$(CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT) += verified_root.o root_ticket_data.o
 
 $(obj)/manifest_data.o: $(CONFIG_IRREVIA_EXEC_MANIFEST) $(CONFIG_IRREVIA_EXEC_MANIFEST_SIGNATURE)
+$(obj)/root_ticket_data.o: $(CONFIG_IRREVIA_ROOT_TICKET_CERTIFICATE)
