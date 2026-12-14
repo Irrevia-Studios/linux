@@ -21,7 +21,7 @@ static BLOCKING_NOTIFIER_HEAD(mce_injector_chain);
 static DEFINE_MUTEX(mce_chrdev_read_mutex);
 
 static char mce_helper[128];
-static char *mce_helper_argv[2] = { mce_helper, NULL };
+static const char *const mce_helper_argv[] = { mce_helper, NULL };
 
 /*
  * Lockless MCE logging infrastructure.

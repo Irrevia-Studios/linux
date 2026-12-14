@@ -970,7 +970,7 @@ static bool coredump_pipe(struct core_name *cn, struct coredump_params *cprm,
 			  size_t *argv, int argc)
 {
 	int argi;
-	char **helper_argv __free(kfree) = NULL;
+	const char **helper_argv __free(kfree) = NULL;
 	struct subprocess_info *sub_info;
 
 	if (cprm->limit == 1) {

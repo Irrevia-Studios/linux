@@ -86,7 +86,9 @@ static struct completion unload_sem;
 static int pnp_dock_event(int dock, struct pnp_docking_station_info *info)
 {
 	static char const sbin_pnpbios[] = "/sbin/pnpbios";
-	char *argv[3], **envp, *buf, *scratch;
+	static const char *const argv[] = { sbin_pnpbios, "dock", NULL };
+	const char **envp;
+	char *buf, *scratch;
 	int i = 0, value;
 
 	if (!(envp = kcalloc(20, sizeof(char *), GFP_KERNEL)))
@@ -100,10 +102,6 @@ static int pnp_dock_event(int dock, struct pnp_docking_station_info *info)
 	 * integrated into the driver core and use the usual infrastructure
 	 * like sysfs and uevents
 	 */
-	argv[0] = (char *)sbin_pnpbios;
-	argv[1] = "dock";
-	argv[2] = NULL;
-
 	/* minimal command environment */
 	envp[i++] = "HOME=/";
 	envp[i++] = "PATH=/sbin:/bin:/usr/sbin:/usr/bin";

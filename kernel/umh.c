@@ -39,6 +39,15 @@ static kernel_cap_t usermodehelper_bset = CAP_FULL_SET;
 static kernel_cap_t usermodehelper_inheritable = CAP_FULL_SET;
 static DEFINE_SPINLOCK(umh_sysctl_lock);
 
+static const char *umh_exec_path(const struct subprocess_info *info)
+{
+#ifdef CONFIG_STATIC_USERMODEHELPER
+	return CONFIG_STATIC_USERMODEHELPER_PATH;
+#else
+	return info->path;
+#endif
+}
+
 static bool umh_in_initial_namespaces(void)
 {
 	const struct nsproxy *ns = current->nsproxy;
@@ -96,7 +105,7 @@ static bool umh_path_allowed(const char *path)
 
 static int umh_exec_restricted(struct subprocess_info *info)
 {
-	char **argv __free(kfree) = NULL;
+	const char **argv __free(kfree) = NULL;
 	struct path root, trusted_root;
 	size_t argc;
 	bool same_root;
@@ -125,9 +134,7 @@ static int umh_exec_restricted(struct subprocess_info *info)
 		return -ENOMEM;
 
 	argv[0] = info->requested_path;
-	return kernel_execve(CONFIG_STATIC_USERMODEHELPER_PATH,
-			     (const char *const *)argv,
-			     (const char *const *)info->envp,
+	return kernel_execve(CONFIG_STATIC_USERMODEHELPER_PATH, argv, info->envp,
 			     IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC));
 }
 #endif
@@ -226,9 +233,7 @@ static int call_usermodehelper_exec_async(void *data)
 #ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
 	retval = umh_exec_restricted(sub_info);
 #else
-	retval = kernel_execve(sub_info->path,
-			       (const char *const *)sub_info->argv,
-			       (const char *const *)sub_info->envp,
+	retval = kernel_execve(umh_exec_path(sub_info), sub_info->argv, sub_info->envp,
 			       IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC));
 #endif
 out:
@@ -474,8 +479,8 @@ static void helper_unlock(void)
  * Function must be runnable in either a process context or the
  * context in which call_usermodehelper_exec is called.
  */
-struct subprocess_info *call_usermodehelper_setup(const char *path, char **argv,
-		char **envp, gfp_t gfp_mask,
+struct subprocess_info *call_usermodehelper_setup(const char *path, const char *const *argv,
+		const char *const *envp, gfp_t gfp_mask,
 		int (*init)(struct subprocess_info *info, struct cred *new),
 		void (*cleanup)(struct subprocess_info *info),
 		void *data)
@@ -490,18 +495,15 @@ struct subprocess_info *call_usermodehelper_setup(const char *path, char **argv,
 #ifdef CONFIG_USERMODEHELPER_RESTRICT_ORIGIN
 	sub_info->origin_is_initial = usermodehelper_origin_is_initial();
 #endif
-#ifdef CONFIG_STATIC_USERMODEHELPER
-	sub_info->path = CONFIG_STATIC_USERMODEHELPER_PATH;
 #ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
-	if (path && sub_info->path[0]) {
+	if (path && CONFIG_STATIC_USERMODEHELPER_PATH[0]) {
 		sub_info->requested_path = kstrndup(path, PATH_MAX, gfp_mask);
 		if (!sub_info->requested_path) {
 			kfree(sub_info);
 			return NULL;
 		}
 	}
-#endif
-#else
+#elif !defined(CONFIG_STATIC_USERMODEHELPER)
 	sub_info->path = path;
 #endif
 	sub_info->argv = argv;
@@ -534,16 +536,17 @@ EXPORT_SYMBOL(call_usermodehelper_setup);
  */
 int call_usermodehelper_exec(struct subprocess_info *sub_info, int wait)
 {
+	const char *path = umh_exec_path(sub_info);
 	unsigned int state = TASK_UNINTERRUPTIBLE;
 	DECLARE_COMPLETION_ONSTACK(done);
 	int retval = 0;
 
-	if (!sub_info->path) {
+	if (!path) {
 		call_usermodehelper_freeinfo(sub_info);
 		return -EINVAL;
 	}
 #ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
-	if (sub_info->path[0] && !umh_path_allowed(sub_info->requested_path)) {
+	if (*path && !umh_path_allowed(sub_info->requested_path)) {
 		call_usermodehelper_freeinfo(sub_info);
 		return -EACCES;
 	}
@@ -559,7 +562,7 @@ int call_usermodehelper_exec(struct subprocess_info *sub_info, int wait)
 	 * here.  This allows us to set STATIC_USERMODEHELPER_PATH to "" and
 	 * disable all call_usermodehelper() calls.
 	 */
-	if (strlen(sub_info->path) == 0)
+	if (!*path)
 		goto out;
 
 #ifdef CONFIG_USERMODEHELPER_RESTRICT_ORIGIN
@@ -627,7 +630,8 @@ EXPORT_SYMBOL(call_usermodehelper_exec);
  * This function is the equivalent to use call_usermodehelper_setup() and
  * call_usermodehelper_exec().
  */
-int call_usermodehelper(const char *path, char **argv, char **envp, int wait)
+int call_usermodehelper(const char *path, const char *const *argv,
+			const char *const *envp, int wait)
 {
 	struct subprocess_info *info;
 	gfp_t gfp_mask = (wait == UMH_NO_WAIT) ? GFP_ATOMIC : GFP_KERNEL;

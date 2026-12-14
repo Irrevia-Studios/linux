@@ -34,12 +34,12 @@ MODULE_PARM_DESC(cache_getent_timeout, "Timeout (in seconds) after which "
 
 int nfs_cache_upcall(struct cache_detail *cd, char *entry_name)
 {
-	static char *envp[] = { "HOME=/",
+	static const char *const envp[] = { "HOME=/",
 		"TERM=linux",
 		"PATH=/sbin:/usr/sbin:/bin:/usr/bin",
 		NULL
 	};
-	char *argv[] = {
+	const char *const argv[] = {
 		nfs_cache_getent_prog,
 		cd->name,
 		entry_name,

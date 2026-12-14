@@ -12,7 +12,7 @@
 /*
  * Path to the policy loader. (default = CONFIG_SECURITY_TOMOYO_POLICY_LOADER)
  */
-static const char *tomoyo_loader;
+static char tomoyo_loader[PATH_MAX] __ro_after_init = CONFIG_SECURITY_TOMOYO_POLICY_LOADER;
 
 /**
  * tomoyo_loader_setup - Set policy loader.
@@ -23,7 +23,8 @@ static const char *tomoyo_loader;
  */
 static int __init tomoyo_loader_setup(char *str)
 {
-	tomoyo_loader = str;
+	if (strscpy(tomoyo_loader, str) < 0)
+		tomoyo_loader[0] = '\0';
 	return 1;
 }
 
@@ -38,8 +39,6 @@ static bool tomoyo_policy_loader_exists(void)
 {
 	struct path path;
 
-	if (!tomoyo_loader)
-		tomoyo_loader = CONFIG_SECURITY_TOMOYO_POLICY_LOADER;
 	if (kern_path(tomoyo_loader, LOOKUP_FOLLOW, &path)) {
 		pr_info("Not activating Mandatory Access Control as %s does not exist.\n",
 			tomoyo_loader);
@@ -52,7 +51,7 @@ static bool tomoyo_policy_loader_exists(void)
 /*
  * Path to the trigger. (default = CONFIG_SECURITY_TOMOYO_ACTIVATION_TRIGGER)
  */
-static const char *tomoyo_trigger;
+static char tomoyo_trigger[PATH_MAX] __ro_after_init = CONFIG_SECURITY_TOMOYO_ACTIVATION_TRIGGER;
 
 /**
  * tomoyo_trigger_setup - Set trigger for activation.
@@ -63,7 +62,8 @@ static const char *tomoyo_trigger;
  */
 static int __init tomoyo_trigger_setup(char *str)
 {
-	tomoyo_trigger = str;
+	if (strscpy(tomoyo_trigger, str) < 0)
+		tomoyo_trigger[0] = '\0';
 	return 1;
 }
 
@@ -84,26 +84,23 @@ __setup("TOMOYO_trigger=", tomoyo_trigger_setup);
  */
 void tomoyo_load_policy(const char *filename)
 {
+	static const char *const envp[] = {
+		"HOME=/",
+		"PATH=/sbin:/bin:/usr/sbin:/usr/bin",
+		NULL
+	};
+	static const char *const argv[] = { tomoyo_loader, NULL };
 	static bool done;
-	char *argv[2];
-	char *envp[3];
 
 	if (tomoyo_policy_loaded || done)
 		return;
-	if (!tomoyo_trigger)
-		tomoyo_trigger = CONFIG_SECURITY_TOMOYO_ACTIVATION_TRIGGER;
 	if (strcmp(filename, tomoyo_trigger))
 		return;
 	if (!tomoyo_policy_loader_exists())
 		return;
 	done = true;
 	pr_info("Calling %s to load policy. Please wait.\n", tomoyo_loader);
-	argv[0] = (char *) tomoyo_loader;
-	argv[1] = NULL;
-	envp[0] = "HOME=/";
-	envp[1] = "PATH=/sbin:/bin:/usr/sbin:/usr/bin";
-	envp[2] = NULL;
-	call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
+	call_usermodehelper(tomoyo_loader, argv, envp, UMH_WAIT_PROC);
 	tomoyo_check_profile();
 }
 

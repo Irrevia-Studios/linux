@@ -72,16 +72,16 @@ static void free_modprobe_argv(struct subprocess_info *info)
 static int call_modprobe(char *orig_module_name, int wait)
 {
 	struct subprocess_info *info;
-	static char *envp[] = {
+	static const char *const envp[] = {
 		"HOME=/",
 		"TERM=linux",
 		"PATH=/sbin:/usr/sbin:/bin:/usr/bin",
 		NULL
 	};
 	bool fixed_path = IS_ENABLED(CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS);
-	char *path = fixed_path ? CONFIG_MODPROBE_PATH : modprobe_path;
+	const char *path = fixed_path ? CONFIG_MODPROBE_PATH : modprobe_path;
 	char *module_name;
-	char **argv;
+	const char **argv;
 	int ret;
 
 	argv = kmalloc_array(5, sizeof(*argv), GFP_KERNEL);
