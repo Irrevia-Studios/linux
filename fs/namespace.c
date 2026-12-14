@@ -4644,7 +4644,8 @@ out_type:
 #define FSMOUNT_VALID_FLAGS                                                    \
 	(MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV |            \
 	 MOUNT_ATTR_NOEXEC | MOUNT_ATTR__ATIME | MOUNT_ATTR_NODIRATIME |       \
-	 MOUNT_ATTR_NOSYMFOLLOW | MOUNT_ATTR_LOCK_RESTRICTIONS)
+	 MOUNT_ATTR_NOSYMFOLLOW | MOUNT_ATTR_LOCK_RESTRICTIONS | \
+	 MOUNT_ATTR_UNTRUSTED_DATA)
 
 #define MOUNT_SETATTR_VALID_FLAGS (FSMOUNT_VALID_FLAGS | MOUNT_ATTR_IDMAP)
 
@@ -4667,6 +4668,8 @@ static unsigned int attr_flags_to_mnt_flags(u64 attr_flags)
 		mnt_flags |= MNT_NODIRATIME;
 	if (attr_flags & MOUNT_ATTR_NOSYMFOLLOW)
 		mnt_flags |= MNT_NOSYMFOLLOW;
+	if (attr_flags & MOUNT_ATTR_UNTRUSTED_DATA)
+		mnt_flags |= MNT_UNTRUSTED_DATA;
 
 	return mnt_flags;
 }
@@ -4701,7 +4704,8 @@ SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags,
 	if (attr_flags & ~FSMOUNT_VALID_FLAGS)
 		return -EINVAL;
 
-	if (lock_restrictions && !capable(CAP_SYS_ADMIN))
+	if ((lock_restrictions || (attr_flags & MOUNT_ATTR_UNTRUSTED_DATA)) &&
+	    !capable(CAP_SYS_ADMIN))
 		return -EPERM;
 
 	mnt_flags = attr_flags_to_mnt_flags(attr_flags);
@@ -5364,6 +5368,9 @@ static int build_mount_kattr(const struct mount_attr *attr, size_t usize,
 
 	if (attr->attr_clr & MOUNT_ATTR_LOCK_RESTRICTIONS)
 		return -EINVAL;
+	if (((attr->attr_set | attr->attr_clr) & MOUNT_ATTR_UNTRUSTED_DATA) &&
+	    !capable(CAP_SYS_ADMIN))
+		return -EPERM;
 	if (attr->attr_set & MOUNT_ATTR_LOCK_RESTRICTIONS) {
 		if (!capable(CAP_SYS_ADMIN))
 			return -EPERM;
@@ -5578,6 +5585,8 @@ static u64 mnt_to_attr_flags(struct vfsmount *mnt)
 		attr_flags |= MOUNT_ATTR_NODIRATIME;
 	if (mnt_flags & MNT_NOSYMFOLLOW)
 		attr_flags |= MOUNT_ATTR_NOSYMFOLLOW;
+	if (mnt_flags & MNT_UNTRUSTED_DATA)
+		attr_flags |= MOUNT_ATTR_UNTRUSTED_DATA;
 
 	if (mnt_flags & MNT_NOATIME)
 		attr_flags |= MOUNT_ATTR_NOATIME;

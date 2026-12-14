@@ -128,6 +128,7 @@ enum fsconfig_command {
 #define MOUNT_ATTR_NOSYMFOLLOW	0x00200000 /* Do not follow symlinks */
 /* Lock enabled ro, nosuid, nodev, noexec, and superblock ro_noflush. */
 #define MOUNT_ATTR_LOCK_RESTRICTIONS 0x00400000
+#define MOUNT_ATTR_UNTRUSTED_DATA 0x00800000 /* Restrict host daemon data access */
 
 /*
  * mount_setattr()
