@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0
+
+ifdef CONFIG_EFI_SBAT
+ifneq ($(filter-out 0,$(CONFIG_IRREVIA_KERNEL_ROLLBACK_INDEX)),)
+
+targets += irrevia-sbat.checked
+clean-files += irrevia-sbat.checked.tmp
+
+quiet_cmd_irrevia_sbat = SBAT    $@
+      cmd_irrevia_sbat = $(OBJCOPY) -O binary -j .sbat $< $@.tmp; \
+	$(PYTHON3) $(srctree)/scripts/irrevia/sbat-generation.py \
+		$@.tmp $(CONFIG_IRREVIA_KERNEL_ROLLBACK_INDEX); \
+	mv -f $@.tmp $@
+
+$(obj)/irrevia-sbat.checked: $(sbat-check-object) $(srctree)/scripts/irrevia/sbat-generation.py FORCE
+	$(call if_changed,irrevia_sbat)
+
+$(sbat-check-image): | $(obj)/irrevia-sbat.checked
+
+else
+$(sbat-check-object): $(CONFIG_EFI_SBAT_FILE)
+endif
+endif

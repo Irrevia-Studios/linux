@@ -291,7 +291,7 @@ config EFI_EMBEDDED_FIRMWARE
 	select CRYPTO_LIB_SHA256
 
 config EFI_SBAT
-       def_bool y if EFI_SBAT_FILE!=""
+	def_bool y if EFI_SBAT_FILE != "" || IRREVIA_KERNEL_ROLLBACK_INDEX > 0
 
 config EFI_SBAT_FILE
 	string "Embedded SBAT section file path"
@@ -310,9 +310,21 @@ config EFI_SBAT_FILE
 	  details.
 
 	  Specify a file with SBAT data which is going to be embedded as '.sbat'
-	  section into the kernel.
+	  section into the kernel. A positive IRREVIA_KERNEL_ROLLBACK_INDEX
+	  selects generated SBAT data instead.
 
 	  If unsure, leave blank.
+
+config IRREVIA_KERNEL_ROLLBACK_INDEX
+	int "Irrevia kernel SBAT generation"
+	depends on EFI_ZBOOT || (EFI_STUB && X86)
+	range 0 2147483647
+	default 0
+	help
+	  Generate the embedded .sbat section using this generation for the
+	  irrevia component and the kernel release string. Release builds use
+	  a positive value from the release catalog. A value of zero uses the
+	  ordinary EFI_SBAT_FILE behavior.
 
 endmenu
 
