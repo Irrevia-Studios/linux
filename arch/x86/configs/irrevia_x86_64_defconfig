@@ -1,7 +1,7 @@
 CONFIG_WERROR=y
 CONFIG_KERNEL_ZSTD=y
 CONFIG_DEFAULT_HOSTNAME="archlinux"
-CONFIG_SYSVIPC=y
+# CONFIG_SYSVIPC is not set
 CONFIG_POSIX_MQUEUE=y
 CONFIG_WATCH_QUEUE=y
 CONFIG_NO_HZ_FULL=y
@@ -86,7 +86,7 @@ CONFIG_EFI_MIXED=y
 CONFIG_HZ_1000=y
 CONFIG_PHYSICAL_ALIGN=0x1000000
 CONFIG_CMDLINE_BOOL=y
-CONFIG_CMDLINE="mitigations=auto cfi=auto pti=on spectre_v2=on spectre_v2_user=on spectre_bhi=on spec_store_bypass_disable=on retbleed=auto spec_rstack_overflow=ibpb tsx=off tsx_async_abort=full mds=full mmio_stale_data=full l1tf=full,force gather_data_sampling=force reg_file_data_sampling=on indirect_target_selection=force tsa=on l1d_flush=on vmscape=force kvm-intel.vmentry_l1d_flush=always kvm.nx_huge_pages=force mem_encrypt=on efi=disable_early_pci_dma intel_iommu=on amd_iommu=force_isolation intremap=on,no_x2apic_optout iommu.passthrough=0 iommu.strict=1 page_alloc.shuffle=1 memtest=1 hash_pointers=always slab_debug=FZ kfence.fault=panic panic_on_taint=0xda5ae,nousertaint dm_verity.require_signatures=1 lockdown=confidentiality"
+CONFIG_CMDLINE="mitigations=auto cfi=auto pti=on spectre_v2=on spectre_v2_user=on spectre_bhi=on spec_store_bypass_disable=on retbleed=auto spec_rstack_overflow=ibpb tsx=off tsx_async_abort=full mds=full mmio_stale_data=full l1tf=full,force gather_data_sampling=force reg_file_data_sampling=on indirect_target_selection=force tsa=on l1d_flush=on vmscape=force kvm-intel.vmentry_l1d_flush=always kvm.nx_huge_pages=force mem_encrypt=on efi=disable_early_pci_dma intel_iommu=on amd_iommu=force_isolation intremap=on,no_x2apic_optout iommu.passthrough=0 iommu.strict=1 page_alloc.shuffle=1 memtest=1 hash_pointers=always slab_debug=FZ kfence.fault=panic panic_on_taint=0xda5ae,nousertaint dm_verity.require_signatures=1 lockdown=confidentiality boot_integrity=on"
 CONFIG_STRICT_SIGALTSTACK_SIZE=y
 CONFIG_MITIGATION_PTI_PREFER_LASS=y
 CONFIG_MITIGATION_SLS=y
@@ -152,6 +152,7 @@ CONFIG_MODULE_UNLOAD_TAINT_TRACKING=y
 CONFIG_EXTENDED_MODVERSIONS=y
 CONFIG_MODULE_SIG_FORCE=y
 CONFIG_MODULE_SIG_BUILTIN_ONLY=y
+CONFIG_MODULE_SIG_BUILD_KEY_ONLY=y
 CONFIG_MODULE_SIG_MLDSA_PURE=y
 CONFIG_MODULE_COMPRESS=y
 CONFIG_MODULE_COMPRESS_ZSTD=y
@@ -5491,10 +5492,18 @@ CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
 CONFIG_LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY=y
 CONFIG_SECURITY_LANDLOCK=y
 CONFIG_SECURITY_IPE=y
+CONFIG_SECURITY_IRREVIA_BOOT_INTEGRITY=y
+CONFIG_SECURITY_IRREVIA_APP_PERMISSIONS=y
+CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES=y
+CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY=y
+CONFIG_SECURITY_IRREVIA_TEP=y
 CONFIG_INTEGRITY_SIGNATURE=y
 CONFIG_INTEGRITY_ASYMMETRIC_KEYS=y
+CONFIG_IMA=y
+CONFIG_IMA_APPRAISE=y
+CONFIG_EVM=y
 CONFIG_DEFAULT_SECURITY_DAC=y
-CONFIG_LSM="landlock,lockdown,yama,integrity,bpf"
+CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,selinux,ipe,irrevia_tep,irrevia_app_permissions,irrevia_host_integrity,integrity,bpf"
 CONFIG_HARDENED_SYSCTL_DEFAULTS=y
 CONFIG_HARDENED_KERNEL_INVARIANTS=y
 CONFIG_HARDENED_USER_ASLR=y
