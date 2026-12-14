@@ -59,6 +59,9 @@ static void ima_iint_init_always(struct ima_iint_cache *iint,
 				 struct inode *inode)
 {
 	iint->ima_hash = NULL;
+#ifdef CONFIG_IMA_IRREVIA_MANIFEST
+	iint->manifest_hashes = NULL;
+#endif
 	iint->real_inode.version = 0;
 	iint->flags = 0UL;
 	iint->atomic_flags = 0UL;
@@ -67,6 +70,7 @@ static void ima_iint_init_always(struct ima_iint_cache *iint,
 	iint->ima_bprm_status = INTEGRITY_UNKNOWN;
 	iint->ima_read_status = INTEGRITY_UNKNOWN;
 	iint->ima_creds_status = INTEGRITY_UNKNOWN;
+	iint->decompressed_module = false;
 	iint->measured_pcrs = 0;
 	mutex_init(&iint->mutex);
 	ima_iint_lockdep_annotate(iint, inode);
@@ -75,6 +79,9 @@ static void ima_iint_init_always(struct ima_iint_cache *iint,
 static void ima_iint_free(struct ima_iint_cache *iint)
 {
 	kfree(iint->ima_hash);
+#ifdef CONFIG_IMA_IRREVIA_MANIFEST
+	kfree(iint->manifest_hashes);
+#endif
 	mutex_destroy(&iint->mutex);
 	kmem_cache_free(ima_iint_cache, iint);
 }

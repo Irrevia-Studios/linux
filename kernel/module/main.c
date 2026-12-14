@@ -3786,7 +3786,7 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 			return err;
 		}
 		err = security_kernel_post_read_file(f, (char *)info.hdr, info.len,
-						     READING_MODULE);
+						     READING_MODULE_DECOMPRESSED);
 		if (err) {
 			mod_stat_inc(&failed_kreads);
 			free_copy(&info, flags);

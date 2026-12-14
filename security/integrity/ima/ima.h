@@ -236,7 +236,11 @@ struct ima_iint_cache {
 	enum integrity_status ima_bprm_status:4;
 	enum integrity_status ima_read_status:4;
 	enum integrity_status ima_creds_status:4;
+	bool decompressed_module;
 	struct ima_digest_data *ima_hash;
+#ifdef CONFIG_IMA_IRREVIA_MANIFEST
+	struct ima_manifest_hashes *manifest_hashes;
+#endif
 };
 
 extern struct lsm_blob_sizes ima_blob_sizes;
@@ -427,7 +431,8 @@ int ima_get_action(struct mnt_idmap *idmap, struct inode *inode,
 		   const struct cred *cred, struct lsm_prop *prop, int mask,
 		   enum ima_hooks func, int *pcr,
 		   struct ima_template_desc **template_desc,
-		   const char *func_data, unsigned int *allowed_algos);
+		   const char *func_data, unsigned int *allowed_algos,
+		   unsigned int actions);
 int ima_must_measure(struct inode *inode, int mask, enum ima_hooks func);
 int ima_collect_measurement(struct ima_iint_cache *iint, struct file *file,
 			    void *buf, loff_t size, enum hash_algo algo,

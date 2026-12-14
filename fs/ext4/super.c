@@ -6123,6 +6123,7 @@ static journal_t *ext4_open_dev_journal(struct super_block *sb,
 	}
 	journal->j_private = sb;
 	EXT4_SB(sb)->s_journal_bdev_file = bdev_file;
+	sb->s_iflags |= SB_I_EXTERNAL_DATA;
 	ext4_init_journal_params(sb, journal);
 	return journal;
 

@@ -11,7 +11,8 @@ import struct
 
 MAGIC = b"IRREVIA-EXEC-1\n"
 MAX_SIZE = 1024 * 1024
-PURPOSES = {"app": 1, "system": 2, "helper": 3, "init": 4, "broker": 5, "code": 6}
+PURPOSES = {"app": 1, "system": 2, "helper": 3, "init": 4, "broker": 5,
+            "code": 6, "module": 7}
 
 
 def record(spec, line):

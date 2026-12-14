@@ -1778,11 +1778,17 @@ int dm_verity_get_root_digest(struct dm_target *ti, u8 **root_digest, unsigned i
 }
 
 #if defined(CONFIG_HOST_EXEC_PROVENANCE) || defined(CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER) || \
-	defined(CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT) || \
+	defined(CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT) || defined(CONFIG_INTEGRITY_DM_VERITY) || \
 	(IS_BUILTIN(CONFIG_DM_VERITY) && defined(CONFIG_SECURITY_IRREVIA_TEP))
+enum verity_integrity_flags {
+	VERITY_INTEGRITY_SIGNED = BIT(0),
+	VERITY_INTEGRITY_LOCKED = BIT(1),
+	VERITY_INTEGRITY_ORIGINAL_TABLE = BIT(2),
+};
+
 static int verity_bdev_check_integrity(struct block_device *bdev,
-				       bool require_signature, bool require_lock,
-				       const struct dm_verity_root_hash *root)
+				      unsigned int flags,
+				      const struct dm_verity_root_hash *root)
 {
 	struct mapped_device *md;
 	struct dm_table *table;
@@ -1808,10 +1814,16 @@ static int verity_bdev_check_integrity(struct block_device *bdev,
 	ret = -EACCES;
 	if (bdev_is_partition(bdev) || ti->begin || ti->len != bdev_nr_sectors(bdev))
 		goto out;
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+	if ((flags & VERITY_INTEGRITY_ORIGINAL_TABLE) && table->replaces_table)
+		goto out;
+#endif
 
 	v = ti->private;
-	if ((require_signature && (!v->root_digest_sig || !v->sig_size)) ||
-	    (require_lock && !v->backing_locked) || v->validated_blocks ||
+	if ((flags & VERITY_INTEGRITY_SIGNED &&
+	     (!v->root_digest_sig || !v->sig_size)) ||
+	    (flags & VERITY_INTEGRITY_LOCKED && !v->backing_locked) ||
+	    v->validated_blocks ||
 	    (v->mode != DM_VERITY_MODE_EIO && v->mode != DM_VERITY_MODE_RESTART &&
 	     v->mode != DM_VERITY_MODE_PANIC))
 		goto out;
@@ -1865,7 +1877,7 @@ int dm_verity_bdev_check_root(struct block_device *bdev,
 			      const struct dm_verity_root_hash *root)
 {
 	unsigned int remaining = 256;
-	int ret = verity_bdev_check_integrity(bdev, false, true, root);
+	int ret = verity_bdev_check_integrity(bdev, VERITY_INTEGRITY_LOCKED, root);
 
 	if (ret == -ENODEV && bdev && verity_bdev_has_lower_target(bdev, 16, &remaining))
 		return -EACCES;
@@ -1876,21 +1888,62 @@ int dm_verity_bdev_check_root(struct block_device *bdev,
 #ifdef CONFIG_HOST_EXEC_PROVENANCE
 bool dm_verity_bdev_is_verified(struct block_device *bdev)
 {
-	return !verity_bdev_check_integrity(bdev, true, false, NULL);
+	return !verity_bdev_check_integrity(bdev, VERITY_INTEGRITY_SIGNED, NULL);
+}
+#endif
+
+#ifdef CONFIG_INTEGRITY_DM_VERITY
+bool dm_verity_bdev_pin_mount(struct block_device *bdev)
+{
+	struct mapped_device *md;
+	bool authenticated = false;
+
+	md = dm_get_md(bdev->bd_disk->part0->bd_dev);
+	if (!md)
+		return false;
+
+	/*
+	 * Cached filesystem data can survive a DM table replacement. Accept
+	 * only the original mapping and keep it through the mounted lifetime.
+	 * DM suspend can take the superblock lock, so do not wait for it.
+	 */
+	if (mutex_trylock(&md->suspend_lock)) {
+		if (!dm_suspended_md(md) &&
+		    !verity_bdev_check_integrity(bdev, VERITY_INTEGRITY_SIGNED |
+					       VERITY_INTEGRITY_ORIGINAL_TABLE, NULL)) {
+			atomic_inc(&md->authenticated_mounts);
+			authenticated = true;
+		}
+		mutex_unlock(&md->suspend_lock);
+	}
+	dm_put(md);
+	return authenticated;
+}
+
+void dm_verity_bdev_unpin_mount(struct block_device *bdev)
+{
+	/* The filesystem still holds the device open. */
+	struct mapped_device *md = dm_get_md(bdev->bd_disk->part0->bd_dev);
+
+	if (WARN_ON_ONCE(!md))
+		return;
+	atomic_dec(&md->authenticated_mounts);
+	dm_put(md);
 }
 #endif
 
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 bool dm_verity_bdev_has_locked_signature(struct block_device *bdev)
 {
-	return !verity_bdev_check_integrity(bdev, true, true, NULL);
+	return !verity_bdev_check_integrity(bdev, VERITY_INTEGRITY_SIGNED |
+					    VERITY_INTEGRITY_LOCKED, NULL);
 }
 #endif
 
 #if defined(CONFIG_SECURITY_IRREVIA_TEP) || defined(CONFIG_SECURITY_IRREVIA_VERIFIED_ROOT)
 bool dm_verity_bdev_has_locked_integrity(struct block_device *bdev)
 {
-	return !verity_bdev_check_integrity(bdev, false, true, NULL);
+	return !verity_bdev_check_integrity(bdev, VERITY_INTEGRITY_LOCKED, NULL);
 }
 #endif
 #endif

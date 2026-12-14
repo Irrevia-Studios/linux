@@ -284,6 +284,7 @@ typedef int (*initxattrs) (struct inode *inode,
 
 enum kernel_load_data_id {
 	__kernel_read_file_id(__data_id_enumify)
+	LOADING_MAX_ID,
 };
 
 static const char * const kernel_load_data_str[] = {

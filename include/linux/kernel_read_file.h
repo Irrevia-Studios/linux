@@ -14,18 +14,20 @@
 	id(KEXEC_INITRAMFS, kexec-initramfs)	\
 	id(POLICY, security-policy)		\
 	id(X509_CERTIFICATE, x509-certificate)	\
-	id(MODULE_COMPRESSED, kernel-module-compressed) \
-	id(MAX_ID, )
+	id(MODULE_COMPRESSED, kernel-module-compressed)
 
 #define __fid_enumify(ENUM, dummy) READING_ ## ENUM,
 #define __fid_stringify(dummy, str) #str,
 
 enum kernel_read_file_id {
 	__kernel_read_file_id(__fid_enumify)
+	READING_MODULE_DECOMPRESSED,
+	READING_MAX_ID,
 };
 
 static const char * const kernel_read_file_str[] = {
 	__kernel_read_file_id(__fid_stringify)
+	[READING_MODULE_DECOMPRESSED] = "kernel-module-decompressed",
 };
 
 static inline const char *kernel_read_file_id_str(enum kernel_read_file_id id)

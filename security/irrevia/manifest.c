@@ -55,7 +55,7 @@ int __init irrevia_manifest_init(void)
 		u8 digest[SHA384_DIGEST_SIZE];
 
 		if (entry->purpose < IRREVIA_EXEC_APP ||
-		    entry->purpose > IRREVIA_EXEC_CODE ||
+		    entry->purpose > IRREVIA_EXEC_MODULE ||
 		    !memchr_inv(entry->principal, 0, sizeof(entry->principal)))
 			return -EBADMSG;
 		if (i && memcmp(&entries[i - 1].key, &entry->key,
@@ -91,11 +91,13 @@ const struct irrevia_manifest_entry *irrevia_manifest_find(const char *path,
 	size_t low = 0, high = manifest_count;
 
 	sha384(path, strlen(path), key.path);
-	memcpy(key.image, digest, sizeof(key.image));
+	if (digest)
+		memcpy(key.image, digest, sizeof(key.image));
 	while (low < high) {
 		size_t mid = low + (high - low) / 2;
 		const struct irrevia_manifest_entry *entry = &manifest_entries[mid];
-		int order = memcmp(&key, &entry->key, sizeof(key));
+		int order = memcmp(&key, &entry->key,
+				   digest ? sizeof(key) : sizeof(key.path));
 
 		if (!order)
 			return strcmp(path, irrevia_manifest_path(entry)) ? NULL : entry;

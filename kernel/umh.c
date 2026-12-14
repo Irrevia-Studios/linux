@@ -39,6 +39,10 @@ static kernel_cap_t usermodehelper_bset = CAP_FULL_SET;
 static kernel_cap_t usermodehelper_inheritable = CAP_FULL_SET;
 static DEFINE_SPINLOCK(umh_sysctl_lock);
 
+static const unsigned int umh_exec_flags =
+	(IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC) ? KERNEL_EXEC_SECURE : 0) |
+	(IS_ENABLED(CONFIG_STATIC_USERMODEHELPER) ? KERNEL_EXEC_STATIC_UMH : 0);
+
 static const char *umh_exec_path(const struct subprocess_info *info)
 {
 #ifdef CONFIG_STATIC_USERMODEHELPER
@@ -135,7 +139,7 @@ static int umh_exec_restricted(struct subprocess_info *info)
 
 	argv[0] = info->requested_path;
 	return kernel_execve(CONFIG_STATIC_USERMODEHELPER_PATH, argv, info->envp,
-			     IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC));
+			     umh_exec_flags);
 }
 #endif
 static DECLARE_RWSEM(umhelper_sem);
@@ -234,7 +238,7 @@ static int call_usermodehelper_exec_async(void *data)
 	retval = umh_exec_restricted(sub_info);
 #else
 	retval = kernel_execve(umh_exec_path(sub_info), sub_info->argv, sub_info->envp,
-			       IS_ENABLED(CONFIG_HARDENED_USERMODEHELPER_EXEC));
+			       umh_exec_flags);
 #endif
 out:
 	sub_info->retval = retval;

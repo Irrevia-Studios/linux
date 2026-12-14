@@ -28,6 +28,9 @@
 #include <linux/iversion.h>
 #include <linux/evm.h>
 #include <linux/crash_dump.h>
+#include <linux/dm-verity.h>
+#include <linux/irrevia_exec.h>
+#include <crypto/sha2.h>
 
 #include "ima.h"
 
@@ -251,6 +254,87 @@ static void ima_file_free(struct file *file)
 	ima_check_last_writer(iint, inode, file);
 }
 
+#ifdef CONFIG_IMA_IRREVIA_MANIFEST
+struct ima_manifest_hashes {
+	u8 file[SHA384_DIGEST_SIZE];
+	u8 decompressed[SHA384_DIGEST_SIZE];
+	bool file_valid;
+	bool decompressed_valid;
+};
+
+/* Cache content only. Every decision checks the current installed path. */
+static bool ima_manifest_trusted(struct file *file, const void *buf, loff_t size,
+				 enum kernel_read_file_id read_id, bool allow_module_file)
+{
+	struct inode *inode = file_inode(file);
+	const struct irrevia_manifest_entry *entry;
+	struct ima_manifest_hashes *hashes;
+	struct ima_iint_cache *iint;
+	bool file_valid, decompressed_valid;
+	bool module = read_id == READING_MODULE || read_id == READING_MODULE_DECOMPRESSED;
+	bool decompressed = read_id == READING_MODULE_DECOMPRESSED;
+
+	if (!S_ISREG(inode->i_mode))
+		return false;
+	if (!dm_verity_sb_is_authenticated(inode->i_sb) ||
+	    inode != d_inode(file->f_path.dentry))
+		return false;
+	if (!irrevia_exec_manifest_lookup(file, NULL))
+		return false;
+
+	inode_lock(inode);
+	iint = ima_inode_get(inode);
+	inode_unlock(inode);
+	if (!iint)
+		return false;
+
+	scoped_guard(mutex, &iint->mutex) {
+		hashes = iint->manifest_hashes;
+		if (!hashes) {
+			hashes = kzalloc_obj(*hashes, GFP_NOFS);
+			if (!hashes)
+				return false;
+			iint->manifest_hashes = hashes;
+		}
+
+		if (!hashes->file_valid) {
+			if (buf && !decompressed) {
+				sha384(buf, size, hashes->file);
+				hashes->file_valid = true;
+			} else {
+				hashes->file_valid =
+					!irrevia_exec_manifest_hash(file, hashes->file);
+			}
+		}
+		file_valid = hashes->file_valid;
+		if (decompressed && !hashes->decompressed_valid) {
+			sha384(buf, size, hashes->decompressed);
+			hashes->decompressed_valid = true;
+		}
+		decompressed_valid = decompressed && hashes->decompressed_valid;
+	}
+
+	if (file_valid) {
+		entry = irrevia_exec_manifest_lookup(file, hashes->file);
+		if (entry && (irrevia_exec_manifest_module(entry) == module ||
+			      allow_module_file))
+			return true;
+	}
+	if (decompressed_valid) {
+		entry = irrevia_exec_manifest_lookup(file, hashes->decompressed);
+		return irrevia_exec_manifest_module(entry);
+	}
+
+	return false;
+}
+#else
+static inline bool ima_manifest_trusted(struct file *file, const void *buf, loff_t size,
+					enum kernel_read_file_id read_id, bool allow_module_file)
+{
+	return false;
+}
+#endif
+
 static int process_measurement(struct file *file, const struct cred *cred,
 			       struct lsm_prop *prop, char *buf, loff_t size,
 			       int mask, enum ima_hooks func,
@@ -282,16 +366,32 @@ static int process_measurement(struct file *file, const struct cred *cred,
 	 */
 	action = ima_get_action(file_mnt_idmap(file), inode, cred, prop,
 				mask, func, &pcr, &template_desc, NULL,
-				&allowed_algos);
+				&allowed_algos, IMA_DO_MASK);
+	must_appraise = action & IMA_APPRAISE;
+	if (must_appraise && !(mask & (MAY_WRITE | MAY_APPEND)) &&
+	    !(file->f_mode & FMODE_WRITE) &&
+	    (func == FILE_CHECK || func == BPRM_CHECK || func == CREDS_CHECK ||
+	     func == MMAP_CHECK || func == MMAP_CHECK_REQPROT ||
+	     func == MODULE_CHECK) &&
+	    ima_manifest_trusted(file, buf, size, read_id,
+				 func == FILE_CHECK && mask == MAY_READ)) {
+		rc = mmap_violation_check(func, file, &pathbuf, &pathname, filename);
+		if (rc)
+			goto out;
+		must_appraise = 0;
+		/* Fetch the measurement flags without appraisal requirements. */
+		action = ima_get_action(file_mnt_idmap(file), inode, cred, prop,
+					mask, func, &pcr, &template_desc, NULL,
+					NULL, IMA_MEASURE | IMA_AUDIT);
+	}
+
 	violation_check = ((func == FILE_CHECK || func == MMAP_CHECK ||
 			    func == MMAP_CHECK_REQPROT) &&
 			   (ima_policy_flag & IMA_MEASURE) &&
 			   ((action & IMA_MEASURE) ||
 			    (file->f_mode & FMODE_WRITE)));
 	if (!action && !violation_check)
-		return 0;
-
-	must_appraise = action & IMA_APPRAISE;
+		goto out;
 
 	/*  Is the appraise rule hook specific?  */
 	if (action & IMA_FILE_APPRAISE)
@@ -317,6 +417,13 @@ static int process_measurement(struct file *file, const struct cred *cred,
 		goto out;
 
 	mutex_lock(&iint->mutex);
+
+	/* Stored bytes and the unpacked module have different digests. */
+	if (iint->decompressed_module != (read_id == READING_MODULE_DECOMPRESSED)) {
+		iint->decompressed_module = read_id == READING_MODULE_DECOMPRESSED;
+		iint->flags &= ~IMA_DONE_MASK;
+		iint->measured_pcrs = 0;
+	}
 
 	if (test_and_clear_bit(IMA_CHANGE_ATTR, &iint->atomic_flags))
 		/*
@@ -425,12 +532,6 @@ static int process_measurement(struct file *file, const struct cred *cred,
 	rc = ima_collect_measurement(iint, file, buf, size, hash_algo, modsig);
 	if (rc != 0 && rc != -EBADF && rc != -EINVAL)
 		goto out_locked;
-
-	/* Defer measuring/appraising kernel modules to READING_MODULE */
-	if (read_id == READING_MODULE_COMPRESSED) {
-		must_appraise = 0;
-		goto out_locked;
-	}
 
 	if (!pathbuf)	/* ima_rdwr_violation possibly pre-fetched */
 		pathname = ima_d_path(&file->f_path, &pathbuf, filename);
@@ -563,11 +664,11 @@ static int ima_file_mprotect(struct vm_area_struct *vma, unsigned long reqprot,
 	inode = file_inode(vma->vm_file);
 	action = ima_get_action(file_mnt_idmap(vma->vm_file), inode,
 				current_cred(), &prop, MAY_EXEC, MMAP_CHECK,
-				&pcr, &template, NULL, NULL);
+				&pcr, &template, NULL, NULL, IMA_DO_MASK);
 	action |= ima_get_action(file_mnt_idmap(vma->vm_file), inode,
 				 current_cred(), &prop, MAY_EXEC,
 				 MMAP_CHECK_REQPROT, &pcr, &template, NULL,
-				 NULL);
+				 NULL, IMA_DO_MASK);
 
 	/* Is the mmap'ed file in policy? */
 	if (!(action & (IMA_MEASURE | IMA_APPRAISE_SUBMASK)))
@@ -947,6 +1048,7 @@ const int read_idmap[READING_MAX_ID] = {
 	[READING_FIRMWARE] = FIRMWARE_CHECK,
 	[READING_MODULE] = MODULE_CHECK,
 	[READING_MODULE_COMPRESSED] = MODULE_CHECK,
+	[READING_MODULE_DECOMPRESSED] = MODULE_CHECK,
 	[READING_KEXEC_IMAGE] = KEXEC_KERNEL_CHECK,
 	[READING_KEXEC_INITRAMFS] = KEXEC_INITRAMFS_CHECK,
 	[READING_POLICY] = POLICY_CHECK
@@ -981,6 +1083,10 @@ static int ima_post_read_file(struct file *file, char *buf, loff_t size,
 		return 0;
 	}
 
+	/* The decompressed image has its own measurement and appraisal hook. */
+	if (read_id == READING_MODULE_COMPRESSED)
+		return 0;
+
 	func = read_idmap[read_id] ?: FILE_CHECK;
 	security_current_getlsmprop_subj(&prop);
 	return process_measurement(file, current_cred(), &prop, buf, size,
@@ -1002,10 +1108,12 @@ static int ima_module_admission(struct file *file)
 
 	if (!(READ_ONCE(ima_appraise) & IMA_APPRAISE_ENFORCE))
 		return -EACCES;
+	if (ima_manifest_trusted(file, NULL, 0, READING_UNKNOWN, false))
+		return 0;
 	security_current_getlsmprop_subj(&prop);
 	collected.flags = ima_get_action(file_mnt_idmap(file), inode, current_cred(),
 					 &prop, MAY_READ, func, NULL, NULL, NULL,
-					 &allowed_algos);
+					 &allowed_algos, IMA_DO_MASK);
 	if (!(collected.flags & IMA_APPRAISE))
 		return -EACCES;
 	if (collected.flags & IMA_FILE_APPRAISE)
@@ -1199,7 +1307,7 @@ int process_buffer_measurement(struct mnt_idmap *idmap,
 		security_current_getlsmprop_subj(&prop);
 		action = ima_get_action(idmap, inode, current_cred(),
 					&prop, 0, func, &pcr, &template,
-					func_data, NULL);
+					func_data, NULL, IMA_DO_MASK);
 		if (!(action & IMA_MEASURE) && !digest)
 			return -ENOENT;
 	}

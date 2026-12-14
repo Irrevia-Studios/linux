@@ -11,6 +11,7 @@ enum irrevia_exec_purpose {
 	IRREVIA_EXEC_INIT,
 	IRREVIA_EXEC_BROKER,
 	IRREVIA_EXEC_CODE,
+	IRREVIA_EXEC_MODULE,
 };
 
 /* Each field is a byte array or a single byte in the signed format. */
