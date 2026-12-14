@@ -106,6 +106,11 @@ defines the first regular account. An admitted app at a regular UID
 retains UID scope, as does an app invoking a system helper. Protected
 roles use ``AT_SECURE`` and the boot profile's ``no_new_privs`` setting.
 
+UID 0 in a child user namespace uses ordinary app exec policy. Manifest
+entries can still identify its apps. Host PID 1 and broker authority
+require the initial user namespace. A task with host credentials in a
+separate mount or PID namespace remains subject to host role admission.
+
 The kernel holds the approved main ELF file against writes while its
 protected credentials can be used. Separately opened ELF interpreters
 and executable dependencies require fs-verity and manifest admission.
