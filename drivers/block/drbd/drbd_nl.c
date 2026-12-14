@@ -358,9 +358,9 @@ void drbd_post_doit(const struct genl_split_ops *ops,
 	kfree(adm_ctx);
 }
 
-static void setup_khelper_env(struct drbd_connection *connection, char **envp)
+static void setup_khelper_env(struct drbd_connection *connection, char *family, char *address)
 {
-	char *afs;
+	const char *afs;
 
 	/* FIXME: A future version will not allow this case. */
 	if (connection->my_addr_len == 0 || connection->peer_addr_len == 0)
@@ -369,32 +369,31 @@ static void setup_khelper_env(struct drbd_connection *connection, char **envp)
 	switch (((struct sockaddr *)&connection->peer_addr)->sa_family) {
 	case AF_INET6:
 		afs = "ipv6";
-		snprintf(envp[4], 60, "DRBD_PEER_ADDRESS=%pI6",
+		snprintf(address, 60, "DRBD_PEER_ADDRESS=%pI6",
 			 &((struct sockaddr_in6 *)&connection->peer_addr)->sin6_addr);
 		break;
 	case AF_INET:
 		afs = "ipv4";
-		snprintf(envp[4], 60, "DRBD_PEER_ADDRESS=%pI4",
+		snprintf(address, 60, "DRBD_PEER_ADDRESS=%pI4",
 			 &((struct sockaddr_in *)&connection->peer_addr)->sin_addr);
 		break;
 	default:
 		afs = "ssocks";
-		snprintf(envp[4], 60, "DRBD_PEER_ADDRESS=%pI4",
+		snprintf(address, 60, "DRBD_PEER_ADDRESS=%pI4",
 			 &((struct sockaddr_in *)&connection->peer_addr)->sin_addr);
 	}
-	snprintf(envp[3], 20, "DRBD_PEER_AF=%s", afs);
+	snprintf(family, 20, "DRBD_PEER_AF=%s", afs);
 }
 
 int drbd_khelper(struct drbd_device *device, char *cmd)
 {
-	char *envp[] = { "HOME=/",
-			"TERM=linux",
-			"PATH=/sbin:/usr/sbin:/bin:/usr/bin",
-			 (char[20]) { }, /* address family */
-			 (char[60]) { }, /* address */
-			NULL };
+	char family[20] = {}, address[60] = {};
+	const char *const envp[] = {
+		"HOME=/", "TERM=linux", "PATH=/sbin:/usr/sbin:/bin:/usr/bin",
+		family, address, NULL,
+	};
 	char mb[14];
-	char *argv[] = {drbd_usermode_helper, cmd, mb, NULL };
+	const char *const argv[] = { drbd_usermode_helper, cmd, mb, NULL };
 	struct drbd_connection *connection = first_peer_device(device)->connection;
 	struct sib_info sib;
 	int ret;
@@ -403,7 +402,7 @@ int drbd_khelper(struct drbd_device *device, char *cmd)
 		set_bit(CALLBACK_PENDING, &connection->flags);
 
 	snprintf(mb, 14, "minor-%d", device_to_minor(device));
-	setup_khelper_env(connection, envp);
+	setup_khelper_env(connection, family, address);
 
 	/* The helper may take some time.
 	 * write out any unsynced meta data changes now */
@@ -439,17 +438,16 @@ int drbd_khelper(struct drbd_device *device, char *cmd)
 
 enum drbd_peer_state conn_khelper(struct drbd_connection *connection, char *cmd)
 {
-	char *envp[] = { "HOME=/",
-			"TERM=linux",
-			"PATH=/sbin:/usr/sbin:/bin:/usr/bin",
-			 (char[20]) { }, /* address family */
-			 (char[60]) { }, /* address */
-			NULL };
+	char family[20] = {}, address[60] = {};
+	const char *const envp[] = {
+		"HOME=/", "TERM=linux", "PATH=/sbin:/usr/sbin:/bin:/usr/bin",
+		family, address, NULL,
+	};
 	char *resource_name = connection->resource->name;
-	char *argv[] = {drbd_usermode_helper, cmd, resource_name, NULL };
+	const char *const argv[] = { drbd_usermode_helper, cmd, resource_name, NULL };
 	int ret;
 
-	setup_khelper_env(connection, envp);
+	setup_khelper_env(connection, family, address);
 	conn_md_sync(connection);
 
 	drbd_info(connection, "helper command: %s %s %s\n", drbd_usermode_helper, cmd, resource_name);

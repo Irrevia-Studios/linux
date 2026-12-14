@@ -112,13 +112,13 @@ static void uvesafb_cn_callback(struct cn_msg *msg, struct netlink_skb_parms *ns
 
 static int uvesafb_helper_start(void)
 {
-	char *envp[] = {
+	static const char *const envp[] = {
 		"HOME=/",
 		"PATH=/sbin:/bin",
 		NULL,
 	};
 
-	char *argv[] = {
+	static const char *const argv[] = {
 		v86d_path,
 		NULL,
 	};

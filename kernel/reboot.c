@@ -852,7 +852,7 @@ static const char reboot_cmd[] = "/sbin/reboot";
 static int run_cmd(const char *cmd)
 {
 	char **argv;
-	static char *envp[] = {
+	static const char *const envp[] = {
 		"HOME=/",
 		"PATH=/sbin:/bin:/usr/sbin:/usr/bin",
 		NULL
@@ -860,7 +860,7 @@ static int run_cmd(const char *cmd)
 	int ret;
 	argv = argv_split(GFP_KERNEL, cmd, NULL);
 	if (argv) {
-		ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_EXEC);
+		ret = call_usermodehelper(argv[0], (const char *const *)argv, envp, UMH_WAIT_EXEC);
 		argv_free(argv);
 	} else {
 		ret = -ENOMEM;

@@ -416,19 +416,19 @@ EXPORT_SYMBOL_GPL(ocfs2_cluster_disconnect);
  */
 static void ocfs2_leave_group(const char *group)
 {
+	static const char *const envp[] = {
+		"HOME=/",
+		"PATH=/sbin:/bin:/usr/sbin:/usr/bin",
+		NULL
+	};
 	int ret;
-	char *argv[5], *envp[3];
+	const char *argv[5];
 
 	argv[0] = ocfs2_hb_ctl_path;
 	argv[1] = "-K";
 	argv[2] = "-u";
-	argv[3] = (char *)group;
+	argv[3] = group;
 	argv[4] = NULL;
-
-	/* minimal command environment taken from cpu_run_sbin_hotplug */
-	envp[0] = "HOME=/";
-	envp[1] = "PATH=/sbin:/bin:/usr/sbin:/usr/bin";
-	envp[2] = NULL;
 
 	ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
 	if (ret < 0) {

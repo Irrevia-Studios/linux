@@ -73,8 +73,8 @@ static inline void wf_notify(int event, void *param)
 static int wf_critical_overtemp(void)
 {
 	static char const critical_overtemp_path[] = "/sbin/critical_overtemp";
-	char *argv[] = { (char *)critical_overtemp_path, NULL };
-	static char *envp[] = { "HOME=/",
+	static const char *const argv[] = { critical_overtemp_path, NULL };
+	static const char *const envp[] = { "HOME=/",
 				"TERM=linux",
 				"PATH=/sbin:/usr/sbin:/bin:/usr/bin",
 				NULL };

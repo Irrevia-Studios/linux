@@ -96,7 +96,8 @@ static void umh_keys_cleanup(struct subprocess_info *info)
 /*
  * Call a usermode helper with a specific session keyring.
  */
-static int call_usermodehelper_keys(const char *path, char **argv, char **envp,
+static int call_usermodehelper_keys(const char *path, const char *const *argv,
+					const char *const *envp,
 					struct key *session_keyring, int wait)
 {
 	struct subprocess_info *info;
@@ -118,11 +119,17 @@ static int call_usermodehelper_keys(const char *path, char **argv, char **envp,
 static int call_sbin_request_key(struct key *authkey, void *aux)
 {
 	static char const request_key[] = "/sbin/request-key";
+	static const char *const envp[] = {
+		"HOME=/",
+		"PATH=/sbin:/bin:/usr/sbin:/usr/bin",
+		NULL
+	};
 	struct request_key_auth *rka = get_request_key_auth(authkey);
 	const struct cred *cred = current_cred();
 	key_serial_t prkey, sskey;
 	struct key *key = rka->target_key, *keyring, *session, *user_session;
-	char *argv[9], *envp[3], uid_str[12], gid_str[12];
+	const char *argv[9];
+	char uid_str[12], gid_str[12];
 	char key_str[12], keyring_str[3][12];
 	char desc[20];
 	int ret, i;
@@ -174,16 +181,10 @@ static int call_sbin_request_key(struct key *authkey, void *aux)
 
 	sprintf(keyring_str[2], "%d", sskey);
 
-	/* set up a minimal environment */
-	i = 0;
-	envp[i++] = "HOME=/";
-	envp[i++] = "PATH=/sbin:/bin:/usr/sbin:/usr/bin";
-	envp[i] = NULL;
-
 	/* set up the argument list */
 	i = 0;
-	argv[i++] = (char *)request_key;
-	argv[i++] = (char *)rka->op;
+	argv[i++] = request_key;
+	argv[i++] = rka->op;
 	argv[i++] = key_str;
 	argv[i++] = uid_str;
 	argv[i++] = gid_str;

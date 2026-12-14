@@ -1740,8 +1740,8 @@ nfsd4_cltrack_grace_start(time64_t grace_start)
 static int
 nfsd4_umh_cltrack_upcall(char *cmd, char *arg, char *env0, char *env1)
 {
-	char *envp[3];
-	char *argv[4];
+	const char *envp[3];
+	const char *argv[4];
 	int ret;
 
 	if (unlikely(!cltrack_prog[0])) {
@@ -1758,7 +1758,7 @@ nfsd4_umh_cltrack_upcall(char *cmd, char *arg, char *env0, char *env1)
 	envp[1] = env1;
 	envp[2] = NULL;
 
-	argv[0] = (char *)cltrack_prog;
+	argv[0] = cltrack_prog;
 	argv[1] = cmd;
 	argv[2] = arg;
 	argv[3] = NULL;

@@ -794,10 +794,15 @@ void cgroup1_check_for_release(struct cgroup *cgrp)
  */
 void cgroup1_release_agent(struct work_struct *work)
 {
+	static const char *const envp[] = {
+		"HOME=/",
+		"PATH=/sbin:/bin:/usr/sbin:/usr/bin",
+		NULL
+	};
 	struct cgroup *cgrp =
 		container_of(work, struct cgroup, release_agent_work);
 	char *pathbuf, *agentbuf;
-	char *argv[3], *envp[3];
+	const char *argv[3];
 	int ret;
 
 	/* snoop agent path and exit early if empty */
@@ -823,11 +828,6 @@ void cgroup1_release_agent(struct work_struct *work)
 	argv[0] = agentbuf;
 	argv[1] = pathbuf;
 	argv[2] = NULL;
-
-	/* minimal command environment */
-	envp[0] = "HOME=/";
-	envp[1] = "PATH=/sbin:/bin:/usr/sbin:/usr/bin";
-	envp[2] = NULL;
 
 	call_usermodehelper(argv[0], argv, envp, UMH_WAIT_EXEC);
 out_free:

@@ -20,7 +20,9 @@ struct file;
 struct subprocess_info {
 	struct work_struct work;
 	struct completion *complete;
+#ifndef CONFIG_STATIC_USERMODEHELPER
 	const char *path;
+#endif
 #ifdef CONFIG_STATIC_USERMODEHELPER_RESTRICT_PATHS
 	char *requested_path;
 #endif
@@ -28,8 +30,8 @@ struct subprocess_info {
 	bool origin_is_initial;
 	bool kernel_fixed_path;
 #endif
-	char **argv;
-	char **envp;
+	const char *const *argv;
+	const char *const *envp;
 	int wait;
 	int retval;
 	int (*init)(struct subprocess_info *info, struct cred *new);
@@ -38,11 +40,12 @@ struct subprocess_info {
 } __randomize_layout;
 
 extern int
-call_usermodehelper(const char *path, char **argv, char **envp, int wait);
+call_usermodehelper(const char *path, const char *const *argv,
+		    const char *const *envp, int wait);
 
 extern struct subprocess_info *
-call_usermodehelper_setup(const char *path, char **argv, char **envp,
-			  gfp_t gfp_mask,
+call_usermodehelper_setup(const char *path, const char *const *argv,
+			  const char *const *envp, gfp_t gfp_mask,
 			  int (*init)(struct subprocess_info *info, struct cred *new),
 			  void (*cleanup)(struct subprocess_info *), void *data);
 

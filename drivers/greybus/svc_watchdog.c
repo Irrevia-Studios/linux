@@ -45,13 +45,13 @@ static int svc_watchdog_pm_notifier(struct notifier_block *notifier,
 static void greybus_reset(struct work_struct *work)
 {
 	static char const start_path[] = "/system/bin/start";
-	static char *envp[] = {
+	static const char *const envp[] = {
 		"HOME=/",
 		"PATH=/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin",
 		NULL,
 	};
-	static char *argv[] = {
-		(char *)start_path,
+	static const char *const argv[] = {
+		start_path,
 		"unipro_reset",
 		NULL,
 	};

@@ -127,12 +127,11 @@ void br_stp_disable_port(struct net_bridge_port *p)
 
 static int br_stp_call_user(struct net_bridge *br, char *arg)
 {
-	char *argv[] = { BR_STP_PROG, br->dev->name, arg, NULL };
-	char *envp[] = { NULL };
+	const char *const argv[] = { BR_STP_PROG, br->dev->name, arg, NULL };
 	int rc;
 
 	/* call userspace STP and report program errors */
-	rc = call_usermodehelper(BR_STP_PROG, argv, envp, UMH_WAIT_PROC);
+	rc = call_usermodehelper(BR_STP_PROG, argv, NULL, UMH_WAIT_PROC);
 	if (rc > 0) {
 		if (rc & 0xff)
 			br_debug(br, BR_STP_PROG " received signal %d\n",
