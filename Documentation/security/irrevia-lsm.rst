@@ -81,7 +81,10 @@ The output ends in the standard module signature trailer, with one
 PKCS#7 signer and its X.509 certificate. The kernel verifies the exact
 file bytes preceding the trailer and rejects malformed trailers or failed
 verification. An executable without a trailer uses its ordinary artifact
-identity. Use a signing algorithm with a supported file digest.
+identity. For an ML-DSA certificate, use
+``scripts/sign-file -c none publisher.key publisher.pem app signed-app``
+with OpenSSL 4.0 or newer. The same trailer supports ML-DSA-44,
+ML-DSA-65, and ML-DSA-87.
 The verified SHA-384 of the signer's encoded SubjectPublicKeyInfo
 appears in the optional ``principal_signer`` and ``image_signer``
 fields. The former follows app identity through helper exec, while the

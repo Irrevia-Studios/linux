@@ -15,6 +15,7 @@
 #include <linux/sched/signal.h>
 #include <crypto/hash.h>
 #include <crypto/hash_info.h>
+#include <crypto/mldsa.h>
 #include <crypto/public_key.h>
 #include "pkcs7_parser.h"
 
@@ -537,6 +538,35 @@ int pkcs7_verify(struct pkcs7_message *pkcs7,
 }
 EXPORT_SYMBOL_GPL(pkcs7_verify);
 
+static int pkcs7_verify_direct_file(const struct pkcs7_signed_info *sinfo,
+				    struct file *file, loff_t len)
+{
+	const struct public_key_signature *sig = sinfo->sig;
+	const struct public_key *key = sinfo->signer->pub;
+	enum mldsa_alg alg;
+
+	if (!IS_REACHABLE(CONFIG_CRYPTO_LIB_MLDSA))
+		return -ENOPKG;
+	if (strcmp(sig->pkey_algo, key->pkey_algo))
+		return -EKEYREJECTED;
+
+	switch (key->algo) {
+	case OID_id_ml_dsa_44:
+		alg = MLDSA44;
+		break;
+	case OID_id_ml_dsa_65:
+		alg = MLDSA65;
+		break;
+	case OID_id_ml_dsa_87:
+		alg = MLDSA87;
+		break;
+	default:
+		return -ENOPKG;
+	}
+	return mldsa_verify_file(alg, sig->s, sig->s_size, file, len,
+				 key->key, key->keylen);
+}
+
 /**
  * pkcs7_verify_file_signer - Prove the signer of a file with its trailer
  * @raw: PKCS#7 message from the trailer
@@ -576,10 +606,13 @@ int pkcs7_verify_file_signer(const void *raw, size_t raw_len, struct file *file,
 		ret = -ENOKEY;
 		goto out;
 	}
-	ret = pkcs7_digest(pkcs7, sinfo, file, len);
-	if (ret)
-		goto out;
-	ret = public_key_verify_signature(sinfo->signer->pub, sinfo->sig);
+	if (!sinfo->authattrs && sinfo->sig->algo_takes_data) {
+		ret = pkcs7_verify_direct_file(sinfo, file, len);
+	} else {
+		ret = pkcs7_digest(pkcs7, sinfo, file, len);
+		if (!ret)
+			ret = public_key_verify_signature(sinfo->signer->pub, sinfo->sig);
+	}
 	if (ret)
 		goto out;
 

@@ -9,6 +9,8 @@
 
 #include <linux/types.h>
 
+struct file;
+
 /* Identifier for an ML-DSA parameter set */
 enum mldsa_alg {
 	MLDSA44, /* ML-DSA-44 */
@@ -55,6 +57,11 @@ enum mldsa_alg {
 int __must_check mldsa_verify(enum mldsa_alg alg, const u8 *sig, size_t sig_len,
 			      const u8 *msg, size_t msg_len, const u8 *pk,
 			      size_t pk_len);
+
+int __must_check mldsa_verify_file(enum mldsa_alg alg,
+				   const u8 *sig, size_t sig_len,
+				   struct file *file, loff_t len,
+				   const u8 *pk, size_t pk_len);
 
 #if IS_ENABLED(CONFIG_CRYPTO_LIB_MLDSA_KUNIT_TEST)
 /* Internal function, exposed only for unit testing */
