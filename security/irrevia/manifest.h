@@ -34,5 +34,6 @@ extern const u8 irrevia_exec_manifest_signature_end[];
 int irrevia_manifest_init(void);
 const struct irrevia_manifest_entry *irrevia_manifest_find(const char *path,
 							  const u8 *digest);
+const char *irrevia_manifest_path(const struct irrevia_manifest_entry *entry);
 
 #endif

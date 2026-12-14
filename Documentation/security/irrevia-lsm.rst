@@ -47,6 +47,13 @@ system_scope=<0|1> pid1_qualified=<0|1>``.
 A purpose of zero denotes an image without a manifest match. Qualification
 for system authority requires the separate admission checks below.
 
+For an effective build-trusted principal, the optional ``id`` field is
+``ID:0`` for a qualified initial-user-namespace root role. For a nonzero
+effective host UID, it is ``ID:0:<uid>:<path>``, where the path is the
+unpadded base64url encoding of the principal's verified installed name.
+The scope UID and principal fields still identify the original authority
+after helper exec or a credential change.
+
 Build the manifest with ``scripts/irrevia/exec-manifest.py``. Each input
 line has a purpose, a 32-byte hexadecimal principal, an absolute installed
 path, and the source image path, separated by tabs. The output starts with
