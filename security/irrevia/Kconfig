@@ -104,6 +104,19 @@ config SECURITY_IRREVIA_APP_GRANTS
 	  service must implement the grant interface before enabling this
 	  option in a deployment.
 
+config SECURITY_IRREVIA_SCOPED_STORAGE
+	bool "Enforce Irrevia file grants on managed data filesystems"
+	depends on SECURITY_IRREVIA_APP_GRANTS
+	select EXPORTFS
+	select CRYPTO_SHA256
+	select SECURITY_PATH
+	help
+	  Allow the authenticated permissions service to manage file access on
+	  selected data filesystems. Use cached folder and file grants, keep
+	  filenames visible, and report limited-access ownership mismatches and
+	  missing verdicts to the service. Enroll a filesystem before giving
+	  untrusted apps access to it.
+
 config SECURITY_IRREVIA_TEP
 	bool "Irrevia Trusted Executable Paths"
 	depends on SECURITY && MMU

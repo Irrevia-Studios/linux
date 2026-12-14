@@ -228,8 +228,74 @@ identity for each submission, and rejects personality switches across
 app instances. Ordinary stacking and DAC checks still apply. Revocation
 controls subsequent checks. Previously mapped or queued buffers and streams
 delivered by other services need mediation at their own delivery boundaries.
-Consent, restartable waits and client
-authorization in those services require a cooperating permissions service.
+Consent, restartable waits and client authorization in those services
+require a cooperating permissions service.
+
+Scoped file access
+~~~~~~~~~~~~~~~~~~
+
+``CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE`` enables scoped file grants on
+filesystems enrolled by the authenticated broker. Pass a filesystem-root
+descriptor to ``IRREVIA_BROKER_MANAGE_STORAGE`` before exposing that
+filesystem to apps. The enrollment applies to the superblock, including
+its paths through bind mounts. Verified system files and public read-only
+packages can stay outside the managed data filesystems. The file hooks
+skip this policy on ordinary unmarked filesystems. A signed or read-only
+filesystem holding private data can be enrolled.
+
+The daemon can bind a stable app ID, account UID and logical sandbox scope
+to a live kernel instance with ``IRREVIA_BROKER_BIND_FILE_OWNER`` before
+issuing that instance's first file grant. The daemon authenticates the
+launch and reuses the saved binding for an approved sandbox on the next
+boot. The label contains the stable binding. The numerical user namespace
+ID is available for live identification and is never written to the
+label. Cached grants remain tied to the live credentials and user
+namespace of the current app instance. A namespaced binding requires a
+nonzero sandbox scope. An initial-namespace instance without a broker
+binding uses its build-manifest principal or measured artifact identity
+and its recorded host UID. Other instances can receive explicit file
+grants without a trusted ownership match.
+
+A standalone ELF uses the same kernel identity and broker interface. A
+filesystem-backed program can run directly from a user directory when its
+launcher has the necessary file access and the active execution policies
+permit it. During ``execve()``, checks for reads of the pinned executable
+use the credentials that opened it, including after the new app credentials
+are installed for ELF loading.
+
+Use ``IRREVIA_BROKER_SET_FILE_GRANT`` with the resolved file or directory
+descriptor, the app's pidfd, and the instance and generation fields from
+the identity API or a matching event. A grant can approve read, write and
+create operations independently. Full access admits the requested operation.
+Limited directory access admits creation and access to files with matching
+ownership. A cached deny covers its subtree, including cached allows for
+individual descendants. Removing a rule with ``IRREVIA_FILE_GRANT_REVOKE``
+and a zero expiration causes future checks to look up the current policy.
+The kernel always checks the applicable grant before consulting ownership.
+For example, denying Downloads blocks future reads of a file the app
+created there, even from an existing open descriptor. Directory names and
+entries remain visible.
+
+On supported filesystems the kernel records creation provenance in
+``security.permissionsmanager``. The tag is authenticated against the
+filesystem and its stable inode handle. The enrollment can supply an
+``IRREVIA_STORAGE_PERSISTENT_OWNER`` key to verify labels from earlier
+boots. Keep that key in the daemon's protected storage. Without a supplied
+key the kernel uses a fresh enrollment key. Filesystems without security
+xattrs can be enrolled and use explicit decisions for files with unknown
+ownership. The kernel can also retain observed creation provenance for
+the lifetime of the inode. Ordinary xattr operations cannot replace the
+ownership label.
+
+The daemon can poll its broker descriptor and dequeue misses with
+``IRREVIA_BROKER_NEXT_FILE_EVENT``. Each delivered event contains the exact
+resolved object as an ``O_PATH`` descriptor, a pidfd and the grant snapshot.
+The queue is bounded and reports misses at a limited rate per app instance.
+A valid cached verdict and a limited-access ownership match take the local
+path. A denied syscall can be retried after the daemon installs a verdict.
+No VFS hook waits for the daemon to answer. Added mapping rights and new
+maps are checked, while memory already mapped at the time of revocation
+remains accessible through that mapping.
 
 Module-equivalent admission
 ---------------------------

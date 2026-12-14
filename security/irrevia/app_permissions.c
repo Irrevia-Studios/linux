@@ -27,15 +27,16 @@
 
 #include "manifest.h"
 #include "permissions_grants.h"
+#include "permissions_storage.h"
 #include "roles.h"
 
 struct irrevia_image {
 	const struct irrevia_manifest_entry *entry;
 	u8 digest[SHA384_DIGEST_SIZE];
 	u8 signer_spki[SHA384_DIGEST_SIZE];
-	bool signer_verified;
 	u8 signature_tag[SHA384_DIGEST_SIZE];
 	bool signer_tagged;
+	bool signer_verified;
 };
 
 struct irrevia_exec_chain {
@@ -73,6 +74,11 @@ static struct lsm_blob_sizes irrevia_blobs __ro_after_init = {
 	.lbs_cred = sizeof(struct irrevia_cred),
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 	.lbs_file = sizeof(u8),
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+	.lbs_superblock = sizeof(struct irrevia_storage_super),
+	.lbs_inode = sizeof(struct irrevia_storage_inode),
+	.lbs_xattr_count = 1,
 #endif
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 	.lbs_task = sizeof(bool),
@@ -208,25 +214,25 @@ static int irrevia_measure_signer(struct file *file, struct irrevia_image *image
 {
 	void *signature __free(kvfree) = NULL;
 	char marker[sizeof(MODULE_SIGNATURE_MARKER) - 1];
+	char elf_magic[SELFMAG];
 	struct module_signature info;
 	loff_t end = i_size_read(file_inode(file)), signed_len;
 	const void *spki;
 	size_t spki_size;
 	u32 sig_len;
 	int ret;
-	char elf_magic[SELFMAG];
 
 	if (end < sizeof(marker))
 		return 0;
+	ret = irrevia_read_exact(file, 0, elf_magic, sizeof(elf_magic));
+	if (ret || memcmp(elf_magic, ELFMAG, SELFMAG))
+		return ret;
 	end -= sizeof(marker);
 	ret = irrevia_read_exact(file, end, marker, sizeof(marker));
 	if (ret)
 		return ret;
 	if (memcmp(marker, MODULE_SIGNATURE_MARKER, sizeof(marker)))
 		return 0;
-	ret = irrevia_read_exact(file, 0, elf_magic, sizeof(elf_magic));
-	if (ret || memcmp(elf_magic, ELFMAG, SELFMAG))
-		return ret;
 
 	if (end <= sizeof(info))
 		return -EBADMSG;
@@ -389,6 +395,52 @@ struct irrevia_grants *irrevia_cred_grants(const struct cred *cred)
 	return irrevia_grants_match(grants, cred) ? grants : NULL;
 }
 
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+struct irrevia_storage_super *irrevia_storage_super(const struct super_block *sb)
+{
+	return sb->s_security + irrevia_blobs.lbs_superblock;
+}
+
+struct irrevia_storage_inode *irrevia_storage_inode(const struct inode *inode)
+{
+	return inode->i_security + irrevia_blobs.lbs_inode;
+}
+
+bool irrevia_storage_owner(const struct cred *cred, struct irrevia_storage_owner *owner)
+{
+	const struct irrevia_cred *blob = irrevia_cred(cred);
+	const struct irrevia_manifest_entry *entry = blob->principal.entry;
+	struct irrevia_grants *grants = irrevia_cred_grants(cred);
+
+	if (!grants || !uid_eq(blob->uid, cred->euid))
+		return false;
+	if (irrevia_storage_get_bound_owner(grants, owner))
+		return true;
+	if (cred->user_ns != &init_user_ns || blob->scope != &init_user_ns)
+		return false;
+
+	memset(owner, 0, sizeof(*owner));
+	owner->uid = cpu_to_le32(__kuid_val(blob->uid));
+	if (entry) {
+		owner->kind = IRREVIA_STORAGE_OWNER_MANIFEST;
+		memcpy(owner->principal, entry->principal, SHA256_DIGEST_SIZE);
+	} else {
+		owner->kind = IRREVIA_STORAGE_OWNER_ARTIFACT;
+		memcpy(owner->principal, blob->principal.digest, SHA384_DIGEST_SIZE);
+	}
+	return true;
+}
+
+static unsigned int irrevia_storage_mmap_access(unsigned long prot, bool shared)
+{
+	unsigned int access = prot & (PROT_READ | PROT_WRITE | PROT_EXEC) ? IRREVIA_FILE_READ : 0;
+
+	if (shared && (prot & PROT_WRITE))
+		access |= IRREVIA_FILE_WRITE;
+	return access;
+}
+#endif
+
 static int irrevia_check_grant(unsigned int permission)
 {
 	const struct cred *cred = current_cred();
@@ -446,11 +498,38 @@ static int irrevia_file_capture_export(struct file *source, struct file *buffer)
 
 static int irrevia_file_permission(struct file *file, int mask)
 {
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+	unsigned int access = mask & (MAY_READ | MAY_EXEC) ? IRREVIA_FILE_READ : 0;
+	int ret;
+
+	if (mask & (MAY_WRITE | MAY_APPEND))
+		access |= IRREVIA_FILE_WRITE;
+	ret = irrevia_storage_file_access(file, access);
+	if (ret)
+		return ret;
+#endif
 	return irrevia_file_capture_use(file);
 }
 
 static int irrevia_file_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+	int ret = irrevia_storage_ioctl(file);
+
+	if (ret)
+		return ret;
+#endif
+	return irrevia_file_capture_use(file);
+}
+
+static int irrevia_file_receive(struct file *file)
+{
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+	int ret = irrevia_storage_receive(file);
+
+	if (ret)
+		return ret;
+#endif
 	return irrevia_file_capture_use(file);
 }
 
@@ -483,7 +562,7 @@ static int irrevia_uring_override_creds(const struct cred *new)
 
 static int irrevia_uring_cmd(struct io_uring_cmd *cmd)
 {
-	return irrevia_file_capture_use(cmd->file);
+	return irrevia_file_ioctl(cmd->file, 0, 0);
 }
 #endif
 
@@ -646,6 +725,12 @@ static int irrevia_code_mmap(struct file *file, unsigned long reqprot,
 
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 	if (file) {
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+		ret = irrevia_storage_file_access(file, irrevia_storage_mmap_access(prot,
+								 flags & MAP_SHARED));
+		if (ret)
+			return ret;
+#endif
 		ret = irrevia_file_capture_use(file);
 		if (ret)
 			return ret;
@@ -692,6 +777,12 @@ static int irrevia_code_mprotect(struct vm_area_struct *vma, unsigned long reqpr
 
 		if (ret)
 			return ret;
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+		ret = irrevia_storage_file_access(vma->vm_file,
+			irrevia_storage_mmap_access(prot, vma->vm_flags & VM_SHARED));
+		if (ret)
+			return ret;
+#endif
 	}
 #endif
 
@@ -814,6 +905,16 @@ int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity)
 	if (blob->image.signer_verified)
 		len += scnprintf(value + len, capacity - len, " image_signer=sha384:%*phN",
 				 SHA384_DIGEST_SIZE, blob->image.signer_spki);
+	if (blob->principal.signer_tagged)
+		len += scnprintf(value + len, capacity - len,
+				 " principal_publisher=sha384:%*phN principal_trailer=sha384:%*phN",
+				 SHA384_DIGEST_SIZE, blob->principal.signer_spki,
+				 SHA384_DIGEST_SIZE, blob->principal.signature_tag);
+	if (blob->image.signer_tagged)
+		len += scnprintf(value + len, capacity - len,
+				 " image_publisher=sha384:%*phN image_trailer=sha384:%*phN",
+				 SHA384_DIGEST_SIZE, blob->image.signer_spki,
+				 SHA384_DIGEST_SIZE, blob->image.signature_tag);
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 	len += irrevia_grant_identity(cred, value + len, capacity - len);
 #endif
@@ -868,13 +969,38 @@ static struct security_hook_list irrevia_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(file_permission, irrevia_file_permission),
 	LSM_HOOK_INIT(file_ioctl, irrevia_file_ioctl),
 	LSM_HOOK_INIT(file_ioctl_compat, irrevia_file_ioctl),
-	LSM_HOOK_INIT(file_receive, irrevia_file_capture_use),
+	LSM_HOOK_INIT(file_receive, irrevia_file_receive),
 	LSM_HOOK_INIT(userns_create, irrevia_userns_create),
 #ifdef CONFIG_IO_URING
 	LSM_HOOK_INIT(uring_sqpoll, irrevia_uring_sqpoll),
 	LSM_HOOK_INIT(uring_override_creds, irrevia_uring_override_creds),
 	LSM_HOOK_INIT(uring_cmd, irrevia_uring_cmd),
 #endif
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+	LSM_HOOK_INIT(sb_free_security, irrevia_storage_free_super),
+	LSM_HOOK_INIT(inode_alloc_security, irrevia_storage_alloc_inode),
+	LSM_HOOK_INIT(inode_init_security, irrevia_storage_init_inode),
+	LSM_HOOK_INIT(inode_create, irrevia_storage_create),
+	LSM_HOOK_INIT(inode_mkdir, irrevia_storage_create),
+	LSM_HOOK_INIT(inode_mknod, irrevia_storage_inode_mknod),
+	LSM_HOOK_INIT(inode_symlink, irrevia_storage_symlink),
+	LSM_HOOK_INIT(inode_link, irrevia_storage_link),
+	LSM_HOOK_INIT(inode_rename, irrevia_storage_rename),
+	LSM_HOOK_INIT(inode_unlink, irrevia_storage_unlink),
+	LSM_HOOK_INIT(inode_rmdir, irrevia_storage_unlink),
+	LSM_HOOK_INIT(inode_setattr, irrevia_storage_setattr),
+	LSM_HOOK_INIT(inode_setxattr, irrevia_storage_setxattr),
+	LSM_HOOK_INIT(inode_removexattr, irrevia_storage_removexattr),
+	LSM_HOOK_INIT(inode_getxattr, irrevia_storage_getxattr),
+	LSM_HOOK_INIT(inode_set_acl, irrevia_storage_set_acl),
+	LSM_HOOK_INIT(inode_remove_acl, irrevia_storage_remove_acl),
+	LSM_HOOK_INIT(inode_readlink, irrevia_storage_readlink),
+	LSM_HOOK_INIT(path_mknod, irrevia_storage_mknod),
+	LSM_HOOK_INIT(path_mkdir, irrevia_storage_mkdir),
+	LSM_HOOK_INIT(path_truncate, irrevia_storage_truncate),
+	LSM_HOOK_INIT(file_truncate, irrevia_storage_ftruncate),
+	LSM_HOOK_INIT(file_open, irrevia_storage_open),
 #endif
 #ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES
 	LSM_HOOK_INIT(task_fix_setuid, irrevia_task_fix_setuid),
@@ -908,16 +1034,6 @@ static int __init irrevia_init_manifest(void)
 	return 0;
 }
 late_initcall_sync(irrevia_init_manifest);
-	if (blob->principal.signer_tagged)
-		len += scnprintf(value + len, capacity - len,
-				 " principal_publisher=sha384:%*phN principal_trailer=sha384:%*phN",
-				 SHA384_DIGEST_SIZE, blob->principal.signer_spki,
-				 SHA384_DIGEST_SIZE, blob->principal.signature_tag);
-	if (blob->image.signer_tagged)
-		len += scnprintf(value + len, capacity - len,
-				 " image_publisher=sha384:%*phN image_trailer=sha384:%*phN",
-				 SHA384_DIGEST_SIZE, blob->image.signer_spki,
-				 SHA384_DIGEST_SIZE, blob->image.signature_tag);
 
 DEFINE_LSM(irrevia_app_permissions) = {
 	.id = &irrevia_lsmid,
