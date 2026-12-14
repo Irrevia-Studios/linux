@@ -81,6 +81,18 @@ config SECURITY_IRREVIA_HOST_INTEGRITY
 	  LSM order. Qualified global PID 1 can stop or terminate its
 	  protected children under the ordinary signal permissions.
 
+config SECURITY_IRREVIA_PERMISSIONS_BROKER
+	bool "Authenticate the Irrevia permissions service"
+	depends on SECURITY_IRREVIA_HOST_INTEGRITY
+	depends on DM_VERITY=y && DM_VERITY_VERIFY_ROOTHASH_SIG
+	select MOUNT_ORIGIN
+	help
+	  Qualify /permissionsd from the signed, locked host root filesystem
+	  when launched directly by authenticated PID 1. Require the service
+	  to signal readiness before starting ordinary workloads. Provide a
+	  securityfs interface for querying the kernel identity of a process
+	  identified by a pidfd.
+
 config SECURITY_IRREVIA_TEP
 	bool "Irrevia Trusted Executable Paths"
 	depends on SECURITY && MMU

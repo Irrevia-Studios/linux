@@ -11,6 +11,7 @@
 #include <linux/fsverity.h>
 #include <linux/init.h>
 #include <linux/lsm_hooks.h>
+#include <linux/mm.h>
 #include <linux/mman.h>
 #include <linux/module_signature.h>
 #include <linux/namei.h>
@@ -35,6 +36,9 @@ struct irrevia_exec_chain {
 	unsigned int count;
 	int admission;
 	struct file *protected_file;
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	struct pid *broker_tgid;
+#endif
 	bool mutable_interpreter;
 	struct irrevia_image images[MAX_BINFMT_INTERPRETER_DEPTH + 1];
 };
@@ -50,10 +54,16 @@ struct irrevia_cred {
 	int module_admission;
 	bool inherited;
 	bool principal_build_trusted;
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	bool exec_locked_root;
+#endif
 };
 
 static struct lsm_blob_sizes irrevia_blobs __ro_after_init = {
 	.lbs_cred = sizeof(struct irrevia_cred),
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	.lbs_task = sizeof(bool),
+#endif
 };
 
 static const struct lsm_id irrevia_lsmid = {
@@ -101,6 +111,9 @@ static void irrevia_drop_chain(struct irrevia_cred *blob)
 	struct irrevia_exec_chain *chain = blob->chain;
 
 	if (chain && refcount_dec_and_test(&chain->refs)) {
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+		put_pid(chain->broker_tgid);
+#endif
 		if (chain->protected_file) {
 			allow_write_access(chain->protected_file);
 			fput(chain->protected_file);
@@ -263,6 +276,10 @@ static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
 	struct irrevia_cred *blob = irrevia_cred(bprm->cred);
 	int ret;
 
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	if (bprm->is_check && !irrevia_broker_ready())
+		return -EACCES;
+#endif
 	if (bprm->is_check)
 		return irrevia_measure_image(bprm->file, &blob->origin);
 	irrevia_drop_chain(blob);
@@ -270,6 +287,9 @@ static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
 	if (ret)
 		return ret;
 	blob->exec_origin = get_file(bprm->file);
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	blob->exec_locked_root = irrevia_exec_on_locked_root(bprm->file);
+#endif
 	return irrevia_measure_image(bprm->file, &blob->origin);
 }
 
@@ -336,6 +356,48 @@ bool irrevia_cred_has_host_role(const struct cred *cred)
 }
 #endif
 
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+static bool *irrevia_broker_launch(const struct task_struct *task)
+{
+	return task->security + irrevia_blobs.lbs_task;
+}
+
+static int irrevia_broker_task_alloc(struct task_struct *task, u64 clone_flags)
+{
+	if (!(clone_flags & (CLONE_PARENT | CLONE_THREAD)) &&
+	    task_tgid_nr(current) == 1 && irrevia_cred_has_host_role(current_real_cred()))
+		*irrevia_broker_launch(task) = true;
+	return 0;
+}
+
+bool irrevia_broker_cred_matches(const struct cred *cred, struct pid *pid,
+				 const struct cred *owner)
+{
+	const struct irrevia_exec_chain *chain;
+
+	if (!irrevia_cred_has_host_role(cred) || !uid_eq(cred->euid, GLOBAL_ROOT_UID))
+		return false;
+
+	chain = irrevia_cred(cred)->chain;
+	return chain->broker_tgid == pid && (!owner || chain == irrevia_cred(owner)->chain);
+}
+
+static bool irrevia_qualify_broker(const struct linux_binprm *bprm,
+				  const struct irrevia_cred *blob)
+{
+	const struct cred *old = current_cred();
+	const struct irrevia_manifest_entry *parent_image = irrevia_cred(old)->image.entry;
+
+	return *irrevia_broker_launch(current) && irrevia_cred_has_host_role(old) &&
+	       parent_image && parent_image->purpose == IRREVIA_EXEC_INIT &&
+	       uid_eq(bprm->cred->euid, GLOBAL_ROOT_UID) &&
+	       uid_eq(bprm->cred->fsuid, GLOBAL_ROOT_UID) &&
+	       task_no_new_privs(current) && blob->exec_locked_root &&
+	       !strcmp(irrevia_manifest_path(blob->origin.entry), "/permissionsd") &&
+	       irrevia_exec_on_locked_root(bprm->file);
+}
+#endif
+
 #ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES
 static bool irrevia_needs_system_scope(const struct cred *cred)
 {
@@ -351,7 +413,9 @@ static int irrevia_qualify_system_role(struct linux_binprm *bprm,
 	const struct irrevia_manifest_entry *entry = blob->origin.entry;
 	struct irrevia_exec_chain *chain = blob->chain;
 	bool pid1 = task_tgid_nr(current) == 1;
-	bool required = pid1 || irrevia_needs_system_scope(bprm->cred);
+	bool broker = IS_ENABLED(CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER) &&
+		      entry && entry->purpose == IRREVIA_EXEC_BROKER;
+	bool required = pid1 || broker || irrevia_needs_system_scope(bprm->cred);
 	int ret;
 
 	if (!blob->principal_build_trusted || blob->inherited ||
@@ -360,9 +424,13 @@ static int irrevia_qualify_system_role(struct linux_binprm *bprm,
 	    blob->exec_origin != bprm->file || memcmp(bprm->buf, ELFMAG, SELFMAG) ||
 	    (chain && chain->mutable_interpreter))
 		return required ? -EACCES : 0;
-	if (pid1 ? entry->purpose != IRREVIA_EXEC_INIT :
-	    (entry->purpose != IRREVIA_EXEC_SYSTEM &&
-	     entry->purpose != IRREVIA_EXEC_HELPER))
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	if (broker && !irrevia_qualify_broker(bprm, blob))
+		return -EACCES;
+#endif
+	if (!broker && (pid1 ? entry->purpose != IRREVIA_EXEC_INIT :
+			(entry->purpose != IRREVIA_EXEC_SYSTEM &&
+			 entry->purpose != IRREVIA_EXEC_HELPER)))
 		return required ? -EACCES : 0;
 
 	ret = irrevia_host_integrity_check_exec(bprm);
@@ -379,6 +447,13 @@ static int irrevia_qualify_system_role(struct linux_binprm *bprm,
 	chain->protected_file = blob->exec_origin;
 	blob->exec_origin = NULL;
 	bprm->force_secureexec = true;
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	if (broker) {
+		chain->broker_tgid = get_pid(task_tgid(current));
+		mm_flags_set(MMF_HAS_MDWE, bprm->mm);
+		mm_flags_clear(MMF_HAS_MDWE_NO_INHERIT, bprm->mm);
+	}
+#endif
 	return 0;
 }
 
@@ -491,6 +566,10 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	if (ret)
 		return ret;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	if (!irrevia_system_scope(blob) && !irrevia_broker_ready())
+		return -EACCES;
+#endif
 	irrevia_drop_exec_origin(blob);
 	return 0;
 }
@@ -579,6 +658,9 @@ static struct security_hook_list irrevia_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(bprm_check_interp, irrevia_record_interpreter),
 	LSM_HOOK_INIT(bprm_creds_from_file, irrevia_bprm_creds_from_file),
 	LSM_HOOK_INIT(getselfattr, irrevia_getselfattr),
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	LSM_HOOK_INIT(task_alloc, irrevia_broker_task_alloc),
+#endif
 #ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES
 	LSM_HOOK_INIT(task_fix_setuid, irrevia_task_fix_setuid),
 	LSM_HOOK_INIT(capset, irrevia_capset),
