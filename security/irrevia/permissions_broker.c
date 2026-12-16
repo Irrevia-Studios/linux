@@ -263,14 +263,17 @@ static long irrevia_broker_manage_storage(struct irrevia_broker_session *session
 	struct irrevia_broker_storage request;
 	int ret;
 
-	if (copy_from_user(&request, argument, sizeof(request)))
-		return -EFAULT;
+	if (copy_from_user(&request, argument, sizeof(request))) {
+		ret = -EFAULT;
+		goto erase_key;
+	}
 	scoped_guard(mutex, &broker_lock) {
 		if (irrevia_broker_locked_session() != session)
 			ret = -ESTALE;
 		else
 			ret = irrevia_storage_manage(&request);
 	}
+erase_key:
 	memzero_explicit(request.owner_key, sizeof(request.owner_key));
 	return ret;
 }
