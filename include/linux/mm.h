@@ -549,6 +549,12 @@ enum {
 #define VMA_STACK_INCOMPLETE_SETUP append_vma_flags(		\
 	VMA_STACK_EARLY, VMA_RAND_READ_BIT, VMA_SEQ_READ_BIT)
 
+#ifdef CONFIG_MMU
+#define VMA_MMAP_DEFAULT_FLAGS mk_vma_flags(VMA_MAYEXEC_BIT)
+#else
+#define VMA_MMAP_DEFAULT_FLAGS EMPTY_VMA_FLAGS
+#endif
+
 #define TASK_EXEC_BIT ((current->personality & READ_IMPLIES_EXEC) ? \
 		       VMA_EXEC_BIT : VMA_READ_BIT)
 
@@ -2393,7 +2399,7 @@ static inline bool vma_flags_is_cow_mapping(const vma_flags_t *flags)
 static inline bool execmod_protected_mapping(const struct file *file,
 					     const vma_flags_t *flags)
 {
-	return IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD) && file &&
+	return IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP) && file &&
 		vma_flags_test(flags, VMA_EXEC_BIT) &&
 		vma_flags_is_cow_mapping(flags);
 }
@@ -4364,6 +4370,10 @@ int vm_munmap(unsigned long start, size_t len);
 unsigned long __must_check vm_mmap(struct file *file, unsigned long addr,
 		unsigned long len, unsigned long prot,
 		unsigned long flag, unsigned long offset);
+#ifdef CONFIG_MMU
+unsigned long __must_check vm_mmap_elf_bss(unsigned long addr,
+		unsigned long len, unsigned long prot);
+#endif
 unsigned long __must_check vm_mmap_shadow_stack(unsigned long addr,
 		unsigned long len, unsigned long flags);
 

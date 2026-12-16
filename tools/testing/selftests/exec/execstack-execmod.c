@@ -8,6 +8,8 @@
 
 #include "../kselftest_harness.h"
 
+static unsigned char elf_bss[3 * 65536];
+
 TEST(execstack_elf)
 {
 	char *const argv[] = { "./execstack-elf", NULL };
@@ -92,6 +94,23 @@ TEST(anonymous_execmem)
 	EXPECT_EQ(mprotect(area, len, PROT_READ | PROT_EXEC), 0);
 	EXPECT_EQ(*(char *)area, 'x');
 	EXPECT_EQ(munmap(area, len), 0);
+}
+
+TEST(anonymous_elf_data)
+{
+	const size_t len = getpagesize();
+	uintptr_t start = (uintptr_t)elf_bss;
+	unsigned char *page;
+
+	if (len > sizeof(elf_bss) / 3)
+		SKIP(return, "page size exceeds the ELF BSS fixture");
+	/* Select a whole zero-fill page beyond the segment's file-backed tail. */
+	page = (void *)(((start + len - 1) & ~(len - 1)) + len);
+	ASSERT_EQ(*page, 0);
+	*page = 'x';
+	ASSERT_EQ(mprotect(page, len, PROT_READ | PROT_EXEC), -1);
+	EXPECT_EQ(errno, EACCES);
+	EXPECT_EQ(*page, 'x');
 }
 
 TEST_HARNESS_MAIN

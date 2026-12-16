@@ -3100,6 +3100,8 @@ int do_brk_flags(struct vma_iterator *vmi, struct vm_area_struct *vma,
 	vma_flags_set_mask(&vma_flags, VMA_DATA_DEFAULT_FLAGS);
 	vma_flags_set(&vma_flags, VMA_ACCOUNT_BIT);
 	vma_flags_set_mask(&vma_flags, mm->def_vma_flags);
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP))
+		vma_flags_clear(&vma_flags, VMA_EXEC_BIT, VMA_MAYEXEC_BIT);
 
 	vma_flags = ksm_vma_flags(mm, NULL, vma_flags);
 	if (!may_expand_vm(mm, &vma_flags, len >> PAGE_SHIFT))
