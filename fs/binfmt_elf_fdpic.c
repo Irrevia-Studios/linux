@@ -157,7 +157,7 @@ static int elf_fdpic_fetch_phdrs(struct elf_fdpic_params *params,
 	if (unlikely(retval != size))
 		return retval < 0 ? retval : -ENOEXEC;
 
-	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD)) {
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP)) {
 		phdr = params->phdrs;
 		for (loop = 0; loop < params->hdr.e_phnum; loop++, phdr++) {
 			if (elf_disallowed_executable_segment(phdr->p_type, phdr->p_flags))
@@ -1132,17 +1132,15 @@ static int elf_fdpic_map_file_by_direct_mmap(struct elf_fdpic_params *params,
 			unsigned long xaddr = maddr + phdr->p_filesz + excess1;
 			unsigned long xmaddr;
 
-			flags |= MAP_FIXED | MAP_ANONYMOUS;
-			xmaddr = vm_mmap(NULL, xaddr, excess - excess1,
-					 prot, flags, 0);
+			xmaddr = vm_mmap_elf_bss(xaddr, excess - excess1, prot);
 
 			kdebug("mmap[%d] <anon>"
 			       " ad=%lx sz=%lx pr=%x fl=%x of=0 --> %08lx",
-			       loop, xaddr, excess - excess1, prot, flags,
-			       xmaddr);
+			       loop, xaddr, excess - excess1, prot,
+			       MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, xmaddr);
 
 			if (xmaddr != xaddr)
-				return -ENOMEM;
+				return IS_ERR_VALUE(xmaddr) ? (int)xmaddr : -ENOMEM;
 		}
 
 		if (prot & PROT_WRITE && excess1 > 0) {

@@ -22,7 +22,7 @@ TEST_GEN_PROGS += null-argv
 TEST_GEN_PROGS += check-exec
 TEST_GEN_PROGS += personality
 
-# Run manually on kernels with CONFIG_DENY_EXECSTACK_EXECMOD=y.
+# Run manually on kernels with CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP=y.
 TEST_GEN_PROGS_EXTENDED += execstack-execmod execstack-elf
 
 # binfmt_misc must not be reachable as an exec source or as a stacking layer,

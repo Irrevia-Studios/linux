@@ -882,7 +882,7 @@ static inline bool mmap_exec_denied(const struct file *file,
 				    const vma_flags_t *requested,
 				    vma_flags_t *effective)
 {
-#ifdef CONFIG_DENY_EXECSTACK_EXECMOD
+#ifdef CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP
 	/* Preserve the original maximum execute permission. */
 	if (!vma_flags_test(requested, VMA_MAYEXEC_BIT))
 		vma_flags_clear(effective, VMA_MAYEXEC_BIT);

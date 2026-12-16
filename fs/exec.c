@@ -677,7 +677,7 @@ int setup_arg_pages(struct linux_binprm *bprm,
 		vm_flags &= ~VM_EXEC;
 	vm_flags |= mm->def_flags;
 	vm_flags |= VM_STACK_INCOMPLETE_SETUP;
-	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD))
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP))
 		vm_flags &= ~(VM_EXEC | VM_MAYEXEC);
 
 	vma_iter_init(&vmi, mm, vma->vm_start);

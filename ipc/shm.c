@@ -1644,7 +1644,7 @@ long do_shmat(int shmid, char __user *shmaddr, int shmflg,
 			goto invalid;
 	}
 
-	addr = do_mmap(file, addr, size, prot, flags, EMPTY_VMA_FLAGS, 0,
+	addr = do_mmap(file, addr, size, prot, flags, VMA_MMAP_DEFAULT_FLAGS, 0,
 		       &populate, NULL);
 	*raddr = addr;
 	err = 0;

@@ -870,7 +870,7 @@ fail:
 static bool mprotect_exec_denied(const struct vm_area_struct *vma,
 				 const vma_flags_t *flags)
 {
-	if (!IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD) ||
+	if (!IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP) ||
 	    !vma_flags_test(flags, VMA_EXEC_BIT))
 		return false;
 

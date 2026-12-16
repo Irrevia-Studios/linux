@@ -221,8 +221,8 @@ static inline bool file_mmap_ok(struct file *file, struct inode *inode,
  * (2) for details.
  * @flags: Flags specifying how the mapping should be performed, see mmap (2)
  * for details.
- * @vma_flags: VMA flags which should be set by default, or EMPTY_VMA_FLAGS
- * otherwise.
+ * @vma_flags: Initial VMA flags. Use VMA_MMAP_DEFAULT_FLAGS for an ordinary
+ * mapping. Include VMA_MAYEXEC_BIT only if this mapping may execute.
  * @pgoff: Page offset into the @file if file-backed, should be 0 otherwise.
  * @populate: A pointer to a value which will be set to 0 if no population of
  * the range is required, or the number of bytes to populate if it is. Must be
@@ -242,6 +242,7 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
 			struct list_head *uf)
 {
 	struct mm_struct *mm = current->mm;
+	const bool may_exec = vma_flags_test(&vma_flags, VMA_MAYEXEC_BIT);
 	int pkey = 0;
 
 	*populate = 0;
@@ -250,6 +251,8 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
 
 	if (!len)
 		return -EINVAL;
+	if (unlikely(!may_exec && (prot & PROT_EXEC)))
+		return -EACCES;
 
 	/*
 	 * Does the application expect PROT_READ to imply PROT_EXEC?
@@ -257,7 +260,7 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
 	 * (the exception is when the underlying filesystem is noexec
 	 *  mounted, in which case we don't add PROT_EXEC.)
 	 */
-	if ((prot & PROT_READ) && (current->personality & READ_IMPLIES_EXEC))
+	if (may_exec && (prot & PROT_READ) && (current->personality & READ_IMPLIES_EXEC))
 		if (!(file && path_noexec(&file->f_path)))
 			prot |= PROT_EXEC;
 
@@ -306,10 +309,11 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
 	vma_flags_set_mask(&vma_flags,
 			   legacy_to_vma_flags(calc_vm_flag_bits(file, flags)));
 	vma_flags_set_mask(&vma_flags, mm->def_vma_flags);
-	vma_flags_set(&vma_flags, VMA_MAYREAD_BIT, VMA_MAYWRITE_BIT,
-		      VMA_MAYEXEC_BIT);
+	vma_flags_set(&vma_flags, VMA_MAYREAD_BIT, VMA_MAYWRITE_BIT);
+	if (!may_exec)
+		vma_flags_clear(&vma_flags, VMA_MAYEXEC_BIT);
 
-	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD) &&
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP) &&
 	    ((flags & MAP_STACK) || vma_flags_is_stack(&vma_flags))) {
 		if (vma_flags_test(&vma_flags, VMA_EXEC_BIT))
 			return -EACCES;
@@ -1136,7 +1140,7 @@ SYSCALL_DEFINE5(remap_file_pages, unsigned long, start, unsigned long, size,
 	}
 
 	ret = do_mmap(vma->vm_file, start, size,
-			prot, flags, EMPTY_VMA_FLAGS, pgoff, &populate, NULL);
+			prot, flags, VMA_MMAP_DEFAULT_FLAGS, pgoff, &populate, NULL);
 out:
 	mmap_write_unlock(mm);
 	fput(file);
@@ -1164,6 +1168,8 @@ int vm_brk_flags(unsigned long addr, unsigned long request, bool is_exec)
 		return -ENOMEM;
 	if (!len)
 		return 0;
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP) && is_exec)
+		return -EACCES;
 
 	if (mmap_write_lock_killable(mm))
 		return -EINTR;

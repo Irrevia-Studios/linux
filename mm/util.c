@@ -602,9 +602,9 @@ int account_locked_vm(struct mm_struct *mm, unsigned long pages, bool inc)
 }
 EXPORT_SYMBOL_GPL(account_locked_vm);
 
-unsigned long vm_mmap_pgoff(struct file *file, unsigned long addr,
+static unsigned long vm_mmap_pgoff_flags(struct file *file, unsigned long addr,
 	unsigned long len, unsigned long prot,
-	unsigned long flag, unsigned long pgoff)
+	unsigned long flag, unsigned long pgoff, vma_flags_t vma_flags)
 {
 	loff_t off = (loff_t)pgoff << PAGE_SHIFT;
 	unsigned long ret;
@@ -618,7 +618,7 @@ unsigned long vm_mmap_pgoff(struct file *file, unsigned long addr,
 	if (!ret) {
 		if (mmap_write_lock_killable(mm))
 			return -EINTR;
-		ret = do_mmap(file, addr, len, prot, flag, EMPTY_VMA_FLAGS, pgoff,
+		ret = do_mmap(file, addr, len, prot, flag, vma_flags, pgoff,
 			      &populate, &uf);
 		mmap_write_unlock(mm);
 		userfaultfd_unmap_complete(mm, &uf);
@@ -627,6 +627,28 @@ unsigned long vm_mmap_pgoff(struct file *file, unsigned long addr,
 	}
 	return ret;
 }
+
+unsigned long vm_mmap_pgoff(struct file *file, unsigned long addr,
+	unsigned long len, unsigned long prot,
+	unsigned long flag, unsigned long pgoff)
+{
+	return vm_mmap_pgoff_flags(file, addr, len, prot, flag, pgoff,
+				   VMA_MMAP_DEFAULT_FLAGS);
+}
+
+#ifdef CONFIG_MMU
+unsigned long vm_mmap_elf_bss(unsigned long addr, unsigned long len,
+			      unsigned long prot)
+{
+	vma_flags_t flags = VMA_MMAP_DEFAULT_FLAGS;
+
+	if (IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP))
+		vma_flags_clear(&flags, VMA_MAYEXEC_BIT);
+	return vm_mmap_pgoff_flags(NULL, addr, len, prot,
+				   MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS,
+				   0, flags);
+}
+#endif
 
 /*
  * Perform a userland memory mapping into the current process address space. See
@@ -675,6 +697,7 @@ unsigned long vm_mmap_shadow_stack(unsigned long addr, unsigned long len,
 	if (addr)
 		flags |= MAP_FIXED_NOREPLACE;
 
+	vma_flags_set(&vma_flags, VMA_MAYEXEC_BIT);
 	if (IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE))
 		vma_flags_set(&vma_flags, VMA_NOHUGEPAGE_BIT);
 

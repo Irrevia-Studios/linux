@@ -55,7 +55,7 @@ config SECURITY_IRREVIA_SYSTEM_ROLES
 	bool "Enforce Irrevia privileged executable roles"
 	depends on SECURITY_IRREVIA_APP_PERMISSIONS && BINFMT_ELF && MMU
 	depends on SECURITY_IRREVIA_BOOT_INTEGRITY && IRREVIA_BOOT_NO_NEW_PRIVS
-	select DENY_EXECSTACK_EXECMOD
+	select DENY_EXECSTACK_EXECMOD_EXECHEAP
 	help
 	  Require an authenticated system role for global PID 1, initial
 	  namespace root credentials, and CAP_MAC_ADMIN. Require protected

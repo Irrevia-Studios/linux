@@ -8,7 +8,7 @@
 
 static inline bool elf_disallowed_executable_segment(u32 type, u32 flags)
 {
-	if (!IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD) || !(flags & PF_X))
+	if (!IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP) || !(flags & PF_X))
 		return false;
 
 	return type == PT_GNU_STACK || (type == PT_LOAD && (flags & PF_W));
