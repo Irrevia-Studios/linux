@@ -14,6 +14,7 @@
 #include <linux/rmap.h>
 #include <linux/swap.h>
 #include <linux/sched/mm.h>
+#include <linux/sched/exec_state.h>
 #include <linux/leafops.h>
 #include <linux/mmu_notifier.h>
 #include <linux/page_idle.h>
@@ -2329,6 +2330,10 @@ static ssize_t pagemap_read(struct file *file, char __user *buf,
 	ret = 0;
 	if (!count)
 		goto out_mm;
+	if (task_exec_state_mm_guarded(mm) || proc_integrity_admit(file_inode(file))) {
+		ret = -EACCES;
+		goto out_mm;
+	}
 
 	/* do not disclose physical addresses: attack vector */
 	pm.show_pfn = file_ns_capable(file, &init_user_ns, CAP_SYS_ADMIN);
@@ -3315,6 +3320,8 @@ static long do_pagemap_cmd(struct file *file, unsigned int cmd,
 
 	switch (cmd) {
 	case PAGEMAP_SCAN:
+		if (task_exec_state_mm_guarded(mm) || proc_integrity_admit(file_inode(file)))
+			return -EACCES;
 		return do_pagemap_scan(mm, arg);
 
 	default:

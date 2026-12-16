@@ -92,6 +92,7 @@
 #include <linux/sched/coredump.h>
 #include <linux/sched/debug.h>
 #include <linux/sched/exec_state.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/sched/stat.h>
 #include <linux/sched/task.h>
 #include <linux/posix-timers.h>
@@ -394,7 +395,9 @@ static ssize_t proc_pid_cmdline_read(struct file *file, char __user *buf,
 	tsk = get_proc_task(file_inode(file));
 	if (!tsk)
 		return -ESRCH;
-	ret = get_task_cmdline(tsk, buf, count, pos);
+	ret = count ? task_exec_state_admit_observer(tsk) : 0;
+	if (!ret)
+		ret = get_task_cmdline(tsk, buf, count, pos);
 	put_task_struct(tsk);
 	if (ret > 0)
 		*pos += ret;
@@ -421,7 +424,8 @@ static int proc_pid_wchan(struct seq_file *m, struct pid_namespace *ns,
 	err = down_read_killable(&task->signal->exec_update_lock);
 	if (err)
 		return err;
-	if (!ptrace_may_access(task, PTRACE_MODE_READ_FSCREDS))
+	if (!ptrace_may_access(task, PTRACE_MODE_READ_FSCREDS) ||
+	    task_exec_state_admit_observer(task))
 		goto print0;
 
 	wchan = get_wchan(task);
@@ -443,7 +447,8 @@ static int lock_trace(struct task_struct *task)
 	int err = down_read_killable(&task->signal->exec_update_lock);
 	if (err)
 		return err;
-	if (!ptrace_may_access(task, PTRACE_MODE_ATTACH_FSCREDS)) {
+	if (!ptrace_may_access(task, PTRACE_MODE_ATTACH_FSCREDS) ||
+	    task_exec_state_admit_observer(task)) {
 		up_read(&task->signal->exec_update_lock);
 		return -EPERM;
 	}
@@ -825,6 +830,11 @@ struct mm_struct *proc_mem_open(struct inode *inode, unsigned int mode)
 		return ERR_PTR(-ESRCH);
 
 	mm = mm_access(task, mode | PTRACE_MODE_FSCREDS);
+	if (!IS_ERR(mm) && (task_exec_state_mm_guarded(mm) ||
+			    task_exec_state_admit_observer(task))) {
+		mmput(mm);
+		mm = ERR_PTR(-EACCES);
+	}
 	put_task_struct(task);
 
 	if (IS_ERR(mm))
@@ -855,13 +865,30 @@ static bool proc_maps_read_allowed(struct file *file)
 	struct proc_maps_private *priv = seq->private;
 
 	/* The seq_file buffer can still contain output from the opener. */
-	return priv->redact_addresses || !proc_maps_hide_addresses(priv->lock_ctx.mm);
+	return !task_exec_state_mm_guarded(priv->lock_ctx.mm) &&
+	       (priv->redact_addresses || !proc_maps_hide_addresses(priv->lock_ctx.mm));
+}
+
+int proc_integrity_admit(struct inode *inode)
+{
+	struct task_struct *task;
+	int ret;
+
+	if (!IS_ENABLED(CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT))
+		return 0;
+	task = get_proc_task(inode);
+	if (!task)
+		return -ESRCH;
+	ret = task_exec_state_admit_observer(task);
+	put_task_struct(task);
+	return ret;
 }
 
 ssize_t proc_maps_read(struct file *file, char __user *buf, size_t count,
 		       loff_t *pos)
 {
-	if (!proc_maps_read_allowed(file))
+	if (!proc_maps_read_allowed(file) ||
+	    (count && proc_integrity_admit(file_inode(file))))
 		return -EACCES;
 	return seq_read(file, buf, count, pos);
 }
@@ -907,15 +934,20 @@ static int proc_mem_sensitive_open(struct inode *inode, struct file *file,
 static struct mm_struct *proc_mem_sensitive_mm(struct file *file, bool read)
 {
 	struct proc_mem_file *mem_file;
+	struct mm_struct *mm;
 
-	if (!IS_ENABLED(CONFIG_PROC_MEM_READ_REQUIRE_OPENER))
-		return file->private_data;
-
-	mem_file = file->private_data;
-	if (read && (mem_file->opener_mm != current->mm ||
-		     mem_file->opener_tgid != task_tgid(current)))
+	if (IS_ENABLED(CONFIG_PROC_MEM_READ_REQUIRE_OPENER)) {
+		mem_file = file->private_data;
+		if (read && (mem_file->opener_mm != current->mm ||
+			     mem_file->opener_tgid != task_tgid(current)))
+			return ERR_PTR(-EPERM);
+		mm = mem_file->mm;
+	} else {
+		mm = file->private_data;
+	}
+	if (task_exec_state_mm_guarded(mm))
 		return ERR_PTR(-EPERM);
-	return mem_file->mm;
+	return mm;
 }
 
 static int mem_open(struct inode *inode, struct file *file)
@@ -985,6 +1017,8 @@ static ssize_t mem_rw(struct file *file, char __user *buf,
 		return PTR_ERR(mm);
 	if (!mm)
 		return 0;
+	if (count && mm != current->mm && proc_integrity_admit(file_inode(file)))
+		return -EPERM;
 	if (require_ptrace && count && !proc_mem_ptrace_active(file, mm))
 		return -EPERM;
 
@@ -1121,6 +1155,8 @@ static ssize_t environ_read(struct file *file, char __user *buf,
 	/* Ensure the process spawned far enough to have an environment. */
 	if (!mm || !mm->env_end)
 		return 0;
+	if (count && mm != current->mm && proc_integrity_admit(file_inode(file)))
+		return -EPERM;
 
 	page = kmalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!page)
@@ -1197,6 +1233,8 @@ static ssize_t auxv_read(struct file *file, char __user *buf,
 		return PTR_ERR(mm);
 	if (!mm)
 		return 0;
+	if (count && mm != current->mm && proc_integrity_admit(file_inode(file)))
+		return -EPERM;
 	while (nwords < ARRAY_SIZE(mm->saved_auxv)) {
 		nwords += 2;
 		if (!mm->saved_auxv[nwords - 2]) { /* AT_NULL */
@@ -1216,6 +1254,28 @@ static const struct file_operations proc_auxv_operations = {
 	.llseek		= generic_file_llseek,
 	.release	= proc_mem_sensitive_release,
 };
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+int irrevia_integrity_proc_receive(struct file *file)
+{
+	const struct file_operations *ops = file->f_op;
+
+	if (ops == &proc_mem_operations || ops == &proc_environ_operations ||
+	    ops == &proc_auxv_operations || ops == &proc_pid_maps_operations ||
+	    ops == &proc_fdinfo_file_operations || ops == &proc_pid_cmdline_ops)
+		return proc_integrity_admit(file_inode(file));
+#ifdef CONFIG_PROC_PAGE_MONITOR
+	if (ops == &proc_pid_smaps_operations || ops == &proc_pid_smaps_rollup_operations ||
+	    ops == &proc_pagemap_operations)
+		return proc_integrity_admit(file_inode(file));
+#endif
+#ifdef CONFIG_NUMA
+	if (ops == &proc_pid_numa_maps_operations)
+		return proc_integrity_admit(file_inode(file));
+#endif
+	return 0;
+}
+#endif
 
 static ssize_t oom_adj_read(struct file *file, char __user *buf, size_t count,
 			    loff_t *ppos)
@@ -1924,7 +1984,9 @@ static int call_proc_get_link(struct dentry *dentry, struct inode *inode, struct
 		ret = -EACCES;
 		goto out;
 	}
-	ret = PROC_I(inode)->op.proc_get_link(dentry, path_out, task);
+	ret = task_exec_state_admit_observer(task);
+	if (!ret)
+		ret = PROC_I(inode)->op.proc_get_link(dentry, path_out, task);
 
 out:
 	up_read(&task->signal->exec_update_lock);
@@ -2333,7 +2395,8 @@ static int map_files_d_revalidate(struct inode *dir, const struct qstr *name,
 	mm = mm_access(task, PTRACE_MODE_READ_FSCREDS);
 	if (IS_ERR(mm))
 		goto out;
-	if (proc_maps_hide_addresses(mm)) {
+	if (proc_maps_hide_addresses(mm) || task_exec_state_mm_guarded(mm) ||
+	    task_exec_state_admit_observer(task)) {
 		mmput(mm);
 		status = -EACCES;
 		goto out;

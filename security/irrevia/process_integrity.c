@@ -13,6 +13,7 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/pagemap.h>
+#include <linux/perf_event.h>
 #include <linux/panic.h>
 #include <linux/pid_namespace.h>
 #include <linux/sched/exec_state.h>
@@ -118,6 +119,13 @@ static unsigned int integrity_state(bool enabled)
 	return enabled ? IRREVIA_INTEGRITY_ENABLED : IRREVIA_INTEGRITY_DISABLED;
 }
 
+static unsigned int integrity_enrollment_state(const struct task_struct *task)
+{
+	if (!IS_ENABLED(CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT))
+		return IRREVIA_INTEGRITY_UNSUPPORTED;
+	return integrity_state(task_exec_state_enrolled(task));
+}
+
 static unsigned int integrity_host_root(void)
 {
 	struct path root __free(path_put) = {};
@@ -212,7 +220,7 @@ static void integrity_collect_processes(struct irrevia_integrity_report_v1 *repo
 		record->pid = nr;
 		record->ptrace_observed =
 			integrity_state(task_exec_state_ptrace_observed(task) > 0);
-		record->enrolled = IRREVIA_INTEGRITY_UNSUPPORTED;
+		record->enrolled = integrity_enrollment_state(task);
 	}
 	return;
 
@@ -260,7 +268,7 @@ static long integrity_report(void __user *argument)
 	report->ptrace_observed = integrity_state(task_exec_state_ptrace_observed(current) > 0);
 	if (task_exec_state_observed(current))
 		report->flags |= IRREVIA_REPORT_CALLER_OBSERVED;
-	report->enrolled = IRREVIA_INTEGRITY_UNSUPPORTED;
+	report->enrolled = integrity_enrollment_state(current);
 	report->mdwe = integrity_state(mm_flags_test(MMF_HAS_MDWE, current->mm));
 	report->deny_execstack_execmod_execheap =
 		integrity_state(IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP));
@@ -296,13 +304,39 @@ static int integrity_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+static int integrity_enroll(void __user *arg)
+{
+	struct irrevia_integrity_enroll_v1 request;
+
+	if (copy_from_user(&request, arg, sizeof(request)))
+		return -EFAULT;
+	if (request.version != IRREVIA_INTEGRITY_VERSION || request.flags)
+		return -EINVAL;
+	if (!irrevia_boot_integrity_active() || !task_no_new_privs(current))
+		return -EACCES;
+	if (task_exec_state_enrolled(current))
+		return -EALREADY;
+	if (task_exec_state_observed(current))
+		return -EACCES;
+	return irrevia_broker_enroll();
+}
+#endif
+
 static long integrity_ioctl(struct file *file, unsigned int command, unsigned long arg)
 {
-	if (command != IRREVIA_INTEGRITY_REPORT)
-		return -ENOTTY;
 	if (file->private_data != task_tgid(current) || file->f_cred != current_cred())
 		return -EACCES;
-	return integrity_report((void __user *)arg);
+	switch (command) {
+	case IRREVIA_INTEGRITY_REPORT:
+		return integrity_report((void __user *)arg);
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	case IRREVIA_INTEGRITY_ENROLL:
+		return integrity_enroll((void __user *)arg);
+#endif
+	default:
+		return -ENOTTY;
+	}
 }
 
 static const struct file_operations integrity_fops = {
@@ -325,8 +359,36 @@ static int __init integrity_device_init(void)
 }
 late_initcall(integrity_device_init);
 
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+static int integrity_ptrace_access(struct task_struct *task, unsigned int mode)
+{
+	return !same_thread_group(current, task) && task_exec_state_enrolled(task) ? -EACCES : 0;
+}
+
+#ifdef CONFIG_PERF_EVENTS
+static int integrity_perf_open(int type)
+{
+	/*
+	 * Some userspace events can sample any task scheduled on a CPU.
+	 * Close that channel from boot so enrollment has no previous events
+	 * or event file descriptors to audit.
+	 */
+	if (type == PERF_SECURITY_OPEN && irrevia_boot_integrity_active())
+		return -EACCES;
+	return 0;
+}
+#endif
+#endif
+
 static struct security_hook_list integrity_hooks[] __ro_after_init = {
 	LSM_HOOK_INIT(task_free, integrity_task_free),
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	LSM_HOOK_INIT(ptrace_access_check, integrity_ptrace_access),
+	LSM_HOOK_INIT(file_receive, irrevia_integrity_proc_receive),
+#ifdef CONFIG_PERF_EVENTS
+	LSM_HOOK_INIT(perf_event_open, integrity_perf_open),
+#endif
+#endif
 };
 
 static int __init process_integrity_init(void)

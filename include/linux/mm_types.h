@@ -1999,6 +1999,7 @@ enum {
 
 #define MMF_USERNS_VERIFIED_EXEC	32	/* actual exec matched host policy */
 #define MMF_NO_SYSTEM_MAPPING_SEAL 33	/* verified system executable */
+#define MMF_IRREVIA_PROCESS_GUARDED 34	/* protected Irrevia address space */
 
 #define MMF_INIT_LEGACY_MASK	(MMF_DUMP_FILTER_MASK |\
 				 MMF_DISABLE_THP_MASK | MMF_HAS_MDWE_MASK |\

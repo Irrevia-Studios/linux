@@ -684,3 +684,39 @@ records have independent truncation flags. Each real UID can collect one
 snapshot at a time. A caller can retry after ``EAGAIN``. The last grant
 check can return ``ESTALE`` if the broker changes the grant during capture.
 This interface supports a single bounded read per request.
+
+Process enrollment
+------------------
+
+The same device accepts ``IRREVIA_INTEGRITY_ENROLL`` when
+``CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT`` is enabled. The application
+submits version 1 with zero flags. The kernel queues the request to the
+authenticated broker. The broker polls its existing descriptor, reads the
+request with ``IRREVIA_BROKER_NEXT_ENROLLMENT`` and answers with
+``IRREVIA_BROKER_ENROLLMENT_VERDICT``. The request identifies a live
+process, its app instance, its exec-time image digest and its policy
+generation. The reply names the request ID and policy generation.
+
+The kernel admits at most one pending request per real UID and at most 32
+across the system. It waits up to five seconds for the broker. The final
+check verifies the broker, its generation, the credentials, executable and
+app-instance generation before it commits protection. A denial, stale
+reply, interrupted wait or timeout leaves the process unenrolled.
+
+Enrollment requires active Boot Integrity. The first enrollment must
+come from a single-threaded process with no live child or shared address
+space or descriptor table. Debugger attachment and recorded inspection
+deny enrollment. Successful enrollment is irreversible across thread
+creation, fork and exec. A separate live report grant authorizes report
+reads. Revoking that grant leaves protection active.
+
+The guard covers ptrace, cross-process memory access, pidfd descriptor
+receipt, protected procfs entries and core dump delivery. The kernel checks
+transferred procfs descriptors on receipt and checks open descriptors
+again at access time. The enrollment profile
+requires uprobes to be disabled. When Boot Integrity and the enrollment
+LSM are active, userspace perf event opens are rejected from early boot
+so CPU-wide sampling and pre-existing event descriptors cannot observe an
+enrolled process. Kernel-owned instrumentation is within the trusted
+kernel boundary. Ordinary permissions still govern the process's
+explicit sharing of data.

@@ -88,6 +88,8 @@ static int process_vm_rw_single_vec(unsigned long addr,
 	/* Work out address and page range required */
 	if (len == 0)
 		return 0;
+	if (task_exec_state_mm_guarded(mm))
+		return -EPERM;
 	nr_pages = (addr + len - 1) / PAGE_SIZE - addr / PAGE_SIZE + 1;
 
 	if (vm_write)
@@ -111,6 +113,10 @@ static int process_vm_rw_single_vec(unsigned long addr,
 			mmap_read_unlock(mm);
 		if (pinned_pages <= 0)
 			return -EFAULT;
+		if (task_exec_state_admit_observer(task)) {
+			unpin_user_pages(process_pages, pinned_pages);
+			return -EPERM;
+		}
 
 		bytes = pinned_pages * PAGE_SIZE - start_offset;
 		if (bytes > len)

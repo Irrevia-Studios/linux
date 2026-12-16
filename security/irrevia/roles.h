@@ -24,6 +24,9 @@ int irrevia_report_current_image(const struct cred *cred, u8 *digest);
 int irrevia_integrity_set_grant(struct task_struct *task, const struct cred *cred,
 				const struct irrevia_broker_grant *request);
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+int irrevia_broker_enroll(void);
+#endif
 #endif
 
 #ifdef CONFIG_SECURITY_IRREVIA_SYSTEM_ROLES

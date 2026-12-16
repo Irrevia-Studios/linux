@@ -227,4 +227,29 @@ struct irrevia_integrity_report_v1 {
 
 #define IRREVIA_INTEGRITY_REPORT _IOWR(0xe6, 9, struct irrevia_integrity_report_v1)
 
+struct irrevia_integrity_enroll_v1 {
+	__u32 version;
+	__u32 flags;
+};
+
+struct irrevia_broker_enrollment {
+	__aligned_u64 id;
+	__aligned_u64 policy_generation;
+	__aligned_u64 instance;
+	__s32 pid;
+	__u32 uid;
+	__u8 image_sha384[IRREVIA_INTEGRITY_IMAGE_ID_LEN];
+};
+
+struct irrevia_broker_enrollment_verdict {
+	__aligned_u64 id;
+	__aligned_u64 policy_generation;
+	__u32 allow;
+	__u32 reserved;
+};
+
+#define IRREVIA_INTEGRITY_ENROLL _IOW(0xe6, 10, struct irrevia_integrity_enroll_v1)
+#define IRREVIA_BROKER_NEXT_ENROLLMENT _IOR(0xe6, 11, struct irrevia_broker_enrollment)
+#define IRREVIA_BROKER_ENROLLMENT_VERDICT _IOW(0xe6, 12, struct irrevia_broker_enrollment_verdict)
+
 #endif /* _UAPI_LINUX_IRREVIA_H */

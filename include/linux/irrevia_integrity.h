@@ -8,6 +8,17 @@
 unsigned int irrevia_integrity_secure_boot(void);
 unsigned int irrevia_integrity_lockdown(void);
 
+struct file;
+
+#ifdef CONFIG_PROC_FS
+int irrevia_integrity_proc_receive(struct file *file);
+#else
+static inline int irrevia_integrity_proc_receive(struct file *file)
+{
+	return 0;
+}
+#endif
+
 #ifdef CONFIG_MODULES
 void irrevia_integrity_modules(struct irrevia_integrity_report_v1 *report);
 #else

@@ -904,7 +904,9 @@ static int pidfd_getfd(struct pid *pid, int fd)
 	if (IS_ERR(file)) {
 		ret = PTR_ERR(file);
 	} else {
-		ret = receive_fd(file, NULL, O_CLOEXEC);
+		ret = task_exec_state_admit_observer(task);
+		if (!ret)
+			ret = receive_fd(file, NULL, O_CLOEXEC);
 		if (ret >= 0)
 			task_exec_state_mark_observed(task);
 		fput(file);
