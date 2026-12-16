@@ -4,6 +4,7 @@
 #include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/limits.h>
+#include <linux/overflow.h>
 #include <linux/sizes.h>
 #include <linux/string.h>
 #include <linux/unaligned.h>
@@ -53,6 +54,7 @@ int __init irrevia_manifest_init(void)
 		const struct irrevia_manifest_entry *entry = &entries[i];
 		enum irrevia_exec_purpose purpose = irrevia_manifest_purpose(entry);
 		size_t path_len = get_unaligned_le16(entry->path_len);
+		size_t end;
 		u8 digest[SHA384_DIGEST_SIZE];
 
 		if (purpose < IRREVIA_EXEC_APP || purpose > IRREVIA_EXEC_MODULE ||
@@ -66,14 +68,15 @@ int __init irrevia_manifest_init(void)
 				 sizeof(entry->key)) >= 0)
 			return -EBADMSG;
 		if (get_unaligned_le32(entry->path_offset) != used ||
-		    !path_len || path_len >= PATH_MAX || path_len >= path_bytes - used ||
-		    paths[used] != '/' || paths[used + path_len] ||
+		    !path_len || path_len >= PATH_MAX ||
+		    check_add_overflow(used, path_len + 1, &end) || end > path_bytes ||
+		    paths[used] != '/' || paths[end - 1] ||
 		    memchr(paths + used, 0, path_len))
 			return -EBADMSG;
 		sha384(paths + used, path_len, digest);
 		if (memcmp(digest, entry->key.path, sizeof(digest)))
 			return -EBADMSG;
-		used += path_len + 1;
+		used = end;
 	}
 	if (used != path_bytes)
 		return -EBADMSG;
