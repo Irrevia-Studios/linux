@@ -43,8 +43,9 @@ in ``CONFIG_LSM`` or the authenticated boot LSM order. The LSM reports a
 manifest-backed principal or an artifact-specific SHA-384 identity. The
 effective record carries its original UID and user namespace. An app that
 execs a manifest-approved system image or helper retains its app principal
-and scope. The loaded image retains its own measurement. Exec publishes the
-record on success and fork inherits it. The ``LSM_ATTR_CURRENT`` result for
+and scope. A fresh app principal takes its UID and user namespace from
+the new credentials. The loaded image retains its own measurement. Exec
+publishes the record on success and fork inherits it. The ``LSM_ATTR_CURRENT`` result for
 ``LSM_ID_IRREVIA_APP_PERMISSIONS`` exposes this evidence to the current
 process. It has the form ``<manifest|sha384>:<principal> uid=<uid>
 userns=<inum> image=sha384:<digest> purpose=<number> inherited=<0|1>
