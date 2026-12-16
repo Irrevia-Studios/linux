@@ -3131,32 +3131,156 @@ unlock:
 	mutex_unlock(&group->mutex);
 }
 
-void irrevia_integrity_dma(struct irrevia_integrity_report_v1 *report)
+static unsigned int integrity_group_objects(struct kobject **objects, bool *truncated)
 {
-	struct kobject *objects[INTEGRITY_IOMMU_GROUP_LIMIT];
-	unsigned int count = 0, walked = 0, scanned = 0, i;
+	unsigned int count = 0, walked = 0;
 	struct kobject *obj;
 
-	scoped_guard(spinlock, &iommu_device_lock)
-		report->iommu_registered = list_empty(&iommu_device_list) ?
-			IRREVIA_INTEGRITY_DISABLED : IRREVIA_INTEGRITY_ENABLED;
+	if (!iommu_group_kset) {
+		*truncated = true;
+		return 0;
+	}
 
 	/* Get a reference before dropping the registry lock. */
 	scoped_guard(spinlock, &iommu_group_kset->list_lock) {
 		list_for_each_entry(obj, &iommu_group_kset->list, entry) {
-			if (++walked > ARRAY_SIZE(objects)) {
-				report->flags |= IRREVIA_REPORT_DMA_INCOMPLETE;
+			if (++walked > INTEGRITY_IOMMU_GROUP_LIMIT) {
+				*truncated = true;
 				break;
 			}
 			if (kobject_get_unless_zero(obj))
 				objects[count++] = obj;
 		}
 	}
+	return count;
+}
+
+void irrevia_integrity_dma(struct irrevia_integrity_report_v1 *report)
+{
+	struct kobject *objects[INTEGRITY_IOMMU_GROUP_LIMIT];
+	unsigned int count, scanned = 0, i;
+	bool truncated = false;
+
+	scoped_guard(spinlock, &iommu_device_lock)
+		report->iommu_registered = list_empty(&iommu_device_list) ?
+			IRREVIA_INTEGRITY_DISABLED : IRREVIA_INTEGRITY_ENABLED;
+
+	count = integrity_group_objects(objects, &truncated);
+	if (truncated)
+		report->flags |= IRREVIA_REPORT_DMA_INCOMPLETE;
 	for (i = 0; i < count; i++) {
 		integrity_dma_group(to_iommu_group(objects[i]), report, &scanned);
 		kobject_put(objects[i]);
 	}
 }
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+#define INTEGRITY_EXTERNAL_PCI_LIMIT 64
+#define INTEGRITY_PCI_SCAN_LIMIT 512
+#define INTEGRITY_GROUP_MEMBER_SCAN_LIMIT 4096
+
+struct integrity_external_dma_sample {
+	struct pci_dev *devices[INTEGRITY_EXTERNAL_PCI_LIMIT];
+	u8 domains[INTEGRITY_EXTERNAL_PCI_LIMIT];
+	unsigned int count;
+	unsigned int members;
+	bool incomplete;
+};
+
+static void integrity_external_devices(struct integrity_external_dma_sample *sample)
+{
+	struct pci_dev *pdev = NULL;
+	unsigned int scanned = 0;
+
+	for_each_pci_dev(pdev) {
+		if (++scanned > INTEGRITY_PCI_SCAN_LIMIT)
+			break;
+		if (!pdev->untrusted || pci_is_bridge(pdev))
+			continue;
+		if (sample->count == ARRAY_SIZE(sample->devices))
+			break;
+		sample->devices[sample->count++] = pci_dev_get(pdev);
+	}
+	if (pdev) {
+		sample->incomplete = true;
+		pci_dev_put(pdev);
+	}
+}
+
+static void integrity_external_group(struct iommu_group *group,
+				     struct integrity_external_dma_sample *sample)
+{
+	struct group_device *member;
+	unsigned int domain, i;
+
+	if (!mutex_trylock(&group->mutex)) {
+		sample->incomplete = true;
+		return;
+	}
+	domain = integrity_domain(group);
+	for_each_group_device(group, member) {
+		if (++sample->members > INTEGRITY_GROUP_MEMBER_SCAN_LIMIT) {
+			sample->incomplete = true;
+			break;
+		}
+		if (!dev_is_pci(member->dev) || !to_pci_dev(member->dev)->untrusted)
+			continue;
+		for (i = 0; i < sample->count; i++) {
+			if (member->dev != &sample->devices[i]->dev)
+				continue;
+			if (dev_has_iommu(member->dev))
+				sample->domains[i] = member->blocked ?
+					IRREVIA_DMA_DOMAIN_BLOCKED : domain;
+			break;
+		}
+	}
+	mutex_unlock(&group->mutex);
+}
+
+void irrevia_integrity_external_dma(struct irrevia_integrity_inventory_v1 *inventory)
+{
+	struct kobject *objects[INTEGRITY_IOMMU_GROUP_LIMIT];
+	struct integrity_external_dma_sample sample = {};
+	unsigned int count, i;
+
+	if (!IS_ENABLED(CONFIG_PCI)) {
+		inventory->external_dma_state = IRREVIA_INTEGRITY_UNSUPPORTED;
+		return;
+	}
+	scoped_guard(spinlock, &iommu_device_lock)
+		inventory->external_dma_state = list_empty(&iommu_device_list) ?
+			IRREVIA_INTEGRITY_DISABLED : IRREVIA_INTEGRITY_ENABLED;
+
+	integrity_external_devices(&sample);
+	if (!sample.count)
+		goto out;
+	count = integrity_group_objects(objects, &sample.incomplete);
+	for (i = 0; i < count; i++) {
+		if (sample.members <= INTEGRITY_GROUP_MEMBER_SCAN_LIMIT)
+			integrity_external_group(to_iommu_group(objects[i]), &sample);
+		kobject_put(objects[i]);
+	}
+	for (i = 0; i < sample.count; i++) {
+		switch (sample.domains[i]) {
+		case IRREVIA_DMA_DOMAIN_PAGING:
+			inventory->external_dma_paging++;
+			break;
+		case IRREVIA_DMA_DOMAIN_IDENTITY:
+			inventory->external_dma_identity++;
+			break;
+		case IRREVIA_DMA_DOMAIN_BLOCKED:
+			inventory->external_dma_blocked++;
+			break;
+		default:
+			inventory->external_dma_unknown++;
+		}
+		pci_dev_put(sample.devices[i]);
+	}
+out:
+	if (sample.incomplete)
+		inventory->flags |= IRREVIA_INVENTORY_EXTERNAL_DMA_INCOMPLETE;
+}
+#endif
 #endif
 
 static const struct iommu_device *iommu_from_fwnode(const struct fwnode_handle *fwnode)

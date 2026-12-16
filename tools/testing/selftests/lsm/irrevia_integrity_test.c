@@ -22,6 +22,12 @@ TEST(irrevia_integrity_abi)
 	EXPECT_EQ(8, _IOC_SIZE(IRREVIA_INTEGRITY_ENROLL));
 	EXPECT_EQ(80, _IOC_SIZE(IRREVIA_BROKER_NEXT_ENROLLMENT));
 	EXPECT_EQ(24, _IOC_SIZE(IRREVIA_BROKER_ENROLLMENT_VERDICT));
+	EXPECT_EQ(12904, sizeof(struct irrevia_integrity_inventory_v1));
+	EXPECT_EQ(12904, _IOC_SIZE(IRREVIA_INTEGRITY_INVENTORY));
+	EXPECT_EQ(104, offsetof(struct irrevia_integrity_inventory_v1, processes));
+	EXPECT_EQ(9320, offsetof(struct irrevia_integrity_inventory_v1, usb_devices));
+	EXPECT_EQ(10344, offsetof(struct irrevia_integrity_inventory_v1, input_devices));
+	EXPECT_EQ(12520, offsetof(struct irrevia_integrity_inventory_v1, thunderbolt_domains));
 }
 
 TEST(irrevia_integrity_descriptor)
@@ -32,6 +38,7 @@ TEST(irrevia_integrity_descriptor)
 	int fd, status;
 	void *mapping;
 	pid_t child;
+	char byte;
 
 	fd = open("/dev/irrevia-integrity", O_RDONLY);
 	if (fd < 0 && errno == ENOENT)
@@ -40,6 +47,8 @@ TEST(irrevia_integrity_descriptor)
 
 	EXPECT_EQ(-1, ioctl(fd, 0, &report));
 	EXPECT_EQ(ENOTTY, errno);
+	EXPECT_EQ(-1, read(fd, &byte, sizeof(byte)));
+	EXPECT_EQ(EINVAL, errno);
 	mapping = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
 	EXPECT_EQ(MAP_FAILED, mapping);
 	if (mapping != MAP_FAILED)
@@ -51,10 +60,15 @@ TEST(irrevia_integrity_descriptor)
 		struct irrevia_integrity_report_v2 extended = {
 			.v1.version = IRREVIA_INTEGRITY_VERSION_2,
 		};
+		struct irrevia_integrity_inventory_v1 inventory = {
+			.version = IRREVIA_INVENTORY_VERSION,
+		};
 
 		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT, &report) != -1 || errno != EACCES)
 			_exit(1);
-		_exit(ioctl(fd, IRREVIA_INTEGRITY_REPORT_V2, &extended) == -1 &&
+		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT_V2, &extended) != -1 || errno != EACCES)
+			_exit(1);
+		_exit(ioctl(fd, IRREVIA_INTEGRITY_INVENTORY, &inventory) == -1 &&
 		      errno == EACCES ? 0 : 1);
 	}
 	ASSERT_EQ(child, waitpid(child, &status, 0));

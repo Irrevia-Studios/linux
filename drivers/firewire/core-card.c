@@ -10,6 +10,7 @@
 #include <linux/errno.h>
 #include <linux/firewire.h>
 #include <linux/firewire-constants.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/jiffies.h>
 #include <linux/kernel.h>
 #include <linux/kref.h>
@@ -56,6 +57,35 @@ int fw_compute_block_crc(__be32 *block)
 
 static DEFINE_MUTEX(card_mutex);
 static LIST_HEAD(card_list);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+void irrevia_integrity_firewire_inventory(struct irrevia_integrity_inventory_v1 *inventory)
+{
+	struct fw_card *card;
+
+	if (mutex_trylock(&card_mutex)) {
+		list_for_each_entry(card, &card_list, link) {
+			struct irrevia_inventory_firewire_card_v1 *record;
+
+			if (inventory->firewire_card_count ==
+			    ARRAY_SIZE(inventory->firewire_cards)) {
+				inventory->flags |= IRREVIA_INVENTORY_FIREWIRE_TRUNCATED;
+				break;
+			}
+			record = &inventory->firewire_cards[inventory->firewire_card_count++];
+			record->card = card->index;
+			if (card->unfiltered_dma_known)
+				record->unfiltered_dma = card->unfiltered_dma ?
+					IRREVIA_INTEGRITY_ENABLED : IRREVIA_INTEGRITY_DISABLED;
+		}
+		mutex_unlock(&card_mutex);
+	} else {
+		inventory->flags |= IRREVIA_INVENTORY_FIREWIRE_INCOMPLETE;
+	}
+	fw_integrity_inventory_nodes(inventory);
+}
+EXPORT_SYMBOL_GPL(irrevia_integrity_firewire_inventory);
+#endif
 
 static LIST_HEAD(descriptor_list);
 static int descriptor_count;
@@ -580,6 +610,9 @@ void fw_card_initialize(struct fw_card *card,
 	card->index = atomic_inc_return(&index);
 	card->driver = driver;
 	card->device = device;
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	card->unfiltered_dma_known = false;
+#endif
 
 	card->transactions.current_tlabel = 0;
 	card->transactions.tlabel_mask = 0;

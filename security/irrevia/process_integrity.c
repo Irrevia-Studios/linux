@@ -39,6 +39,11 @@ struct integrity_grant {
 	u64 policy;
 };
 
+struct integrity_snapshot_auth {
+	u64 generation;
+	u64 policy;
+};
+
 static DEFINE_SPINLOCK(integrity_grant_lock);
 
 static struct lsm_blob_sizes integrity_blobs __ro_after_init = {
@@ -52,6 +57,7 @@ static const struct lsm_id process_integrity_lsmid = {
 
 static_assert(sizeof(struct irrevia_integrity_report_v1) == 3344);
 static_assert(sizeof(struct irrevia_integrity_report_v2) == 3376);
+static_assert(sizeof(struct irrevia_integrity_inventory_v1) == 12904);
 
 static struct integrity_grant *integrity_task_grant(const struct task_struct *task)
 {
@@ -84,7 +90,7 @@ int irrevia_integrity_set_grant(struct task_struct *task, const struct cred *cre
 	return 0;
 }
 
-static int integrity_snapshot_grant(const struct cred *cred, u64 *generation, u64 *policy)
+static int integrity_snapshot_grant(const struct cred *cred, struct integrity_snapshot_auth *auth)
 {
 	struct integrity_grant grant;
 
@@ -99,8 +105,48 @@ static int integrity_snapshot_grant(const struct cred *cred, u64 *generation, u6
 	if (grant.cred != cred || grant.expires <= ktime_get_boottime_ns() ||
 	    !grant.policy || grant.policy != irrevia_broker_generation())
 		return -EACCES;
-	*generation = grant.generation;
-	*policy = grant.policy;
+	auth->generation = grant.generation;
+	auth->policy = grant.policy;
+	return 0;
+}
+
+static int integrity_snapshot_prepare(const struct cred *cred, void __user *argument,
+				      u32 version, size_t size,
+				      struct integrity_snapshot_auth *auth)
+{
+	struct {
+		u32 version;
+		u32 flags;
+	} request;
+	int ret;
+
+	ret = integrity_snapshot_grant(cred, auth);
+	if (ret)
+		return ret;
+	if (copy_from_user(&request, argument, sizeof(request)))
+		return -EFAULT;
+	if (request.version != version || request.flags)
+		return -EINVAL;
+	if (!current->mm)
+		return -ENODATA;
+	if (fault_in_safe_writeable(argument, size))
+		return -EFAULT;
+	if (atomic_cmpxchg(&cred->user->irrevia_integrity_report, 0, 1))
+		return -EAGAIN;
+	return 0;
+}
+
+static int integrity_snapshot_recheck(const struct cred *cred,
+				      const struct integrity_snapshot_auth *auth)
+{
+	struct integrity_snapshot_auth final;
+	int ret;
+
+	ret = integrity_snapshot_grant(cred, &final);
+	if (ret)
+		return ret;
+	if (final.generation != auth->generation || final.policy != auth->policy)
+		return -ESTALE;
 	return 0;
 }
 
@@ -192,6 +238,16 @@ static void integrity_collect_kernel(struct irrevia_integrity_report_v1 *report)
 	irrevia_integrity_modules(report);
 }
 
+static pid_t integrity_process_pid(struct task_struct *task, const struct cred *cred,
+				   const struct cred *caller, struct pid_namespace *ns)
+{
+	if (READ_ONCE(task->flags) & (PF_KTHREAD | PF_EXITING) ||
+	    cred->user_ns != caller->user_ns || !uid_eq(cred->uid, caller->uid) ||
+	    !uid_eq(cred->euid, caller->euid))
+		return 0;
+	return task_tgid_nr_ns(task, ns);
+}
+
 static void integrity_collect_processes(struct irrevia_integrity_report_v1 *report,
 					const struct cred *caller)
 {
@@ -202,22 +258,11 @@ static void integrity_collect_processes(struct irrevia_integrity_report_v1 *repo
 
 	guard(rcu)();
 	for_each_process(task) {
-		const struct cred *cred;
-		struct pid *pid;
 		pid_t nr;
 
 		if (++scanned > IRREVIA_REPORT_PROCESS_SCAN_LIMIT)
 			goto truncated;
-		if (READ_ONCE(task->flags) & (PF_KTHREAD | PF_EXITING))
-			continue;
-		cred = __task_cred(task);
-		if (cred->user_ns != caller->user_ns ||
-		    !uid_eq(cred->uid, caller->uid) ||
-		    !uid_eq(cred->euid, caller->euid))
-			continue;
-		pid = get_task_pid(task, PIDTYPE_TGID);
-		nr = pid_nr_ns(pid, ns);
-		put_pid(pid);
+		nr = integrity_process_pid(task, __task_cred(task), caller, ns);
 		if (!nr)
 			continue;
 		if (report->process_count == IRREVIA_INTEGRITY_MAX_PROCESSES)
@@ -241,28 +286,13 @@ static long integrity_report(void __user *argument, bool extended)
 	struct irrevia_integrity_report_v1 *report;
 	size_t size = extended ? sizeof(*snapshot) : sizeof(*report);
 	u32 version = extended ? IRREVIA_INTEGRITY_VERSION_2 : IRREVIA_INTEGRITY_VERSION;
-	struct {
-		u32 version;
-		u32 flags;
-	} request;
 	const struct cred *cred = current_cred();
-	u64 generation, policy, final_generation, final_policy;
+	struct integrity_snapshot_auth auth;
 	int ret;
 
-	ret = integrity_snapshot_grant(cred, &generation, &policy);
+	ret = integrity_snapshot_prepare(cred, argument, version, size, &auth);
 	if (ret)
 		return ret;
-	if (copy_from_user(&request, argument, sizeof(request)))
-		return -EFAULT;
-	if (request.version != version || request.flags)
-		return -EINVAL;
-	if (!current->mm)
-		return -ENODATA;
-	if (fault_in_safe_writeable(argument, size))
-		return -EFAULT;
-
-	if (atomic_cmpxchg(&cred->user->irrevia_integrity_report, 0, 1))
-		return -EAGAIN;
 	snapshot = kzalloc_obj(*snapshot, GFP_KERNEL_ACCOUNT);
 	if (!snapshot) {
 		ret = -ENOMEM;
@@ -272,7 +302,7 @@ static long integrity_report(void __user *argument, bool extended)
 	report = &snapshot->v1;
 	report->version = version;
 	report->capture_boottime_ns = ktime_get_boottime_ns();
-	report->policy_generation = policy;
+	report->policy_generation = auth.policy;
 	ret = irrevia_report_current_image(cred, report->caller_image_sha384);
 	if (ret)
 		goto out;
@@ -294,13 +324,9 @@ static long integrity_report(void __user *argument, bool extended)
 		snapshot->livepatch_active = irrevia_integrity_livepatch();
 	}
 
-	ret = integrity_snapshot_grant(cred, &final_generation, &final_policy);
+	ret = integrity_snapshot_recheck(cred, &auth);
 	if (ret)
 		goto out;
-	if (generation != final_generation || policy != final_policy) {
-		ret = -ESTALE;
-		goto out;
-	}
 	report->captured_until_boottime_ns = ktime_get_boottime_ns();
 	if (report->captured_until_boottime_ns - report->capture_boottime_ns > NSEC_PER_SEC)
 		report->flags |= IRREVIA_REPORT_STALE;
@@ -324,6 +350,119 @@ static int integrity_release(struct inode *inode, struct file *file)
 }
 
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+static void integrity_inventory_processes(struct irrevia_integrity_inventory_v1 *inventory,
+					  const struct cred *caller)
+{
+	struct pid_namespace *ns = task_active_pid_ns(current);
+	struct task_struct *task;
+	unsigned int scanned = 0;
+
+	guard(rcu)();
+	for_each_process(task) {
+		struct irrevia_inventory_process_v1 record = {};
+		const struct cred *cred;
+
+		if (++scanned > IRREVIA_REPORT_PROCESS_SCAN_LIMIT)
+			goto truncated;
+		cred = __task_cred(task);
+		record.pid = integrity_process_pid(task, cred, caller, ns);
+		if (!record.pid)
+			continue;
+		if (inventory->process_count == IRREVIA_INVENTORY_MAX_PROCESSES)
+			goto truncated;
+		get_task_comm(record.comm, task);
+		if (!irrevia_report_current_image(cred, record.image_sha384))
+			record.flags = IRREVIA_INVENTORY_IMAGE_KNOWN;
+		if (__task_cred(task) != cred) {
+			inventory->flags |= IRREVIA_INVENTORY_PROCESSES_INCOMPLETE;
+			continue;
+		}
+		inventory->processes[inventory->process_count++] = record;
+	}
+	return;
+
+truncated:
+	inventory->flags |= IRREVIA_INVENTORY_PROCESSES_TRUNCATED;
+}
+
+#define inventory_from_module(inventory, collector) do { \
+	typeof(collector) *collect = symbol_get(collector); \
+	if (collect) { \
+		collect(inventory); \
+		symbol_put(collector); \
+	} \
+} while (0)
+
+static void integrity_inventory_devices(struct irrevia_integrity_inventory_v1 *inventory)
+{
+	inventory->usb_state = IS_ENABLED(CONFIG_USB) ? IRREVIA_INTEGRITY_UNKNOWN :
+						      IRREVIA_INTEGRITY_UNSUPPORTED;
+	inventory->input_state = IS_ENABLED(CONFIG_INPUT) ? IRREVIA_INTEGRITY_UNKNOWN :
+							   IRREVIA_INTEGRITY_UNSUPPORTED;
+	inventory->firewire_state = IS_ENABLED(CONFIG_FIREWIRE) ? IRREVIA_INTEGRITY_UNKNOWN :
+								 IRREVIA_INTEGRITY_UNSUPPORTED;
+	inventory->thunderbolt_state = IS_ENABLED(CONFIG_USB4) ? IRREVIA_INTEGRITY_UNKNOWN :
+							       IRREVIA_INTEGRITY_UNSUPPORTED;
+#if IS_BUILTIN(CONFIG_USB)
+	irrevia_integrity_usb_inventory(inventory);
+#elif IS_MODULE(CONFIG_USB)
+	inventory_from_module(inventory, irrevia_integrity_usb_inventory);
+#endif
+#if IS_BUILTIN(CONFIG_INPUT)
+	irrevia_integrity_input_inventory(inventory);
+#elif IS_MODULE(CONFIG_INPUT)
+	inventory_from_module(inventory, irrevia_integrity_input_inventory);
+#endif
+#if IS_BUILTIN(CONFIG_FIREWIRE)
+	irrevia_integrity_firewire_inventory(inventory);
+#elif IS_MODULE(CONFIG_FIREWIRE)
+	inventory_from_module(inventory, irrevia_integrity_firewire_inventory);
+#endif
+#if IS_BUILTIN(CONFIG_USB4)
+	irrevia_integrity_thunderbolt_inventory(inventory);
+#elif IS_MODULE(CONFIG_USB4)
+	inventory_from_module(inventory, irrevia_integrity_thunderbolt_inventory);
+#endif
+	irrevia_integrity_external_dma(inventory);
+}
+
+static long integrity_inventory(void __user *argument)
+{
+	struct irrevia_integrity_inventory_v1 *inventory __free(kvfree) = NULL;
+	const struct cred *cred = current_cred();
+	struct integrity_snapshot_auth auth;
+	int ret;
+
+	if (!task_exec_state_enrolled(current))
+		return -EACCES;
+	ret = integrity_snapshot_prepare(cred, argument, IRREVIA_INVENTORY_VERSION,
+					 sizeof(*inventory), &auth);
+	if (ret)
+		return ret;
+	inventory = kvzalloc_obj(*inventory, GFP_KERNEL_ACCOUNT);
+	if (!inventory) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	inventory->version = IRREVIA_INVENTORY_VERSION;
+	inventory->capture_boottime_ns = ktime_get_boottime_ns();
+	inventory->policy_generation = auth.policy;
+	integrity_inventory_processes(inventory, cred);
+	integrity_inventory_devices(inventory);
+
+	ret = integrity_snapshot_recheck(cred, &auth);
+	if (ret)
+		goto out;
+	inventory->captured_until_boottime_ns = ktime_get_boottime_ns();
+	if (inventory->captured_until_boottime_ns - inventory->capture_boottime_ns > NSEC_PER_SEC)
+		inventory->flags |= IRREVIA_INVENTORY_STALE;
+	if (copy_to_user_nofault(argument, inventory, sizeof(*inventory)))
+		ret = -EFAULT;
+out:
+	atomic_set_release(&cred->user->irrevia_integrity_report, 0);
+	return ret;
+}
+
 static int integrity_enroll(void __user *arg)
 {
 	struct irrevia_integrity_enroll_v1 request;
@@ -354,6 +493,8 @@ static long integrity_ioctl(struct file *file, unsigned int command, unsigned lo
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
 	case IRREVIA_INTEGRITY_ENROLL:
 		return integrity_enroll((void __user *)arg);
+	case IRREVIA_INTEGRITY_INVENTORY:
+		return integrity_inventory((void __user *)arg);
 #endif
 	default:
 		return -ENOTTY;

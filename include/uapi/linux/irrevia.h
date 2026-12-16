@@ -264,4 +264,131 @@ struct irrevia_broker_enrollment_verdict {
 #define IRREVIA_BROKER_NEXT_ENROLLMENT _IOR(0xe6, 11, struct irrevia_broker_enrollment)
 #define IRREVIA_BROKER_ENROLLMENT_VERDICT _IOW(0xe6, 12, struct irrevia_broker_enrollment_verdict)
 
+#define IRREVIA_INVENTORY_VERSION		1
+#define IRREVIA_INVENTORY_MAX_PROCESSES		128
+#define IRREVIA_INVENTORY_MAX_USB_DEVICES	64
+#define IRREVIA_INVENTORY_MAX_INPUT_DEVICES	64
+#define IRREVIA_INVENTORY_COMM_LEN		16
+#define IRREVIA_INVENTORY_MAX_FIREWIRE_CARDS	16
+#define IRREVIA_INVENTORY_MAX_FIREWIRE_NODES	64
+#define IRREVIA_INVENTORY_MAX_THUNDERBOLT_DOMAINS	16
+
+#define IRREVIA_INVENTORY_PROCESSES_TRUNCATED	(1U << 0)
+#define IRREVIA_INVENTORY_PROCESSES_INCOMPLETE	(1U << 1)
+#define IRREVIA_INVENTORY_USB_TRUNCATED		(1U << 2)
+#define IRREVIA_INVENTORY_USB_INCOMPLETE		(1U << 3)
+#define IRREVIA_INVENTORY_INPUT_TRUNCATED	(1U << 4)
+#define IRREVIA_INVENTORY_STALE			(1U << 5)
+#define IRREVIA_INVENTORY_FIREWIRE_TRUNCATED	(1U << 6)
+#define IRREVIA_INVENTORY_FIREWIRE_INCOMPLETE	(1U << 7)
+#define IRREVIA_INVENTORY_THUNDERBOLT_TRUNCATED	(1U << 8)
+#define IRREVIA_INVENTORY_THUNDERBOLT_INCOMPLETE	(1U << 9)
+#define IRREVIA_INVENTORY_EXTERNAL_DMA_INCOMPLETE (1U << 10)
+
+#define IRREVIA_INVENTORY_IMAGE_KNOWN		(1U << 0)
+
+struct irrevia_inventory_process_v1 {
+	__s32 pid;	/* Thread-group ID in the caller's PID namespace. */
+	__u32 flags;	/* IRREVIA_INVENTORY_IMAGE_KNOWN. */
+	char comm[IRREVIA_INVENTORY_COMM_LEN];
+	__u8 image_sha384[IRREVIA_INTEGRITY_IMAGE_ID_LEN];
+};
+
+struct irrevia_inventory_usb_v1 {
+	__u16 vendor;
+	__u16 product;
+	__u16 device_version;
+	__u16 bus;
+	__u8 address;
+	__u8 device_class;
+	__u8 device_subclass;
+	__u8 device_protocol;
+	__u32 reserved;
+};
+
+struct irrevia_inventory_input_v1 {
+	__u16 bus;	/* BUS_* from linux/input.h. */
+	__u16 vendor;
+	__u16 product;
+	__u16 device_version;
+	__u32 event_types;	/* Supported EV_* types, one bit per type. */
+	__u32 reserved;
+};
+
+struct irrevia_inventory_firewire_card_v1 {
+	__u32 card;
+	__u32 unfiltered_dma;	/* enum irrevia_integrity_state */
+};
+
+#define IRREVIA_FIREWIRE_VENDOR_KNOWN	(1U << 0)
+#define IRREVIA_FIREWIRE_MODEL_KNOWN	(1U << 1)
+
+struct irrevia_inventory_firewire_node_v1 {
+	__u32 card;
+	__u16 node_id;
+	__u16 flags;	/* IRREVIA_FIREWIRE_* */
+	__u32 vendor;
+	__u32 model;
+};
+
+enum irrevia_thunderbolt_security {
+	IRREVIA_THUNDERBOLT_SECURITY_UNKNOWN,
+	IRREVIA_THUNDERBOLT_SECURITY_NONE,
+	IRREVIA_THUNDERBOLT_SECURITY_USER,
+	IRREVIA_THUNDERBOLT_SECURITY_SECURE,
+	IRREVIA_THUNDERBOLT_SECURITY_DPONLY,
+	IRREVIA_THUNDERBOLT_SECURITY_USBONLY,
+	IRREVIA_THUNDERBOLT_SECURITY_NOPCIE,
+};
+
+enum irrevia_thunderbolt_connection_manager {
+	IRREVIA_THUNDERBOLT_CM_UNKNOWN,
+	IRREVIA_THUNDERBOLT_CM_FIRMWARE,
+	IRREVIA_THUNDERBOLT_CM_KERNEL,
+};
+
+struct irrevia_inventory_thunderbolt_v1 {
+	__u32 domain;
+	__u32 security_level;		/* enum irrevia_thunderbolt_security */
+	__u32 connection_manager;	/* enum irrevia_thunderbolt_connection_manager */
+	__u32 iommu_dma_protection;	/* Thunderbolt driver's domain-level indicator. */
+	__u32 firmware_preboot_dma;	/* Firmware indication, when available. */
+	__u32 reserved;
+};
+
+struct irrevia_integrity_inventory_v1 {
+	__u32 version;		/* Input, IRREVIA_INVENTORY_VERSION. */
+	__u32 flags;		/* Zero on input, IRREVIA_INVENTORY_* on output. */
+	__aligned_u64 capture_boottime_ns;
+	__aligned_u64 captured_until_boottime_ns;
+	__aligned_u64 policy_generation;
+	__u32 process_count;
+	__u32 usb_count;
+	__u32 input_count;
+	__u32 usb_state;		/* enum irrevia_integrity_state */
+	__u32 input_state;	/* enum irrevia_integrity_state */
+	__u32 firewire_card_count;
+	__u32 firewire_node_count;
+	__u32 firewire_state;
+	__u32 thunderbolt_count;
+	__u32 thunderbolt_state;
+	__u32 external_dma_state;
+	__u32 external_dma_paging;
+	__u32 external_dma_identity;
+	__u32 external_dma_blocked;
+	__u32 external_dma_unknown;
+	__u32 reserved[3];
+	struct irrevia_inventory_process_v1 processes[IRREVIA_INVENTORY_MAX_PROCESSES];
+	struct irrevia_inventory_usb_v1 usb_devices[IRREVIA_INVENTORY_MAX_USB_DEVICES];
+	struct irrevia_inventory_input_v1 input_devices[IRREVIA_INVENTORY_MAX_INPUT_DEVICES];
+	struct irrevia_inventory_firewire_card_v1
+		firewire_cards[IRREVIA_INVENTORY_MAX_FIREWIRE_CARDS];
+	struct irrevia_inventory_firewire_node_v1
+		firewire_nodes[IRREVIA_INVENTORY_MAX_FIREWIRE_NODES];
+	struct irrevia_inventory_thunderbolt_v1
+		thunderbolt_domains[IRREVIA_INVENTORY_MAX_THUNDERBOLT_DOMAINS];
+};
+
+#define IRREVIA_INTEGRITY_INVENTORY _IOWR(0xe6, 13, struct irrevia_integrity_inventory_v1)
+
 #endif /* _UAPI_LINUX_IRREVIA_H */

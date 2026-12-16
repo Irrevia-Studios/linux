@@ -8,7 +8,9 @@
 
 #include <linux/device.h>
 #include <linux/idr.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/module.h>
+#include <linux/pci.h>
 #include <linux/pm_runtime.h>
 #include <linux/slab.h>
 #include <linux/random.h>
@@ -332,6 +334,79 @@ const struct device_type tb_domain_type = {
 	.name = "thunderbolt_domain",
 	.release = tb_domain_release,
 };
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+#define IRREVIA_THUNDERBOLT_SCAN_LIMIT 512
+
+static const u32 inventory_security_levels[] = {
+	[TB_SECURITY_NONE] = IRREVIA_THUNDERBOLT_SECURITY_NONE,
+	[TB_SECURITY_USER] = IRREVIA_THUNDERBOLT_SECURITY_USER,
+	[TB_SECURITY_SECURE] = IRREVIA_THUNDERBOLT_SECURITY_SECURE,
+	[TB_SECURITY_DPONLY] = IRREVIA_THUNDERBOLT_SECURITY_DPONLY,
+	[TB_SECURITY_USBONLY] = IRREVIA_THUNDERBOLT_SECURITY_USBONLY,
+	[TB_SECURITY_NOPCIE] = IRREVIA_THUNDERBOLT_SECURITY_NOPCIE,
+};
+
+struct irrevia_thunderbolt_scan {
+	struct irrevia_integrity_inventory_v1 *inventory;
+	unsigned int scanned;
+};
+
+static int inventory_thunderbolt_domain(struct device *dev, void *data)
+{
+	struct irrevia_thunderbolt_scan *scan = data;
+	struct irrevia_integrity_inventory_v1 *inventory = scan->inventory;
+	struct irrevia_inventory_thunderbolt_v1 *record;
+	struct tb *tb;
+	unsigned int level;
+
+	if (++scan->scanned > IRREVIA_THUNDERBOLT_SCAN_LIMIT)
+		goto truncated;
+	if (dev->type != &tb_domain_type)
+		return 0;
+	if (inventory->thunderbolt_count == IRREVIA_INVENTORY_MAX_THUNDERBOLT_DOMAINS)
+		goto truncated;
+	tb = container_of(dev, struct tb, dev);
+	if (!mutex_trylock(&tb->lock)) {
+		inventory->flags |= IRREVIA_INVENTORY_THUNDERBOLT_INCOMPLETE;
+		return 0;
+	}
+	record = &inventory->thunderbolt_domains[inventory->thunderbolt_count++];
+	record->domain = tb->index;
+	level = tb->security_level;
+	if (level < ARRAY_SIZE(inventory_security_levels))
+		record->security_level = inventory_security_levels[level];
+	if (tb->root_switch)
+		record->connection_manager = tb_switch_is_icm(tb->root_switch) ?
+			IRREVIA_THUNDERBOLT_CM_FIRMWARE : IRREVIA_THUNDERBOLT_CM_KERNEL;
+	if (!IS_ENABLED(CONFIG_IOMMU_API)) {
+		record->iommu_dma_protection = IRREVIA_INTEGRITY_UNSUPPORTED;
+	} else if (dev_is_pci(tb->nhi->dev)) {
+		bool protected = tb->nhi->iommu_dma_protection;
+
+		record->iommu_dma_protection = protected ? IRREVIA_INTEGRITY_ENABLED :
+							  IRREVIA_INTEGRITY_DISABLED;
+		/* The PCI NHI requires a firmware pre-boot protection indication. */
+		if (protected)
+			record->firmware_preboot_dma = IRREVIA_INTEGRITY_ENABLED;
+	}
+	mutex_unlock(&tb->lock);
+	return 0;
+
+truncated:
+	inventory->flags |= IRREVIA_INVENTORY_THUNDERBOLT_TRUNCATED;
+	return 1;
+}
+
+void irrevia_integrity_thunderbolt_inventory(struct irrevia_integrity_inventory_v1 *inventory)
+{
+	struct irrevia_thunderbolt_scan scan = { .inventory = inventory };
+
+	if (bus_for_each_dev(&tb_bus_type, NULL, &scan, inventory_thunderbolt_domain) >= 0)
+		inventory->thunderbolt_state = IRREVIA_INTEGRITY_ENABLED;
+}
+EXPORT_SYMBOL_GPL(irrevia_integrity_thunderbolt_inventory);
+#endif
 
 static bool tb_domain_event_cb(void *data, enum tb_cfg_pkg_type type,
 			       const void *buf, size_t size)

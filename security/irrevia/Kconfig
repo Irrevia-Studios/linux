@@ -141,10 +141,11 @@ config SECURITY_IRREVIA_PROCESS_ENROLLMENT
 	help
 	  Allow applications to enroll after consent from the authenticated
 	  Irrevia permissions broker. A process keeps its protection across
-	  fork and exec. Enrollment requires active boot integrity and
-	  disables userspace perf event opens for that boot. Uprobes must
-	  be disabled because their output can expose protected state
-	  outside the current observation guards.
+	  fork and exec. Enrolled applications with a live report grant can
+	  query the process and device inventory. Enrollment requires active
+	  boot integrity and disables userspace perf event opens for that boot.
+	  Uprobes must be disabled because their output can expose protected
+	  state outside the current observation guards.
 
 config SECURITY_IRREVIA_SCOPED_STORAGE
 	bool "Enforce Irrevia file grants on managed data filesystems"

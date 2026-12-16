@@ -3589,6 +3589,10 @@ static int pci_probe(struct pci_dev *dev,
 	if (ohci == NULL)
 		return -ENOMEM;
 	fw_card_initialize(&ohci->card, &ohci_driver, &dev->dev);
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	ohci->card.unfiltered_dma_known = true;
+	ohci->card.unfiltered_dma = param_remote_dma;
+#endif
 	pci_set_drvdata(dev, ohci);
 	pmac_ohci_on(dev);
 	devres_add(&dev->dev, ohci);

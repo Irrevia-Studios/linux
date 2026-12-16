@@ -7,6 +7,10 @@
 
 unsigned int irrevia_integrity_secure_boot(void);
 unsigned int irrevia_integrity_lockdown(void);
+void irrevia_integrity_usb_inventory(struct irrevia_integrity_inventory_v1 *inventory);
+void irrevia_integrity_input_inventory(struct irrevia_integrity_inventory_v1 *inventory);
+void irrevia_integrity_firewire_inventory(struct irrevia_integrity_inventory_v1 *inventory);
+void irrevia_integrity_thunderbolt_inventory(struct irrevia_integrity_inventory_v1 *inventory);
 
 #ifdef CONFIG_SECURITY_IPE
 void irrevia_integrity_ipe(struct irrevia_integrity_report_v2 *report);
@@ -57,10 +61,16 @@ static inline unsigned int irrevia_integrity_kexec(void)
 
 #ifdef CONFIG_IOMMU_API
 void irrevia_integrity_dma(struct irrevia_integrity_report_v1 *report);
+void irrevia_integrity_external_dma(struct irrevia_integrity_inventory_v1 *inventory);
 #else
 static inline void irrevia_integrity_dma(struct irrevia_integrity_report_v1 *report)
 {
 	report->iommu_registered = IRREVIA_INTEGRITY_UNSUPPORTED;
+}
+
+static inline void irrevia_integrity_external_dma(struct irrevia_integrity_inventory_v1 *inventory)
+{
+	inventory->external_dma_state = IRREVIA_INTEGRITY_UNSUPPORTED;
 }
 #endif
 

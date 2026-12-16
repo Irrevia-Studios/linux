@@ -702,6 +702,84 @@ snapshot at a time. A caller can retry after ``EAGAIN``. The last grant
 check can return ``ESTALE`` if the broker changes the grant during capture.
 This interface supports a single bounded read per request.
 
+Process and device inventory
+----------------------------
+
+An enrolled application with a live ``IRREVIA_PERMISSION_INTEGRITY_REPORT``
+grant can issue ``IRREVIA_INTEGRITY_INVENTORY`` on the same read-only device.
+Use a ``struct irrevia_integrity_inventory_v1`` with ``version`` set to
+``IRREVIA_INVENTORY_VERSION`` and ``flags`` set to zero. The ioctl returns an
+output snapshot through the supplied buffer. A plain ``read(2)`` on the
+descriptor returns ``EINVAL``. An inventory ioctl without enrollment, a live
+grant, or the opener's process and credentials returns ``EACCES`` when the
+enrollment profile is enabled.
+
+The snapshot lists up to 128 thread groups visible in the caller's PID
+namespace that match its user namespace, real UID and effective UID. Each
+record contains the PID, the task's display label (``comm``), and the SHA-384
+of its exec-time image when the kernel has that evidence. The corresponding
+image flag marks when the digest is available. A process can change its
+display label. The exec-time digest identifies the measured image.
+
+The USB inventory lists up to 64 enumerated devices with their bus and
+address, vendor and product IDs, device version, and device class codes.
+It excludes controller root hubs. The input inventory lists up to 64
+registered devices, including virtual input devices. Each record contains
+the input bus type, vendor and product IDs, device version and a supported
+event-type mask. The ABI exports device metadata and capability types and
+excludes USB strings, serial numbers and input events.
+
+The FireWire inventory lists registered controllers and connected remote
+nodes. It reports the controller and bus node identifiers and vendor and
+model IDs when present in the configuration ROM. The OHCI controller row
+reports the driver's unfiltered remote DMA setting. A filtered configuration
+can still allow node-specific physical DMA.
+
+The Thunderbolt and USB4 inventory lists the active domains and their
+security modes: none, user authorization, secure connect, DisplayPort only,
+USB only, or PCIe tunneling disabled. It identifies the firmware or kernel
+connection manager when the active host router is available. The
+``iommu_dma_protection`` field is the same domain-level indication the
+Thunderbolt driver exposes in sysfs. For PCI hosts the driver derives it
+from a firmware-marked external-facing port with pre-boot IOMMU protection
+capability in the host interface's PCI hierarchy. A positive indication
+also supplies the firmware pre-boot DMA field. Other firmware settings
+remain unknown through this interface.
+
+The external PCI DMA counts sample the current domains of non-bridge devices
+Linux classifies as untrusted. They distinguish paging translation, identity
+mapping, blocked DMA and unknown state. Devices without an observed hardware
+IOMMU group contribute to the unknown count. The counts describe observed
+PCI devices, while the Thunderbolt driver indication describes domain-level
+platform support. Physical port-to-device associations depend on the
+platform firmware and hardware topology.
+
+The availability fields distinguish an operational collector, a disabled
+USB core, an omitted subsystem and an unavailable registry. A supported
+collector can return an empty list. Truncation flags indicate the output and
+scan limits. Incomplete flags indicate a process credential change during
+capture, a busy registry or device lock, or incomplete IOMMU traversal.
+Timestamps delimit the snapshot. A flag marks captures that took longer than
+one second. Each query uses the same broker generation checks and per-UID
+concurrency limit as the integrity report.
+
+For example, a client in the signed test guest recorded the following
+results. The successful ioctl returned binary records which the client
+displayed as text::
+
+    read(fd, buf, 1) = -1 EINVAL (Invalid argument)
+    ioctl(INVENTORY) before enrollment = -1 EACCES (Permission denied)
+    ioctl(INVENTORY) after enrollment + report grant = 0
+    Same-account processes: 2
+      PID 84  testapp  image SHA-384: available
+      PID 85  inv-peer  image SHA-384: available
+    USB devices: 1
+      001:002  0627:0001  class=0x00
+    Input devices: 4
+    FireWire: available, 0 controllers, 0 remote nodes
+    Thunderbolt: available, 0 domains
+    External PCI DMA: 0 translated, 0 identity, 0 blocked, 0 unknown
+
 Process enrollment
 ------------------
 
