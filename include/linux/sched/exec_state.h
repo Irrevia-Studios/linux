@@ -19,6 +19,12 @@ struct task_exec_state {
 #ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
 	bool			ptrace_observed;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+	bool			external_observed;
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	bool			integrity_enrolled;
+#endif
 	struct rcu_head		rcu;
 };
 
@@ -42,6 +48,50 @@ static inline void task_exec_state_inherit_ptrace(struct task_struct *child) {}
 static inline int task_exec_state_ptrace_observed(const struct task_struct *task)
 {
 	return -1;
+}
+#endif
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+void task_exec_state_mark_observed(struct task_struct *task);
+bool task_exec_state_observed(const struct task_struct *task);
+#else
+static inline void task_exec_state_mark_observed(struct task_struct *task) {}
+#endif
+
+struct mm_struct;
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+bool task_exec_state_enrolled(const struct task_struct *task);
+int task_exec_state_enroll(void);
+int task_exec_state_admit_observer(struct task_struct *task);
+int task_exec_state_begin_observation(struct task_struct *task);
+void task_exec_state_end_observation(struct task_struct *task, bool observed);
+bool task_exec_state_mm_guarded(struct mm_struct *mm);
+#else
+static inline bool task_exec_state_enrolled(const struct task_struct *task)
+{
+	return false;
+}
+
+static inline int task_exec_state_admit_observer(struct task_struct *task)
+{
+	return 0;
+}
+
+static inline int task_exec_state_begin_observation(struct task_struct *task)
+{
+	return 0;
+}
+
+static inline void task_exec_state_end_observation(struct task_struct *task, bool observed)
+{
+	if (observed)
+		task_exec_state_mark_observed(task);
+}
+
+static inline bool task_exec_state_mm_guarded(struct mm_struct *mm)
+{
+	return false;
 }
 #endif
 

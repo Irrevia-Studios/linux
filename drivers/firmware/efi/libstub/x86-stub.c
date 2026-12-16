@@ -1027,6 +1027,7 @@ void __noreturn efi_stub_entry(efi_handle_t handle,
 	setup_quirks(boot_params);
 
 	setup_unaccepted_memory();
+	efi_setup_hsti(boot_params);
 
 	status = exit_boot(boot_params, handle);
 	if (status != EFI_SUCCESS) {

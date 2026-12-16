@@ -62,6 +62,7 @@
 #include <linux/debugfs.h>
 #include <linux/execmem.h>
 #include <linux/error-injection.h>
+#include <linux/irrevia_integrity.h>
 #include <uapi/linux/module.h>
 #include "internal.h"
 
@@ -77,6 +78,42 @@
  */
 DEFINE_MUTEX(module_mutex);
 LIST_HEAD(modules);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+void irrevia_integrity_modules(struct irrevia_integrity_report_v1 *report)
+{
+	struct irrevia_integrity_module_v1 *record;
+	struct module *mod;
+	unsigned int scanned = 0;
+	unsigned long taints;
+
+	guard(rcu)();
+	list_for_each_entry_rcu(mod, &modules, list) {
+		if (++scanned > 4 * IRREVIA_INTEGRITY_MAX_MODULES)
+			goto truncated;
+		if (READ_ONCE(mod->state) != MODULE_STATE_LIVE)
+			continue;
+		if (report->module_count == IRREVIA_INTEGRITY_MAX_MODULES)
+			goto truncated;
+		record = &report->modules[report->module_count++];
+		strscpy(record->name, mod->name, sizeof(record->name));
+		if (IS_ENABLED(CONFIG_MODULE_SIG))
+			record->signature_verified = module_sig_ok(mod) ?
+				IRREVIA_INTEGRITY_ENABLED : IRREVIA_INTEGRITY_DISABLED;
+		else
+			record->signature_verified = IRREVIA_INTEGRITY_UNSUPPORTED;
+		taints = READ_ONCE(mod->taints);
+		if (taints & BIT(TAINT_OOT_MODULE))
+			record->flags |= IRREVIA_MODULE_OUT_OF_TREE;
+		if (taints & BIT(TAINT_UNSIGNED_MODULE))
+			record->flags |= IRREVIA_MODULE_UNSIGNED;
+	}
+	return;
+
+truncated:
+	report->flags |= IRREVIA_REPORT_MODULES_TRUNCATED;
+}
+#endif
 
 /* Work queue for freeing init sections in success case */
 static void do_free_init(struct work_struct *w);

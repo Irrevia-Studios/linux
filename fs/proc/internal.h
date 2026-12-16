@@ -403,6 +403,7 @@ struct proc_maps_private {
 } __randomize_layout;
 
 struct mm_struct *proc_mem_open(struct inode *inode, unsigned int mode);
+int proc_integrity_admit(struct inode *inode);
 ssize_t proc_maps_read(struct file *file, char __user *buf, size_t count,
 		       loff_t *pos);
 loff_t proc_maps_lseek(struct file *file, loff_t offset, int whence);

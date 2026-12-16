@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/sched/signal.h>
+#include <linux/sched/exec_state.h>
 #include <linux/errno.h>
 #include <linux/dcache.h>
 #include <linux/path.h>
@@ -77,6 +78,21 @@ static int seq_fdinfo_open(struct inode *inode, struct file *file)
 	return single_open(file, seq_show, inode);
 }
 
+static ssize_t proc_fdinfo_read(struct file *file, char __user *buf, size_t count,
+				loff_t *pos)
+{
+	int ret = count ? proc_integrity_admit(file_inode(file)) : 0;
+
+	return ret ?: seq_read(file, buf, count, pos);
+}
+
+static loff_t proc_fdinfo_lseek(struct file *file, loff_t offset, int whence)
+{
+	int ret = proc_integrity_admit(file_inode(file));
+
+	return ret ?: seq_lseek(file, offset, whence);
+}
+
 /*
  * Shared /proc/pid/fdinfo and /proc/pid/fdinfo/fd permission helper to ensure
  * that the current task has PTRACE_MODE_READ in addition to the normal
@@ -105,10 +121,10 @@ static const struct inode_operations proc_fdinfo_file_inode_operations = {
 	.setattr	= proc_nochmod_setattr,
 };
 
-static const struct file_operations proc_fdinfo_file_operations = {
+const struct file_operations proc_fdinfo_file_operations = {
 	.open		= seq_fdinfo_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
+	.read		= proc_fdinfo_read,
+	.llseek		= proc_fdinfo_lseek,
 	.release	= single_release,
 };
 
@@ -248,6 +264,10 @@ static int proc_readfd_common(struct file *file, struct dir_context *ctx,
 
 	if (!p)
 		return -ENOENT;
+	if (task_exec_state_admit_observer(p)) {
+		put_task_struct(p);
+		return -EACCES;
+	}
 
 	if (!dir_emit_dots(file, ctx))
 		goto out;

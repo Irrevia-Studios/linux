@@ -122,6 +122,10 @@ struct fw_card {
 
 	int index;
 	struct list_head link;
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	bool unfiltered_dma_known;
+	bool unfiltered_dma;
+#endif
 
 	struct delayed_work br_work; /* bus reset job */
 	bool br_short;

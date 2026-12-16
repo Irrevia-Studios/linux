@@ -31,6 +31,7 @@
 #include <linux/slab.h>
 #include <linux/kmod.h>
 #include <linux/init.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/spinlock.h>
 #include <linux/errno.h>
 #include <linux/usb.h>
@@ -475,6 +476,68 @@ int usb_for_each_dev(void *data, int (*fn)(struct usb_device *, void *))
 	return bus_for_each_dev(&usb_bus_type, NULL, &arg, __each_dev);
 }
 EXPORT_SYMBOL_GPL(usb_for_each_dev);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+#define IRREVIA_USB_SCAN_LIMIT 512
+
+struct irrevia_usb_scan {
+	struct irrevia_integrity_inventory_v1 *inventory;
+	unsigned int scanned;
+};
+
+static int irrevia_usb_device(struct device *dev, void *data)
+{
+	struct irrevia_usb_scan *scan = data;
+	struct irrevia_integrity_inventory_v1 *inventory = scan->inventory;
+	struct irrevia_inventory_usb_v1 *record;
+	struct usb_device *udev;
+
+	if (++scan->scanned > IRREVIA_USB_SCAN_LIMIT)
+		goto truncated;
+	if (!is_usb_device(dev))
+		return 0;
+	udev = to_usb_device(dev);
+	if (!udev->parent || READ_ONCE(udev->state) == USB_STATE_NOTATTACHED)
+		return 0;
+	if (inventory->usb_count == IRREVIA_INVENTORY_MAX_USB_DEVICES)
+		goto truncated;
+
+	if (!usb_trylock_device(udev)) {
+		inventory->flags |= IRREVIA_INVENTORY_USB_INCOMPLETE;
+		return 0;
+	}
+	if (READ_ONCE(udev->state) != USB_STATE_NOTATTACHED && udev->devnum > 0) {
+		record = &inventory->usb_devices[inventory->usb_count++];
+		record->vendor = le16_to_cpu(udev->descriptor.idVendor);
+		record->product = le16_to_cpu(udev->descriptor.idProduct);
+		record->device_version = le16_to_cpu(udev->descriptor.bcdDevice);
+		record->bus = udev->bus->busnum;
+		record->address = udev->devnum;
+		record->device_class = udev->descriptor.bDeviceClass;
+		record->device_subclass = udev->descriptor.bDeviceSubClass;
+		record->device_protocol = udev->descriptor.bDeviceProtocol;
+	}
+	usb_unlock_device(udev);
+	return 0;
+
+truncated:
+	inventory->flags |= IRREVIA_INVENTORY_USB_TRUNCATED;
+	return 1;
+}
+
+void irrevia_integrity_usb_inventory(struct irrevia_integrity_inventory_v1 *inventory)
+{
+	struct irrevia_usb_scan scan = { .inventory = inventory };
+
+	if (usb_disabled()) {
+		inventory->usb_state = IRREVIA_INTEGRITY_DISABLED;
+		return;
+	}
+	if (bus_for_each_dev(&usb_bus_type, NULL, &scan, irrevia_usb_device) >= 0)
+		inventory->usb_state = IRREVIA_INTEGRITY_ENABLED;
+}
+EXPORT_SYMBOL_GPL(irrevia_integrity_usb_inventory);
+#endif
 
 /**
  * usb_release_dev - free a usb device structure when all users of it are finished.

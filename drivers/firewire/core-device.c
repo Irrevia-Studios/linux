@@ -12,6 +12,7 @@
 #include <linux/errno.h>
 #include <linux/firewire.h>
 #include <linux/firewire-constants.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/jiffies.h>
 #include <linux/kobject.h>
 #include <linux/list.h>
@@ -977,6 +978,81 @@ static bool is_fw_device(const struct device *dev)
 {
 	return dev->type == &fw_device_type;
 }
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+#define IRREVIA_FIREWIRE_SCAN_LIMIT 512
+
+struct irrevia_firewire_scan {
+	struct irrevia_integrity_inventory_v1 *inventory;
+	unsigned int scanned;
+};
+
+static void inventory_node_ids(const struct fw_device *device,
+			       struct irrevia_inventory_firewire_node_v1 *record)
+{
+	const u32 *dir;
+	u32 entries;
+	unsigned int i;
+
+	lockdep_assert_held(&fw_device_rwsem);
+	if (device->config_rom_length <= ROOT_DIR_OFFSET)
+		return;
+	dir = device->config_rom + ROOT_DIR_OFFSET;
+	entries = min_t(size_t, dir[0] >> 16, device->config_rom_length - ROOT_DIR_OFFSET - 1);
+	for (i = 1; i <= entries; i++) {
+		u32 key = dir[i] >> 24;
+		u32 value = dir[i] & 0xffffff;
+
+		if (key == CSR_VENDOR) {
+			record->vendor = value;
+			record->flags |= IRREVIA_FIREWIRE_VENDOR_KNOWN;
+		} else if (key == CSR_MODEL) {
+			record->model = value;
+			record->flags |= IRREVIA_FIREWIRE_MODEL_KNOWN;
+		}
+	}
+}
+
+static int inventory_firewire_node(struct device *dev, void *data)
+{
+	struct irrevia_firewire_scan *scan = data;
+	struct irrevia_integrity_inventory_v1 *inventory = scan->inventory;
+	struct irrevia_inventory_firewire_node_v1 *record;
+	struct fw_device *device;
+
+	if (++scan->scanned > IRREVIA_FIREWIRE_SCAN_LIMIT)
+		goto truncated;
+	if (!is_fw_device(dev))
+		return 0;
+	device = fw_device(dev);
+	if (device->is_local || atomic_read(&device->state) != FW_DEVICE_RUNNING)
+		return 0;
+	if (inventory->firewire_node_count == IRREVIA_INVENTORY_MAX_FIREWIRE_NODES)
+		goto truncated;
+	record = &inventory->firewire_nodes[inventory->firewire_node_count++];
+	record->card = device->card->index;
+	record->node_id = READ_ONCE(device->node_id);
+	if (down_read_trylock(&fw_device_rwsem)) {
+		inventory_node_ids(device, record);
+		up_read(&fw_device_rwsem);
+	} else {
+		inventory->flags |= IRREVIA_INVENTORY_FIREWIRE_INCOMPLETE;
+	}
+	return 0;
+
+truncated:
+	inventory->flags |= IRREVIA_INVENTORY_FIREWIRE_TRUNCATED;
+	return 1;
+}
+
+void fw_integrity_inventory_nodes(struct irrevia_integrity_inventory_v1 *inventory)
+{
+	struct irrevia_firewire_scan scan = { .inventory = inventory };
+
+	if (bus_for_each_dev(&fw_bus_type, NULL, &scan, inventory_firewire_node) >= 0)
+		inventory->firewire_state = IRREVIA_INTEGRITY_ENABLED;
+}
+#endif
 
 static int update_unit(struct device *dev, void *data)
 {

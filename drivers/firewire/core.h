@@ -23,6 +23,11 @@ struct fw_iso_context;
 struct fw_iso_packet;
 struct fw_node;
 struct fw_packet;
+struct irrevia_integrity_inventory_v1;
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+void fw_integrity_inventory_nodes(struct irrevia_integrity_inventory_v1 *inventory);
+#endif
 
 
 /* -card */

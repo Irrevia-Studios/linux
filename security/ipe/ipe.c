@@ -3,6 +3,7 @@
  * Copyright (C) 2020-2024 Microsoft Corporation. All rights reserved.
  */
 #include <linux/init.h>
+#include <linux/irrevia_integrity.h>
 #include <uapi/linux/lsm.h>
 
 #include "ipe.h"
@@ -11,6 +12,18 @@
 
 extern const char *const ipe_boot_policy;
 bool ipe_enabled;
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+void irrevia_integrity_ipe(struct irrevia_integrity_report_v2 *report)
+{
+	bool active = ipe_enabled && rcu_access_pointer(ipe_active_policy);
+
+	report->ipe_enforcing = active && READ_ONCE(enforce) ?
+		IRREVIA_INTEGRITY_ENABLED : IRREVIA_INTEGRITY_DISABLED;
+	report->ipe_policy_locked = active && READ_ONCE(ipe_policy_locked) ?
+		IRREVIA_INTEGRITY_ENABLED : IRREVIA_INTEGRITY_DISABLED;
+}
+#endif
 
 static struct lsm_blob_sizes ipe_blobs __ro_after_init = {
 	.lbs_superblock = sizeof(struct ipe_superblock),

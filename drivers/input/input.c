@@ -13,6 +13,7 @@
 #include <linux/types.h>
 #include <linux/idr.h>
 #include <linux/input/mt.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/random.h>
@@ -48,6 +49,34 @@ static LIST_HEAD(input_handler_list);
  * input handlers.
  */
 static DEFINE_MUTEX(input_mutex);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+void irrevia_integrity_input_inventory(struct irrevia_integrity_inventory_v1 *inventory)
+{
+	struct input_dev *dev;
+
+	static_assert(EV_CNT <= 32);
+	if (!mutex_trylock(&input_mutex))
+		return;
+	inventory->input_state = IRREVIA_INTEGRITY_ENABLED;
+	list_for_each_entry(dev, &input_dev_list, node) {
+		struct irrevia_inventory_input_v1 *record;
+
+		if (inventory->input_count == IRREVIA_INVENTORY_MAX_INPUT_DEVICES) {
+			inventory->flags |= IRREVIA_INVENTORY_INPUT_TRUNCATED;
+			break;
+		}
+		record = &inventory->input_devices[inventory->input_count++];
+		record->bus = dev->id.bustype;
+		record->vendor = dev->id.vendor;
+		record->product = dev->id.product;
+		record->device_version = dev->id.version;
+		record->event_types = READ_ONCE(dev->evbit[0]);
+	}
+	mutex_unlock(&input_mutex);
+}
+EXPORT_SYMBOL_GPL(irrevia_integrity_input_inventory);
+#endif
 
 static const struct input_value input_value_sync = { EV_SYN, SYN_REPORT, 1 };
 

@@ -7,6 +7,7 @@
 #include <linux/irq.h>
 #include <linux/pci.h>
 #include <linux/irqdomain.h>
+#include <linux/irrevia_integrity.h>
 
 #include <asm/hw_irq.h>
 #include <asm/irq_remapping.h>
@@ -18,6 +19,14 @@
 #include "irq_remapping.h"
 
 int irq_remapping_enabled;
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+unsigned int irrevia_integrity_irq_remapping(void)
+{
+	return READ_ONCE(irq_remapping_enabled) ? IRREVIA_INTEGRITY_ENABLED :
+						 IRREVIA_INTEGRITY_DISABLED;
+}
+#endif
 int irq_remap_broken;
 int disable_sourceid_checking;
 int no_x2apic_optout;

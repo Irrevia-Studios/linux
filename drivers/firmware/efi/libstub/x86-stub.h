@@ -8,10 +8,10 @@ extern const u16 trampoline_ljmp_imm_offset;
 efi_status_t efi_adjust_memory_range_protection(unsigned long start,
 						unsigned long size);
 
+struct boot_params;
+
 #ifdef CONFIG_EFI_MIXED
 #define MIXED_EXTERN	asmlinkage
-
-struct boot_params;
 
 asmlinkage void __noreturn efi_stub_entry(efi_handle_t handle,
 					  efi_system_table_t *sys_table_arg,
@@ -22,6 +22,12 @@ asmlinkage void efi_handover_entry(efi_handle_t handle,
 
 #else
 #define MIXED_EXTERN	static
+#endif
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+void efi_setup_hsti(struct boot_params *boot_params);
+#else
+static inline void efi_setup_hsti(struct boot_params *boot_params) {}
 #endif
 
 #ifdef CONFIG_X86_64

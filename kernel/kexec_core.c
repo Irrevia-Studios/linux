@@ -14,6 +14,7 @@
 #include <linux/fs.h>
 #include <linux/kexec.h>
 #include <linux/irrevia_boot_integrity.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/mutex.h>
 #include <linux/list.h>
 #include <linux/liveupdate.h>
@@ -1051,6 +1052,16 @@ static struct kexec_load_limit load_limit_panic = {
 struct kimage *kexec_image;
 struct kimage *kexec_crash_image;
 static int kexec_load_disabled;
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+unsigned int irrevia_integrity_kexec(void)
+{
+	if (irrevia_boot_integrity_active() || READ_ONCE(kexec_load_disabled))
+		return IRREVIA_INTEGRITY_DISABLED;
+	/* Further restrictions can apply to an individual load. */
+	return IRREVIA_INTEGRITY_UNKNOWN;
+}
+#endif
 
 #ifdef CONFIG_SYSCTL
 static int kexec_limit_handler(const struct ctl_table *table, int write,

@@ -14,6 +14,7 @@
 #include <linux/slab.h>
 #include <linux/list.h>
 #include <linux/kallsyms.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/livepatch.h>
 #include <linux/elf.h>
 #include <linux/moduleloader.h>
@@ -43,6 +44,19 @@ DEFINE_MUTEX(klp_mutex);
  * module still can be loaded.
  */
 LIST_HEAD(klp_patches);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+unsigned int irrevia_integrity_livepatch(void)
+{
+	unsigned int state;
+
+	if (!mutex_trylock(&klp_mutex))
+		return IRREVIA_INTEGRITY_UNKNOWN;
+	state = list_empty(&klp_patches) ? IRREVIA_INTEGRITY_DISABLED : IRREVIA_INTEGRITY_ENABLED;
+	mutex_unlock(&klp_mutex);
+	return state;
+}
+#endif
 
 static struct kobject *klp_root_kobj;
 

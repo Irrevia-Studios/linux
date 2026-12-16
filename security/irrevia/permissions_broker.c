@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0
 
 #include <linux/atomic.h>
+#include <linux/completion.h>
 #include <linux/cred.h>
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/init.h>
+#include <linux/mm.h>
 #include <linux/mutex.h>
+#include <linux/pagemap.h>
 #include <linux/pid.h>
+#include <linux/pid_namespace.h>
+#include <linux/poll.h>
 #include <linux/rcupdate.h>
 #include <linux/sched/exec_state.h>
 #include <linux/sched/signal.h>
+#include <linux/sched/user.h>
 #include <linux/security.h>
 #include <linux/slab.h>
+#include <linux/timekeeping.h>
 #include <linux/uaccess.h>
 #include <uapi/linux/irrevia.h>
 
@@ -50,6 +57,181 @@ static bool irrevia_broker_is_live(const struct irrevia_broker_session *session)
 	rcu_read_unlock();
 	return live;
 }
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+#define IRREVIA_ENROLLMENT_LIMIT 32
+#define IRREVIA_ENROLLMENT_TIMEOUT (5 * HZ)
+
+struct pending_enrollment {
+	struct list_head link;
+	struct completion reply;
+	struct irrevia_broker_enrollment data;
+	struct pid *pid;
+	int result;
+	bool delivered;
+	bool resolved;
+};
+
+static LIST_HEAD(enrollments);
+static DECLARE_WAIT_QUEUE_HEAD(enrollment_wait);
+static unsigned int enrollment_count;
+static u64 enrollment_sequence;
+
+static bool enrollment_session_matches(const struct irrevia_broker_session *session,
+				       u64 generation)
+{
+	lockdep_assert_held(&broker_lock);
+	return session && generation && session->generation == generation &&
+	       irrevia_broker_is_live(session);
+}
+
+static void enrollment_cancel_locked(u64 generation)
+{
+	struct pending_enrollment *pending;
+
+	lockdep_assert_held(&broker_lock);
+	list_for_each_entry(pending, &enrollments, link) {
+		if (pending->data.policy_generation == generation) {
+			pending->result = -ESTALE;
+			if (!pending->resolved) {
+				pending->resolved = true;
+				complete(&pending->reply);
+			}
+		}
+	}
+	wake_up_interruptible_poll(&enrollment_wait, EPOLLHUP);
+}
+
+int irrevia_broker_enroll(void)
+{
+	const struct cred *cred = current_cred();
+	struct irrevia_grants *grants = irrevia_cred_grants(cred);
+	struct pending_enrollment pending = { .result = -EACCES };
+	struct irrevia_broker_session *session;
+	struct file *image, *final_image;
+	u64 grant_generation, final_instance, final_generation, deadline;
+	int ret;
+
+	if (!grants || !irrevia_broker_generation())
+		return -EACCES;
+	ret = irrevia_report_current_image(cred, pending.data.image_sha384);
+	if (ret)
+		return ret;
+	if (atomic_cmpxchg(&cred->user->irrevia_integrity_enrollment, 0, 1))
+		return -EAGAIN;
+	image = get_task_exe_file(current);
+	if (!image) {
+		ret = -ENODATA;
+		goto out_account;
+	}
+	pending.pid = get_pid(task_tgid(current));
+	pending.data.uid = __kuid_val(cred->euid);
+	deadline = ktime_get_boottime_ns() + 5 * NSEC_PER_SEC;
+	init_completion(&pending.reply);
+	irrevia_grants_identity(grants, &pending.data.instance, &grant_generation);
+
+	scoped_guard(mutex, &broker_lock) {
+		session = irrevia_broker_locked_session();
+		if (!session || !enrollment_session_matches(session, session->generation)) {
+			ret = -EACCES;
+			goto out_image;
+		}
+		if (enrollment_count >= IRREVIA_ENROLLMENT_LIMIT) {
+			ret = -EAGAIN;
+			goto out_image;
+		}
+		pending.data.id = ++enrollment_sequence;
+		pending.data.policy_generation = session->generation;
+		list_add_tail(&pending.link, &enrollments);
+		enrollment_count++;
+	}
+	wake_up_interruptible_poll(&enrollment_wait, EPOLLIN | EPOLLRDNORM);
+
+	ret = wait_for_completion_killable_timeout(&pending.reply, IRREVIA_ENROLLMENT_TIMEOUT);
+	final_image = get_task_exe_file(current);
+	scoped_guard(mutex, &broker_lock) {
+		list_del(&pending.link);
+		enrollment_count--;
+		if (!ret || (ret > 0 && ktime_get_boottime_ns() >= deadline)) {
+			ret = -ETIMEDOUT;
+		} else if (ret > 0) {
+			irrevia_grants_identity(grants, &final_instance, &final_generation);
+			session = irrevia_broker_locked_session();
+			if (!enrollment_session_matches(session, pending.data.policy_generation) ||
+			    current_cred() != cred || final_image != image ||
+			    final_instance != pending.data.instance ||
+			    final_generation != grant_generation)
+				ret = -ESTALE;
+			else if (pending.result)
+				ret = pending.result;
+			else
+				ret = task_exec_state_enroll();
+		}
+	}
+	if (final_image)
+		fput(final_image);
+out_image:
+	put_pid(pending.pid);
+	fput(image);
+out_account:
+	atomic_set_release(&cred->user->irrevia_integrity_enrollment, 0);
+	return ret;
+}
+
+static int enrollment_next(struct irrevia_broker_session *session, void __user *arg)
+{
+	struct pending_enrollment *pending;
+
+	if (fault_in_safe_writeable(arg, sizeof(pending->data)))
+		return -EFAULT;
+	guard(mutex)(&broker_lock);
+	if (irrevia_broker_locked_session() != session ||
+	    !enrollment_session_matches(session, session->generation))
+		return -ESTALE;
+	list_for_each_entry(pending, &enrollments, link) {
+		if (pending->delivered || pending->resolved ||
+		    pending->data.policy_generation != session->generation)
+			continue;
+		pending->data.pid = pid_nr_ns(pending->pid, task_active_pid_ns(current));
+		if (!pending->data.pid)
+			continue;
+		if (copy_to_user_nofault(arg, &pending->data, sizeof(pending->data)))
+			return -EFAULT;
+		pending->delivered = true;
+		return 0;
+	}
+	return -EAGAIN;
+}
+
+static int enrollment_verdict(struct irrevia_broker_session *session, void __user *arg)
+{
+	struct irrevia_broker_enrollment_verdict verdict;
+	struct pending_enrollment *pending;
+
+	if (copy_from_user(&verdict, arg, sizeof(verdict)))
+		return -EFAULT;
+	if (!verdict.id || verdict.allow > 1 || verdict.reserved)
+		return -EINVAL;
+	guard(mutex)(&broker_lock);
+	if (irrevia_broker_locked_session() != session ||
+	    !enrollment_session_matches(session, verdict.policy_generation))
+		return -ESTALE;
+	list_for_each_entry(pending, &enrollments, link) {
+		if (pending->data.id != verdict.id || !pending->delivered ||
+		    pending->data.policy_generation != verdict.policy_generation)
+			continue;
+		if (pending->resolved)
+			return -EALREADY;
+		pending->resolved = true;
+		pending->result = verdict.allow ? 0 : -EACCES;
+		complete(&pending->reply);
+		return 0;
+	}
+	return -ESTALE;
+}
+#else
+static inline void enrollment_cancel_locked(u64 generation) {}
+#endif
 
 u64 irrevia_broker_generation(void)
 {
@@ -103,6 +285,8 @@ static int irrevia_broker_open(struct inode *inode, struct file *file)
 	scoped_guard(mutex, &broker_lock) {
 		active = irrevia_broker_locked_session();
 		if (!active || !irrevia_broker_is_live(active)) {
+			if (active)
+				enrollment_cancel_locked(active->generation);
 			rcu_assign_pointer(broker_session, session);
 			file->private_data = session;
 			return 0;
@@ -118,8 +302,10 @@ static int irrevia_broker_release(struct inode *inode, struct file *file)
 	struct irrevia_broker_session *session = file->private_data;
 
 	scoped_guard(mutex, &broker_lock) {
-		if (irrevia_broker_locked_session() == session)
+		if (irrevia_broker_locked_session() == session) {
+			enrollment_cancel_locked(session->generation);
 			RCU_INIT_POINTER(broker_session, NULL);
+		}
 	}
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	synchronize_rcu();
@@ -138,6 +324,7 @@ static int irrevia_broker_flush(struct file *file, fl_owner_t id)
 	if (irrevia_broker_cred_matches(current_cred(), task_tgid(current), session->owner)) {
 		guard(mutex)(&broker_lock);
 		if (irrevia_broker_locked_session() == session) {
+			enrollment_cancel_locked(session->generation);
 			RCU_INIT_POINTER(broker_session, NULL);
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 			wake_up_interruptible_poll(&session->storage.wait, EPOLLHUP);
@@ -222,7 +409,8 @@ static long irrevia_broker_set_grant(struct irrevia_broker_session *session,
 		else if (READ_ONCE(task->flags) & PF_EXITING)
 			ret = -ESRCH;
 		else
-			ret = irrevia_grants_update(irrevia_cred_grants(cred), &request);
+			ret = irrevia_grants_update(irrevia_cred_grants(cred),
+						    &request, task, cred);
 	}
 	put_cred(cred);
 	put_task_struct(task);
@@ -255,19 +443,6 @@ void irrevia_storage_report(const struct path *path,
 		event->pid = get_task_pid(current, PIDTYPE_PID);
 	}
 	wake_up_interruptible_poll(&queue->wait, EPOLLIN | EPOLLRDNORM);
-}
-
-static __poll_t irrevia_broker_poll(struct file *file, poll_table *wait)
-{
-	struct irrevia_broker_session *session = file->private_data;
-
-	if (!irrevia_broker_cred_matches(current_cred(), task_tgid(current), session->owner))
-		return EPOLLERR;
-	poll_wait(file, &session->storage.wait, wait);
-	guard(rcu)();
-	if (rcu_dereference(broker_session) != session)
-		return EPOLLHUP;
-	return READ_ONCE(session->storage.count) ? EPOLLIN | EPOLLRDNORM : 0;
 }
 
 static long irrevia_broker_manage_storage(struct irrevia_broker_session *session,
@@ -356,6 +531,39 @@ static long irrevia_broker_bind_file_owner(struct irrevia_broker_session *sessio
 }
 #endif
 
+#if defined(CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE) || \
+	defined(CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT)
+static __poll_t irrevia_broker_poll(struct file *file, poll_table *wait)
+{
+	struct irrevia_broker_session *session = file->private_data;
+	__poll_t events = 0;
+
+	if (!irrevia_broker_cred_matches(current_cred(), task_tgid(current), session->owner))
+		return EPOLLERR;
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+	poll_wait(file, &session->storage.wait, wait);
+	if (READ_ONCE(session->storage.count))
+		events |= EPOLLIN | EPOLLRDNORM;
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	poll_wait(file, &enrollment_wait, wait);
+	scoped_guard(mutex, &broker_lock) {
+		struct pending_enrollment *pending;
+
+		list_for_each_entry(pending, &enrollments, link) {
+			if (!pending->delivered && !pending->resolved &&
+			    pending->data.policy_generation == session->generation) {
+				events |= EPOLLIN | EPOLLRDNORM;
+				break;
+			}
+		}
+	}
+#endif
+	guard(rcu)();
+	return rcu_dereference(broker_session) == session ? events : EPOLLHUP;
+}
+#endif
+
 static long irrevia_broker_ioctl(struct file *file, unsigned int command,
 				 unsigned long argument)
 {
@@ -377,6 +585,7 @@ static long irrevia_broker_ioctl(struct file *file, unsigned int command,
 		if (command == IRREVIA_BROKER_RESET_GRANTS) {
 			if (!session->generation)
 				return -EAGAIN;
+			enrollment_cancel_locked(session->generation);
 			WRITE_ONCE(session->generation, atomic64_inc_return(&policy_sequence));
 			return 0;
 		}
@@ -384,6 +593,12 @@ static long irrevia_broker_ioctl(struct file *file, unsigned int command,
 	}
 	if (command == IRREVIA_BROKER_IDENTITY)
 		return irrevia_broker_read_identity((void __user *)argument);
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	if (command == IRREVIA_BROKER_NEXT_ENROLLMENT)
+		return enrollment_next(session, (void __user *)argument);
+	if (command == IRREVIA_BROKER_ENROLLMENT_VERDICT)
+		return enrollment_verdict(session, (void __user *)argument);
+#endif
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 	if (command == IRREVIA_BROKER_SET_GRANT)
 		return irrevia_broker_set_grant(session, (void __user *)argument);
@@ -408,7 +623,8 @@ static const struct file_operations irrevia_broker_fops = {
 	.release = irrevia_broker_release,
 	.unlocked_ioctl = irrevia_broker_ioctl,
 	.compat_ioctl = compat_ptr_ioctl,
-#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+#if defined(CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE) || \
+	defined(CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT)
 	.poll = irrevia_broker_poll,
 #endif
 };

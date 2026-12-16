@@ -98,6 +98,10 @@ struct signal_struct {
 	int			nr_threads;
 	int			quick_threads;
 	struct list_head	thread_head;
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	/* Protected by exec_state_ptrace_lock. */
+	unsigned int		irrevia_observers;
+#endif
 
 	wait_queue_head_t	wait_chldexit;	/* for wait4() */
 

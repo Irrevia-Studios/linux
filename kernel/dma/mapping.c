@@ -11,6 +11,7 @@
 #include <linux/export.h>
 #include <linux/gfp.h>
 #include <linux/iommu-dma.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/kmsan.h>
 #include <linux/of_device.h>
 #include <linux/slab.h>
@@ -157,6 +158,7 @@ dma_addr_t dma_map_phys(struct device *dev, phys_addr_t phys, size_t size,
 	bool is_mmio = attrs & DMA_ATTR_MMIO;
 	bool is_cc_shared = attrs & DMA_ATTR_CC_SHARED;
 	dma_addr_t addr = DMA_MAPPING_ERROR;
+	bool direct;
 
 	BUG_ON(!valid_dma_direction(dir));
 
@@ -166,16 +168,20 @@ dma_addr_t dma_map_phys(struct device *dev, phys_addr_t phys, size_t size,
 	if (!dev_is_dma_coherent(dev) && (attrs & DMA_ATTR_REQUIRE_COHERENT))
 		return DMA_MAPPING_ERROR;
 
-	if (dma_map_direct(dev, ops) ||
+	direct = dma_map_direct(dev, ops);
+	if (direct ||
 	    (!is_mmio && !is_cc_shared &&
-	     arch_dma_map_phys_direct(dev, phys + size)))
+	     arch_dma_map_phys_direct(dev, phys + size))) {
 		addr = dma_direct_map_phys(dev, phys, size, dir, attrs, true);
-	else if (is_cc_shared)
+		if (direct && !is_mmio && addr != DMA_MAPPING_ERROR)
+			irrevia_integrity_note_unconfined_dma();
+	} else if (is_cc_shared) {
 		return DMA_MAPPING_ERROR;
-	else if (use_dma_iommu(dev))
+	} else if (use_dma_iommu(dev)) {
 		addr = iommu_dma_map_phys(dev, phys, size, dir, attrs);
-	else if (ops->map_phys)
+	} else if (ops->map_phys) {
 		addr = ops->map_phys(dev, phys, size, dir, attrs);
+	}
 
 	if (!is_mmio)
 		kmsan_handle_dma(phys, size, dir);
@@ -241,6 +247,7 @@ static int __dma_map_sg_attrs(struct device *dev, struct scatterlist *sg,
 	 int nents, enum dma_data_direction dir, unsigned long attrs)
 {
 	const struct dma_map_ops *ops = get_dma_ops(dev);
+	bool direct;
 	int ents;
 
 	BUG_ON(!valid_dma_direction(dir));
@@ -251,9 +258,9 @@ static int __dma_map_sg_attrs(struct device *dev, struct scatterlist *sg,
 	if (WARN_ON_ONCE(!dev->dma_mask))
 		return 0;
 
-	if (dma_map_direct(dev, ops) ||
-	    arch_dma_map_sg_direct(dev, sg, nents))
-		ents = dma_direct_map_sg(dev, sg, nents, dir, attrs);
+	direct = dma_map_direct(dev, ops);
+	if (direct || arch_dma_map_sg_direct(dev, sg, nents))
+		ents = dma_direct_map_sg(dev, sg, nents, dir, attrs, direct);
 	else if (use_dma_iommu(dev))
 		ents = iommu_dma_map_sg(dev, sg, nents, dir, attrs);
 	else
@@ -635,6 +642,7 @@ void *dma_alloc_attrs(struct device *dev, size_t size, dma_addr_t *dma_handle,
 {
 	const struct dma_map_ops *ops = get_dma_ops(dev);
 	void *cpu_addr;
+	bool direct;
 
 	WARN_ON_ONCE(!dev->coherent_dma_mask);
 
@@ -664,8 +672,11 @@ void *dma_alloc_attrs(struct device *dev, size_t size, dma_addr_t *dma_handle,
 	/* let the implementation decide on the zone to allocate from: */
 	flag &= ~(__GFP_DMA | __GFP_DMA32 | __GFP_HIGHMEM);
 
-	if (dma_alloc_direct(dev, ops) || arch_dma_alloc_direct(dev)) {
+	direct = dma_alloc_direct(dev, ops);
+	if (direct || arch_dma_alloc_direct(dev)) {
 		cpu_addr = dma_direct_alloc(dev, size, dma_handle, flag, attrs);
+		if (direct && cpu_addr)
+			irrevia_integrity_note_unconfined_dma();
 	} else if (use_dma_iommu(dev)) {
 		cpu_addr = iommu_dma_alloc(dev, size, dma_handle, flag, attrs);
 	} else if (ops->alloc) {
@@ -718,6 +729,7 @@ static struct page *__dma_alloc_pages(struct device *dev, size_t size,
 		dma_addr_t *dma_handle, enum dma_data_direction dir, gfp_t gfp)
 {
 	const struct dma_map_ops *ops = get_dma_ops(dev);
+	struct page *page;
 
 	if (WARN_ON_ONCE(!dev->coherent_dma_mask))
 		return NULL;
@@ -727,8 +739,12 @@ static struct page *__dma_alloc_pages(struct device *dev, size_t size,
 		return NULL;
 
 	size = PAGE_ALIGN(size);
-	if (dma_alloc_direct(dev, ops))
-		return dma_direct_alloc_pages(dev, size, dma_handle, dir, gfp);
+	if (dma_alloc_direct(dev, ops)) {
+		page = dma_direct_alloc_pages(dev, size, dma_handle, dir, gfp);
+		if (page)
+			irrevia_integrity_note_unconfined_dma();
+		return page;
+	}
 	if (use_dma_iommu(dev))
 		return dma_common_alloc_pages(dev, size, dma_handle, dir, gfp);
 	if (!ops->alloc_pages_op)

@@ -324,6 +324,10 @@ static inline u32 efi64_convert_status(efi_status_t status)
 #define __efi64_argmap_get_next(protocol, smbioshandle, type, record, phandle) \
 	((protocol), (smbioshandle), (type), efi64_zero_upper(record), \
 	 efi64_zero_upper(phandle))
+
+/* Adapter Information Protocol */
+#define __efi64_argmap_get_information(protocol, type, info, size) \
+	((protocol), (type), efi64_zero_upper(info), efi64_zero_upper(size))
 /*
  * The macros below handle the plumbing for the argument mapping. To add a
  * mapping for a specific EFI method, simply define a macro

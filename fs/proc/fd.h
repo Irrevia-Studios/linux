@@ -8,6 +8,7 @@ extern const struct file_operations proc_fd_operations;
 extern const struct inode_operations proc_fd_inode_operations;
 
 extern const struct file_operations proc_fdinfo_operations;
+extern const struct file_operations proc_fdinfo_file_operations;
 extern const struct inode_operations proc_fdinfo_inode_operations;
 
 extern int proc_fd_permission(const struct mnt_idmap *idmap,

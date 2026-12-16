@@ -16,6 +16,7 @@
 #include <linux/ima.h>
 #include <linux/init_ohci1394_dma.h>
 #include <linux/initrd.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/iscsi_ibft.h>
 #include <linux/kexec_handover.h>
 #include <linux/memblock.h>
@@ -477,6 +478,26 @@ static void __init add_kho(u64 phys_addr, u32 data_len)
 	early_memunmap(kho, size);
 }
 
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+u8 irrevia_efi_hsti_status __ro_after_init = IRREVIA_HSTI_UNSUPPORTED;
+
+static void __init parse_hsti_status(u64 phys_addr, u32 data_len)
+{
+	u8 *result;
+
+	if (!efi_enabled(EFI_BOOT) || data_len != sizeof(struct setup_data) + sizeof(*result) ||
+	    irrevia_efi_hsti_status != IRREVIA_HSTI_UNSUPPORTED)
+		return;
+
+	result = early_memremap_ro(phys_addr + sizeof(struct setup_data), sizeof(*result));
+	if (!result)
+		return;
+	if (*result == IRREVIA_HSTI_FAILED || *result == IRREVIA_HSTI_PASSED)
+		irrevia_efi_hsti_status = *result;
+	early_memunmap(result, sizeof(*result));
+}
+#endif
+
 static void __init parse_setup_data(void)
 {
 	struct setup_data *data;
@@ -508,6 +529,11 @@ static void __init parse_setup_data(void)
 		case SETUP_KEXEC_KHO:
 			add_kho(pa_data, data_len);
 			break;
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+		case SETUP_HSTI_STATUS:
+			parse_hsti_status(pa_data, data_len);
+			break;
+#endif
 		case SETUP_RNG_SEED:
 			data = early_memremap(pa_data, data_len);
 			add_bootloader_randomness(data->data, data->len);

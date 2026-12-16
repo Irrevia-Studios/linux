@@ -124,6 +124,29 @@ config SECURITY_IRREVIA_APP_GRANTS
 	  service must implement the grant interface before enabling this
 	  option in a deployment.
 
+config SECURITY_IRREVIA_PROCESS_INTEGRITY
+	bool "Report Irrevia process integrity to authorized applications"
+	depends on SECURITY_IRREVIA_APP_GRANTS
+	select SECURITY_IRREVIA_PTRACE_EVIDENCE
+	help
+	  Expose bounded, read-only integrity snapshots to applications with
+	  a live grant from the authenticated Irrevia permissions broker.
+	  Add irrevia_process_integrity to the active LSM list to use it.
+	  The report grant is bound to the process and its credentials.
+
+config SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	bool "Allow irreversible Irrevia process protection"
+	depends on SECURITY_IRREVIA_PROCESS_INTEGRITY
+	depends on !UPROBES
+	help
+	  Allow applications to enroll after consent from the authenticated
+	  Irrevia permissions broker. A process keeps its protection across
+	  fork and exec. Enrolled applications with a live report grant can
+	  query the process and device inventory. Enrollment requires active
+	  boot integrity and disables userspace perf event opens for that boot.
+	  Uprobes must be disabled because their output can expose protected
+	  state outside the current observation guards.
+
 config SECURITY_IRREVIA_SCOPED_STORAGE
 	bool "Enforce Irrevia file grants on managed data filesystems"
 	depends on SECURITY_IRREVIA_APP_GRANTS

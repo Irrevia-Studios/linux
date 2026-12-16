@@ -40,6 +40,7 @@
 #include <linux/interval_tree.h>
 #include <linux/iova_bitmap.h>
 #include <linux/iommufd.h>
+#include <linux/irrevia_integrity.h>
 #include "vfio.h"
 
 #define DRIVER_VERSION	"0.3"
@@ -59,6 +60,14 @@ bool vfio_noiommu __read_mostly;
 module_param_named(enable_unsafe_noiommu_mode,
 		   vfio_noiommu, bool, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(enable_unsafe_noiommu_mode, "Enable UNSAFE, no-IOMMU mode.  This mode provides no device isolation, no DMA translation, no host kernel protection, cannot be used for device assignment to virtual machines, requires RAWIO permissions, and will taint the kernel.  If you do not know what this is for, step away. (default: false)");
+
+#if defined(CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY) && IS_BUILTIN(CONFIG_VFIO)
+unsigned int irrevia_integrity_vfio_noiommu(void)
+{
+	return READ_ONCE(vfio_noiommu) ? IRREVIA_INTEGRITY_ENABLED :
+					IRREVIA_INTEGRITY_DISABLED;
+}
+#endif
 #endif
 
 static DEFINE_XARRAY(vfio_device_set_xa);

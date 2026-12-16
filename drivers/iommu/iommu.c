@@ -19,6 +19,7 @@
 #include <linux/host1x_context_bus.h>
 #include <linux/iommu.h>
 #include <linux/iommufd.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/idr.h>
 #include <linux/err.h>
 #include <linux/pci.h>
@@ -3048,6 +3049,15 @@ bool iommu_default_passthrough(void)
 	return iommu_def_domain_type == IOMMU_DOMAIN_IDENTITY;
 }
 EXPORT_SYMBOL_GPL(iommu_default_passthrough);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+unsigned int irrevia_integrity_iommu_registered(void)
+{
+	guard(spinlock)(&iommu_device_lock);
+	return list_empty(&iommu_device_list) ? IRREVIA_INTEGRITY_DISABLED :
+					     IRREVIA_INTEGRITY_ENABLED;
+}
+#endif
 
 static const struct iommu_device *iommu_from_fwnode(const struct fwnode_handle *fwnode)
 {

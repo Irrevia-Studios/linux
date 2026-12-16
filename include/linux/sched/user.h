@@ -34,6 +34,12 @@ struct user_struct {
 #ifdef CONFIG_WATCH_QUEUE
 	atomic_t nr_watches;	/* The number of watches this user currently has */
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+	atomic_t irrevia_integrity_report;
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	atomic_t irrevia_integrity_enrollment;
+#endif
 
 	/* Miscellaneous per-user rate limit */
 	struct ratelimit_state ratelimit;

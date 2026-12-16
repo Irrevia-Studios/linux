@@ -820,6 +820,10 @@ Protocol:	2.09+
   to identify the contents of data; the len is the length of data
   field; the data holds the real payload.
 
+  ``SETUP_HSTI_STATUS`` carries one byte with the Irrevia HSTI result.
+  The EFI stub uses 1 for failed and 2 for passed. The kernel treats the
+  absence of a record as unsupported.
+
   This list may be modified at a number of points during the bootup
   process.  Therefore, when modifying this list one should always make
   sure to consider the case where the linked list already contains

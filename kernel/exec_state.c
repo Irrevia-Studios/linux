@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Copyright (c) 2026 Christian Brauner <brauner@kernel.org> */
+#include <linux/fdtable.h>
 #include <linux/init.h>
+#include <linux/mm.h>
 #include <linux/rcupdate.h>
 #include <linux/refcount.h>
 #include <linux/sched.h>
@@ -14,7 +16,7 @@
 static struct kmem_cache *task_exec_state_cachep __ro_after_init;
 
 #ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
-/* Leaf lock shared by ptrace link publication and exec state replacement. */
+/* Leaf lock shared by observation, fork inheritance and exec replacement. */
 static DEFINE_RAW_SPINLOCK(exec_state_ptrace_lock);
 #endif
 
@@ -48,6 +50,12 @@ struct task_exec_state *alloc_task_exec_state(struct user_namespace *user_ns)
 #ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
 	exec_state->ptrace_observed = false;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+	exec_state->external_observed = false;
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	exec_state->integrity_enrolled = false;
+#endif
 	return exec_state;
 }
 
@@ -75,6 +83,14 @@ struct task_exec_state *task_exec_state_replace(struct task_struct *tsk,
 	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
 	exec_state->ptrace_observed = task_exec_state_rcu(tsk)->ptrace_observed;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+	exec_state->external_observed = task_exec_state_rcu(tsk)->external_observed;
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	exec_state->integrity_enrolled = task_exec_state_rcu(tsk)->integrity_enrolled;
+	if (exec_state->integrity_enrolled)
+		mm_flags_set(MMF_IRREVIA_PROCESS_GUARDED, tsk->mm);
+#endif
 	return rcu_replace_pointer(tsk->exec_state, exec_state, true);
 }
 
@@ -99,14 +115,151 @@ void task_exec_state_inherit_ptrace(struct task_struct *child)
 	/* Current cannot exec during clone, and the child is still private. */
 	parent_state = rcu_dereference_protected(current->exec_state, true);
 	child_state = rcu_dereference_protected(child->exec_state, true);
-	if (child_state != parent_state)
-		child_state->ptrace_observed = READ_ONCE(parent_state->ptrace_observed);
+	if (child_state == parent_state && !IS_ENABLED(CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT))
+		return;
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	if (parent_state != &init_task_exec_state && !parent_state->integrity_enrolled &&
+	    !same_thread_group(current, child) &&
+	    (child_state == parent_state || (child->files && child->files == current->files)))
+		WRITE_ONCE(parent_state->external_observed, true);
+#endif
+	if (child_state == parent_state)
+		return;
+	child_state->ptrace_observed = parent_state->ptrace_observed;
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+	child_state->external_observed = parent_state->external_observed;
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+	child_state->integrity_enrolled = parent_state->integrity_enrolled;
+	if (child_state->integrity_enrolled && child->mm)
+		mm_flags_set(MMF_IRREVIA_PROCESS_GUARDED, child->mm);
+#endif
 }
 
 int task_exec_state_ptrace_observed(const struct task_struct *task)
 {
 	guard(rcu)();
 	return READ_ONCE(task_exec_state_rcu(task)->ptrace_observed);
+}
+#endif
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+static void mark_observed_locked(struct task_struct *task)
+{
+	struct task_exec_state *state = task_exec_state_rcu(task);
+	struct task_struct *leader;
+
+	lockdep_assert_held(&exec_state_ptrace_lock);
+	if (state != &init_task_exec_state)
+		WRITE_ONCE(state->external_observed, true);
+
+	/* Exec can replace the group leader while a thread is being observed. */
+	leader = pid_task(task_tgid(task), PIDTYPE_TGID);
+	if (leader && leader != task) {
+		state = task_exec_state_rcu(leader);
+		if (state != &init_task_exec_state)
+			WRITE_ONCE(state->external_observed, true);
+	}
+}
+
+void task_exec_state_mark_observed(struct task_struct *task)
+{
+	if (same_thread_group(current, task))
+		return;
+	guard(rcu)();
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+	mark_observed_locked(task);
+}
+
+bool task_exec_state_observed(const struct task_struct *task)
+{
+	const struct task_exec_state *state;
+
+	guard(rcu)();
+	state = task_exec_state_rcu(task);
+	return READ_ONCE(state->ptrace_observed) || READ_ONCE(state->external_observed);
+}
+#endif
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
+bool task_exec_state_enrolled(const struct task_struct *task)
+{
+	guard(rcu)();
+	return READ_ONCE(task_exec_state_rcu(task)->integrity_enrolled);
+}
+
+bool task_exec_state_mm_guarded(struct mm_struct *mm)
+{
+	return mm && mm != current->mm && mm_flags_test(MMF_IRREVIA_PROCESS_GUARDED, mm);
+}
+
+int task_exec_state_enroll(void)
+{
+	struct task_exec_state *state;
+	struct mm_struct *mm = current->mm;
+
+	if (!mm || !current->files)
+		return -EINVAL;
+
+	guard(write_lock_irq)(&tasklist_lock);
+	guard(rcu)();
+	guard(raw_spinlock)(&exec_state_ptrace_lock);
+	state = task_exec_state_rcu(current);
+	if (state == &init_task_exec_state)
+		return -EINVAL;
+	if (state->integrity_enrolled)
+		return -EALREADY;
+	if (current->ptrace || state->ptrace_observed || state->external_observed)
+		return -EACCES;
+	if (current->signal->irrevia_observers || !thread_group_empty(current) ||
+	    !list_empty(&current->children) ||
+	    atomic_read(&mm->mm_users) != 1 || atomic_read(&current->files->count) != 1)
+		return -EBUSY;
+	mm_flags_set(MMF_IRREVIA_PROCESS_GUARDED, mm);
+	WRITE_ONCE(state->integrity_enrolled, true);
+	return 0;
+}
+
+int task_exec_state_admit_observer(struct task_struct *task)
+{
+	struct task_exec_state *state;
+
+	if (same_thread_group(current, task))
+		return 0;
+	guard(rcu)();
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+	state = task_exec_state_rcu(task);
+	if (state->integrity_enrolled)
+		return -EACCES;
+	if (state != &init_task_exec_state)
+		WRITE_ONCE(state->external_observed, true);
+	return 0;
+}
+
+/* Keep a one-shot observer accounted for until it can record the outcome. */
+int task_exec_state_begin_observation(struct task_struct *task)
+{
+	if (same_thread_group(current, task))
+		return 0;
+	guard(rcu)();
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+	if (task_exec_state_rcu(task)->integrity_enrolled)
+		return -EACCES;
+	/* The count follows the thread group through exec. */
+	task->signal->irrevia_observers++;
+	return 0;
+}
+
+void task_exec_state_end_observation(struct task_struct *task, bool observed)
+{
+	if (same_thread_group(current, task))
+		return;
+	guard(rcu)();
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+	if (observed)
+		mark_observed_locked(task);
+	task->signal->irrevia_observers--;
 }
 #endif
 
@@ -158,6 +311,8 @@ enum task_dumpable task_exec_state_get_dumpable(struct task_struct *task)
 
 	guard(rcu)();
 	exec_state = rcu_dereference(task->exec_state);
+	if (task_exec_state_enrolled(task))
+		return TASK_DUMPABLE_OFF;
 	return READ_ONCE(exec_state->dumpable);
 }
 

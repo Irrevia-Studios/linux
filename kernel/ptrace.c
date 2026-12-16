@@ -483,7 +483,7 @@ static int ptrace_attach(struct task_struct *task, long request,
 		scoped_guard (write_lock_irq, &tasklist_lock) {
 			if (unlikely(task->exit_state))
 				return -EPERM;
-			if (task->ptrace)
+			if (task->ptrace || task_exec_state_enrolled(task))
 				return -EPERM;
 
 			task->ptrace = flags;
@@ -517,7 +517,7 @@ static int ptrace_traceme(void)
 
 	write_lock_irq(&tasklist_lock);
 	/* Are we already being traced? */
-	if (!current->ptrace) {
+	if (!current->ptrace && !task_exec_state_enrolled(current)) {
 		ret = security_ptrace_traceme(current->parent);
 		/*
 		 * Check PF_EXITING to ensure ->real_parent has not passed

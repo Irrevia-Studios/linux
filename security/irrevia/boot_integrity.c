@@ -6,6 +6,7 @@
 #include <linux/fs.h>
 #include <linux/init.h>
 #include <linux/irrevia_boot_integrity.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/lsm_hooks.h>
 #include <linux/module.h>
 #include <linux/seq_file.h>
@@ -20,6 +21,21 @@ bool irrevia_boot_integrity_active(void)
 {
 	return boot_integrity;
 }
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+unsigned int irrevia_integrity_secure_boot(void)
+{
+	switch (firmware_secure_boot) {
+	case efi_secureboot_mode_enabled:
+		return IRREVIA_INTEGRITY_ENABLED;
+	case efi_secureboot_mode_disabled:
+		return IRREVIA_INTEGRITY_DISABLED;
+	default:
+		return efi_enabled(EFI_BOOT) ? IRREVIA_INTEGRITY_UNKNOWN :
+					     IRREVIA_INTEGRITY_UNSUPPORTED;
+	}
+}
+#endif
 
 static void __init enable_boot_integrity(void)
 {
