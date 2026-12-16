@@ -958,6 +958,19 @@ static bool proc_mem_foll_force(struct file *file, struct mm_struct *mm,
 	return proc_mem_ptrace_active(file, mm);
 }
 
+static void proc_mem_record_observation(struct file *file)
+{
+	struct task_struct *task;
+
+	if (!IS_ENABLED(CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY))
+		return;
+	task = get_proc_task(file_inode(file));
+	if (task) {
+		task_exec_state_mark_observed(task);
+		put_task_struct(task);
+	}
+}
+
 static ssize_t mem_rw(struct file *file, char __user *buf,
 			size_t count, loff_t *ppos, int write)
 {
@@ -1007,6 +1020,8 @@ static ssize_t mem_rw(struct file *file, char __user *buf,
 				copied = -EIO;
 			break;
 		}
+		if (!copied)
+			proc_mem_record_observation(file);
 
 		if (!write && copy_to_user(buf, page, this_len)) {
 			copied = -EFAULT;
@@ -1138,6 +1153,8 @@ static ssize_t environ_read(struct file *file, char __user *buf,
 			ret = retval;
 			break;
 		}
+		if (!ret)
+			proc_mem_record_observation(file);
 
 		if (copy_to_user(buf, page, retval)) {
 			ret = -EFAULT;
@@ -1174,16 +1191,23 @@ static ssize_t auxv_read(struct file *file, char __user *buf,
 {
 	struct mm_struct *mm = proc_mem_sensitive_mm(file, true);
 	unsigned int nwords = 0;
+	ssize_t ret;
 
 	if (IS_ERR(mm))
 		return PTR_ERR(mm);
 	if (!mm)
 		return 0;
-	do {
+	while (nwords < ARRAY_SIZE(mm->saved_auxv)) {
 		nwords += 2;
-	} while (mm->saved_auxv[nwords - 2] != 0); /* AT_NULL */
-	return simple_read_from_buffer(buf, count, ppos, mm->saved_auxv,
-				       nwords * sizeof(mm->saved_auxv[0]));
+		if (!mm->saved_auxv[nwords - 2]) { /* AT_NULL */
+			ret = simple_read_from_buffer(buf, count, ppos, mm->saved_auxv,
+						      nwords * sizeof(mm->saved_auxv[0]));
+			if (ret > 0)
+				proc_mem_record_observation(file);
+			return ret;
+		}
+	}
+	return -EIO;
 }
 
 static const struct file_operations proc_auxv_operations = {

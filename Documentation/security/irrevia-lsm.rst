@@ -672,6 +672,12 @@ processes visible in the caller's PID namespace. Each process record's
 identifier is valid within the returned snapshot. A numeric PID is
 informational and does not name a kernel object for further queries.
 
+``IRREVIA_REPORT_CALLER_OBSERVED`` is sticky across exec and fork. It
+records completed ptrace links, successful foreign ``pidfd_getfd`` calls,
+cross-process ``process_vm_readv`` and ``process_vm_writev`` transfers,
+and accesses to the process's memory, environment and auxiliary vector
+through procfs. It covers these observation paths.
+
 The snapshot has capture start and end timestamps. Unknown, unsupported,
 disabled and enabled states have separate values. Process and module
 records have independent truncation flags. Each real UID can collect one

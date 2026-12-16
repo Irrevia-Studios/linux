@@ -151,6 +151,7 @@ enum irrevia_integrity_lockdown {
 #define IRREVIA_REPORT_MODULES_TRUNCATED		(1U << 1)
 #define IRREVIA_REPORT_STALE			(1U << 2)
 #define IRREVIA_REPORT_DMA_INCOMPLETE		(1U << 3)
+#define IRREVIA_REPORT_CALLER_OBSERVED		(1U << 4)
 
 #define IRREVIA_MODULE_OUT_OF_TREE	(1U << 0)
 #define IRREVIA_MODULE_UNSIGNED		(1U << 1)

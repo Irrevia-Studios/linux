@@ -40,6 +40,7 @@
 #include <linux/refcount.h>
 #include <linux/anon_inodes.h>
 #include <linux/sched/signal.h>
+#include <linux/sched/exec_state.h>
 #include <linux/sched/task.h>
 #include <linux/idr.h>
 #include <linux/pidfs.h>
@@ -900,12 +901,15 @@ static int pidfd_getfd(struct pid *pid, int fd)
 		return -ESRCH;
 
 	file = __pidfd_fget(task, fd);
+	if (IS_ERR(file)) {
+		ret = PTR_ERR(file);
+	} else {
+		ret = receive_fd(file, NULL, O_CLOEXEC);
+		if (ret >= 0)
+			task_exec_state_mark_observed(task);
+		fput(file);
+	}
 	put_task_struct(task);
-	if (IS_ERR(file))
-		return PTR_ERR(file);
-
-	ret = receive_fd(file, NULL, O_CLOEXEC);
-	fput(file);
 
 	return ret;
 }

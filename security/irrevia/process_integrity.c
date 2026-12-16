@@ -258,6 +258,8 @@ static long integrity_report(void __user *argument)
 	if (ret)
 		goto out;
 	report->ptrace_observed = integrity_state(task_exec_state_ptrace_observed(current) > 0);
+	if (task_exec_state_observed(current))
+		report->flags |= IRREVIA_REPORT_CALLER_OBSERVED;
 	report->enrolled = IRREVIA_INTEGRITY_UNSUPPORTED;
 	report->mdwe = integrity_state(mm_flags_test(MMF_HAS_MDWE, current->mm));
 	report->deny_execstack_execmod_execheap =

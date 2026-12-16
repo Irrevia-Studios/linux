@@ -19,6 +19,9 @@ struct task_exec_state {
 #ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
 	bool			ptrace_observed;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+	bool			external_observed;
+#endif
 	struct rcu_head		rcu;
 };
 
@@ -43,6 +46,13 @@ static inline int task_exec_state_ptrace_observed(const struct task_struct *task
 {
 	return -1;
 }
+#endif
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+void task_exec_state_mark_observed(struct task_struct *task);
+bool task_exec_state_observed(const struct task_struct *task);
+#else
+static inline void task_exec_state_mark_observed(struct task_struct *task) {}
 #endif
 
 DEFINE_FREE(put_task_exec_state, struct task_exec_state *, put_task_exec_state(_T))

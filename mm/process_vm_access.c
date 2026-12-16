@@ -10,6 +10,7 @@
 #include <linux/uio.h>
 #include <linux/sched.h>
 #include <linux/sched/mm.h>
+#include <linux/sched/exec_state.h>
 #include <linux/highmem.h>
 #include <linux/ptrace.h>
 #include <linux/slab.h>
@@ -223,8 +224,10 @@ static ssize_t process_vm_rw_core(pid_t pid, struct iov_iter *iter,
 	/* If we have managed to copy any data at all then
 	   we return the number of bytes copied. Otherwise
 	   we return the error code */
-	if (total_len)
+	if (total_len) {
+		task_exec_state_mark_observed(task);
 		rc = total_len;
+	}
 
 	mmput(mm);
 
