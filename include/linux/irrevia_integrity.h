@@ -18,6 +18,7 @@ static inline bool irrevia_host_integrity_allows_process_vm(struct task_struct *
 
 unsigned int irrevia_integrity_secure_boot(void);
 unsigned int irrevia_integrity_lockdown(void);
+extern u8 irrevia_efi_hsti_status;
 void irrevia_integrity_usb_inventory(struct irrevia_integrity_inventory_v1 *inventory);
 void irrevia_integrity_input_inventory(struct irrevia_integrity_inventory_v1 *inventory);
 void irrevia_integrity_firewire_inventory(struct irrevia_integrity_inventory_v1 *inventory);

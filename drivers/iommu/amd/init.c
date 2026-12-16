@@ -312,7 +312,7 @@ static void __init early_iommu_features_init(struct amd_iommu *iommu,
 		iommu->features = h->efr_reg;
 		iommu->features2 = h->efr_reg2;
 	}
-	if (amd_iommu_ivinfo & IOMMU_IVINFO_DMA_REMAP)
+	if (amd_iommu_ivinfo & ACPI_IVRS_DMA_REMAP_SUPPORT)
 		amdr_ivrs_remap_support = true;
 }
 

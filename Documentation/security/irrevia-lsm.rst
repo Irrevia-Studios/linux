@@ -665,6 +665,23 @@ Applications can also issue ``IRREVIA_INTEGRITY_REPORT_V2`` with a
 ``IRREVIA_INTEGRITY_VERSION_2`` and ``v1.flags`` to zero. Both formats use
 the same authorization rules and the original ioctl retains its layout.
 
+Version 3 uses ``IRREVIA_INTEGRITY_REPORT_V3`` with
+``struct irrevia_integrity_report_v3``. Set ``v2.v1.version`` to
+``IRREVIA_INTEGRITY_VERSION_3`` and ``v2.v1.flags`` to zero. The firmware
+DMA protection opt-in comes from the platform's ACPI DMAR or IVRS table
+on an EFI boot. It describes the firmware's advertised protection at boot.
+The IOMMU registry and default translation fields describe the running
+kernel. The firmware flag alone cannot establish that translation stayed
+active throughout ``ExitBootServices()``.
+
+The EFI stub queries HSTI before exiting boot services. The report gives
+one of ``IRREVIA_HSTI_UNSUPPORTED``, ``IRREVIA_HSTI_FAILED``, and
+``IRREVIA_HSTI_PASSED``. A passing result requires available firmware
+tests to verify the required features. The stub hands off a one-byte
+status and discards the firmware buffers. The kernel never receives
+publisher IDs, test bitmaps, failure reasons, or EFI variable contents
+through this handoff.
+
 The authenticated permissions broker grants
 ``IRREVIA_PERMISSION_INTEGRITY_REPORT`` through the existing
 ``IRREVIA_BROKER_SET_GRANT`` ioctl. The pidfd must refer to the

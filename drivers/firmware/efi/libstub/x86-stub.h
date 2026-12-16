@@ -8,6 +8,14 @@ extern const u16 trampoline_ljmp_imm_offset;
 efi_status_t efi_adjust_memory_range_protection(unsigned long start,
 						unsigned long size);
 
+struct boot_params;
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+void efi_setup_hsti(struct boot_params *boot_params);
+#else
+static inline void efi_setup_hsti(struct boot_params *boot_params) {}
+#endif
+
 #ifdef CONFIG_X86_64
 efi_status_t efi_setup_5level_paging(void);
 void efi_5level_switch(void);

@@ -19,6 +19,10 @@ TEST(irrevia_integrity_abi)
 	EXPECT_EQ(3376, sizeof(struct irrevia_integrity_report_v2));
 	EXPECT_EQ(3376, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT_V2));
 	EXPECT_EQ(3344, offsetof(struct irrevia_integrity_report_v2, ipe_enforcing));
+	EXPECT_EQ(3392, sizeof(struct irrevia_integrity_report_v3));
+	EXPECT_EQ(3392, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT_V3));
+	EXPECT_EQ(3376, offsetof(struct irrevia_integrity_report_v3, firmware_dma_opt_in));
+	EXPECT_EQ(3380, offsetof(struct irrevia_integrity_report_v3, hsti_status));
 	EXPECT_EQ(8, _IOC_SIZE(IRREVIA_INTEGRITY_ENROLL));
 	EXPECT_EQ(80, _IOC_SIZE(IRREVIA_BROKER_NEXT_ENROLLMENT));
 	EXPECT_EQ(24, _IOC_SIZE(IRREVIA_BROKER_ENROLLMENT_VERDICT));
@@ -60,6 +64,9 @@ TEST(irrevia_integrity_descriptor)
 		struct irrevia_integrity_report_v2 extended = {
 			.v1.version = IRREVIA_INTEGRITY_VERSION_2,
 		};
+		struct irrevia_integrity_report_v3 platform = {
+			.v2.v1.version = IRREVIA_INTEGRITY_VERSION_3,
+		};
 		struct irrevia_integrity_inventory_v1 inventory = {
 			.version = IRREVIA_INVENTORY_VERSION,
 		};
@@ -67,6 +74,8 @@ TEST(irrevia_integrity_descriptor)
 		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT, &report) != -1 || errno != EACCES)
 			_exit(1);
 		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT_V2, &extended) != -1 || errno != EACCES)
+			_exit(1);
+		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT_V3, &platform) != -1 || errno != EACCES)
 			_exit(1);
 		_exit(ioctl(fd, IRREVIA_INTEGRITY_INVENTORY, &inventory) == -1 &&
 		      errno == EACCES ? 0 : 1);

@@ -126,6 +126,7 @@ struct irrevia_broker_file_owner {
 
 #define IRREVIA_INTEGRITY_VERSION	1
 #define IRREVIA_INTEGRITY_VERSION_2	2
+#define IRREVIA_INTEGRITY_VERSION_3	3
 #define IRREVIA_INTEGRITY_MAX_PROCESSES	32
 #define IRREVIA_INTEGRITY_MAX_MODULES	32
 #define IRREVIA_INTEGRITY_MAX_ASSIGNMENTS	16
@@ -238,6 +239,21 @@ struct irrevia_integrity_report_v2 {
 };
 
 #define IRREVIA_INTEGRITY_REPORT_V2 _IOWR(0xe6, 9, struct irrevia_integrity_report_v2)
+
+enum irrevia_integrity_hsti_status {
+	IRREVIA_HSTI_UNSUPPORTED,
+	IRREVIA_HSTI_FAILED,
+	IRREVIA_HSTI_PASSED,
+};
+
+struct irrevia_integrity_report_v3 {
+	struct irrevia_integrity_report_v2 v2;
+	__u32 firmware_dma_opt_in;	/* enum irrevia_integrity_state */
+	__u32 hsti_status;		/* enum irrevia_integrity_hsti_status */
+	__u32 reserved[2];
+};
+
+#define IRREVIA_INTEGRITY_REPORT_V3 _IOWR(0xe6, 9, struct irrevia_integrity_report_v3)
 
 struct irrevia_integrity_enroll_v1 {
 	__u32 version;

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 
+#include <linux/acpi.h>
 #include <linux/buildid.h>
 #include <linux/cred.h>
 #include <linux/dm-verity.h>
+#include <linux/dmar.h>
+#include <linux/efi.h>
 #include <linux/fs.h>
 #include <linux/fs_struct.h>
 #include <linux/iommu.h>
@@ -31,6 +34,7 @@
 #define IRREVIA_REPORT_PROCESS_SCAN_LIMIT 4096
 
 static bool process_integrity_active __ro_after_init;
+static unsigned int firmware_dma_opt_in __ro_after_init;
 
 struct integrity_grant {
 	const struct cred *cred;
@@ -57,6 +61,7 @@ static const struct lsm_id process_integrity_lsmid = {
 
 static_assert(sizeof(struct irrevia_integrity_report_v1) == 3344);
 static_assert(sizeof(struct irrevia_integrity_report_v2) == 3376);
+static_assert(sizeof(struct irrevia_integrity_report_v3) == 3392);
 static_assert(sizeof(struct irrevia_integrity_inventory_v1) == 12904);
 
 static struct integrity_grant *integrity_task_grant(const struct task_struct *task)
@@ -164,6 +169,35 @@ static void integrity_task_free(struct task_struct *task)
 static unsigned int integrity_state(bool enabled)
 {
 	return enabled ? IRREVIA_INTEGRITY_ENABLED : IRREVIA_INTEGRITY_DISABLED;
+}
+
+static unsigned int __init integrity_firmware_dma_opt_in(void)
+{
+#ifdef CONFIG_ACPI
+	struct acpi_table_header *table;
+	unsigned int state = IRREVIA_INTEGRITY_UNKNOWN;
+
+	if (!efi_enabled(EFI_BOOT))
+		return IRREVIA_INTEGRITY_UNSUPPORTED;
+
+	if (ACPI_SUCCESS(acpi_get_table(ACPI_SIG_DMAR, 0, &table))) {
+		const struct acpi_table_dmar *dmar = (const void *)table;
+
+		if (table->length >= sizeof(*dmar))
+			state = integrity_state((dmar->flags & DMAR_PLATFORM_OPT_IN) &&
+						!(dmar->flags & DMAR_REMAP_OPT_OUT));
+		acpi_put_table(table);
+	} else if (ACPI_SUCCESS(acpi_get_table(ACPI_SIG_IVRS, 0, &table))) {
+		const struct acpi_table_ivrs *ivrs = (const void *)table;
+
+		if (table->length >= sizeof(*ivrs))
+			state = integrity_state(ivrs->info & ACPI_IVRS_DMA_REMAP_SUPPORT);
+		acpi_put_table(table);
+	}
+	return state;
+#else
+	return IRREVIA_INTEGRITY_UNSUPPORTED;
+#endif
 }
 
 static bool integrity_blocks_userspace_perf(void)
@@ -280,12 +314,11 @@ truncated:
 	report->flags |= IRREVIA_REPORT_PROCESSES_TRUNCATED;
 }
 
-static long integrity_report(void __user *argument, bool extended)
+static long integrity_report(void __user *argument, u32 version, size_t size)
 {
-	struct irrevia_integrity_report_v2 *snapshot __free(kfree) = NULL;
+	struct irrevia_integrity_report_v3 *snapshot __free(kfree) = NULL;
+	struct irrevia_integrity_report_v2 *extended;
 	struct irrevia_integrity_report_v1 *report;
-	size_t size = extended ? sizeof(*snapshot) : sizeof(*report);
-	u32 version = extended ? IRREVIA_INTEGRITY_VERSION_2 : IRREVIA_INTEGRITY_VERSION;
 	const struct cred *cred = current_cred();
 	struct integrity_snapshot_auth auth;
 	int ret;
@@ -299,7 +332,8 @@ static long integrity_report(void __user *argument, bool extended)
 		goto out;
 	}
 
-	report = &snapshot->v1;
+	extended = &snapshot->v2;
+	report = &extended->v1;
 	report->version = version;
 	report->capture_boottime_ns = ktime_get_boottime_ns();
 	report->policy_generation = auth.policy;
@@ -315,13 +349,17 @@ static long integrity_report(void __user *argument, bool extended)
 		integrity_state(IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP));
 	integrity_collect_kernel(report);
 	integrity_collect_processes(report, cred);
-	if (extended) {
-		irrevia_integrity_ipe(snapshot);
-		snapshot->enrollment_perf_gate = IRREVIA_INTEGRITY_UNSUPPORTED;
+	if (version >= IRREVIA_INTEGRITY_VERSION_2) {
+		irrevia_integrity_ipe(extended);
+		extended->enrollment_perf_gate = IRREVIA_INTEGRITY_UNSUPPORTED;
 		if (IS_ENABLED(CONFIG_PERF_EVENTS))
-			snapshot->enrollment_perf_gate =
+			extended->enrollment_perf_gate =
 				integrity_state(integrity_blocks_userspace_perf());
-		snapshot->livepatch_active = irrevia_integrity_livepatch();
+		extended->livepatch_active = irrevia_integrity_livepatch();
+	}
+	if (version >= IRREVIA_INTEGRITY_VERSION_3) {
+		snapshot->firmware_dma_opt_in = firmware_dma_opt_in;
+		snapshot->hsti_status = irrevia_efi_hsti_status;
 	}
 
 	ret = integrity_snapshot_recheck(cred, &auth);
@@ -487,9 +525,14 @@ static long integrity_ioctl(struct file *file, unsigned int command, unsigned lo
 		return -EACCES;
 	switch (command) {
 	case IRREVIA_INTEGRITY_REPORT:
-		return integrity_report((void __user *)arg, false);
+		return integrity_report((void __user *)arg, IRREVIA_INTEGRITY_VERSION,
+					_IOC_SIZE(IRREVIA_INTEGRITY_REPORT));
 	case IRREVIA_INTEGRITY_REPORT_V2:
-		return integrity_report((void __user *)arg, true);
+		return integrity_report((void __user *)arg, IRREVIA_INTEGRITY_VERSION_2,
+					_IOC_SIZE(IRREVIA_INTEGRITY_REPORT_V2));
+	case IRREVIA_INTEGRITY_REPORT_V3:
+		return integrity_report((void __user *)arg, IRREVIA_INTEGRITY_VERSION_3,
+					_IOC_SIZE(IRREVIA_INTEGRITY_REPORT_V3));
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
 	case IRREVIA_INTEGRITY_ENROLL:
 		return integrity_enroll((void __user *)arg);
@@ -517,7 +560,10 @@ static struct miscdevice integrity_device = {
 
 static int __init integrity_device_init(void)
 {
-	return process_integrity_active ? misc_register(&integrity_device) : 0;
+	if (!process_integrity_active)
+		return 0;
+	firmware_dma_opt_in = integrity_firmware_dma_opt_in();
+	return misc_register(&integrity_device);
 }
 late_initcall(integrity_device_init);
 
