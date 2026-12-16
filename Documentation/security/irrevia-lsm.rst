@@ -151,6 +151,21 @@ The handle grants access to the verified broker execution instance.
 Closing the broker handle or loss of that instance blocks new ordinary
 exec again.
 
+With ``CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE``, broker identity queries
+also return ``ptrace_observed=0`` or ``ptrace_observed=1``. The field records
+committed debugger relationships. An authorization check or failed attach
+leaves the field alone. A completed attach, seize or trace-me relationship
+sets it for all users of the address space. Detach keeps the recorded
+history. Fork inherits the current value and exec carries it into the
+replacement execution state.
+
+The kernel copies the flag before publishing a new task, under the
+task-list lock that also serializes ptrace links. A leaf lock serializes
+setting the flag with replacing the shared exec state. The broker takes
+the target's exec update lock while it collects the credential and ptrace
+evidence. This field is scoped to ptrace. Process Integrity Guard
+enrollment also requires coverage of the other observation channels.
+
 * ``security_bprm_creds_for_exec()`` runs in ``bprm_execve()`` after
   ``prepare_bprm_creds()`` and ``check_unsafe_exec()``. Inspect the original
   file and the pre-exec subject here. ``AT_EXECVE_CHECK`` stops after this

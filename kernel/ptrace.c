@@ -91,6 +91,7 @@ void __ptrace_link(struct task_struct *child, struct task_struct *new_parent,
 	list_add(&child->ptrace_entry, &new_parent->ptraced);
 	child->parent = new_parent;
 	child->ptracer_cred = get_cred(ptracer_cred);
+	task_exec_state_mark_ptraced(child);
 }
 
 /*

@@ -8,7 +8,8 @@ struct cred;
 struct linux_binprm;
 struct pid;
 
-int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity);
+int irrevia_cred_identity(const struct cred *cred, bool pid1, int ptrace_observed,
+			  char **identity);
 
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 bool irrevia_broker_cred_matches(const struct cred *cred, struct pid *pid,

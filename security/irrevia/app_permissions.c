@@ -935,7 +935,8 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 	return 0;
 }
 
-int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity)
+int irrevia_cred_identity(const struct cred *cred, bool pid1, int ptrace_observed,
+			  char **identity)
 {
 	const struct irrevia_cred *blob = irrevia_cred(cred);
 	const struct irrevia_manifest_entry *principal = blob->principal.entry;
@@ -991,6 +992,9 @@ int irrevia_cred_identity(const struct cred *cred, bool pid1, char **identity)
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 	len += irrevia_grant_identity(cred, value + len, capacity - len);
 #endif
+	if (ptrace_observed >= 0)
+		len += scnprintf(value + len, capacity - len, " ptrace_observed=%d",
+				 ptrace_observed);
 	if (path) {
 		len += scnprintf(value + len, capacity - len, " id=ID:0:%u:", uid);
 		/* base64_encode() writes the whole suffix without a terminator. */
@@ -1015,7 +1019,8 @@ static int irrevia_getselfattr(unsigned int attr, struct lsm_ctx __user *ctx,
 
 	if (attr != LSM_ATTR_CURRENT)
 		return -EOPNOTSUPP;
-	len = irrevia_cred_identity(current_cred(), task_tgid_nr(current) == 1, &value);
+	len = irrevia_cred_identity(current_cred(), task_tgid_nr(current) == 1, -1,
+				    &value);
 	if (len < 0)
 		return len;
 	ret = lsm_fill_user_ctx(ctx, size, value, len, irrevia_lsmid.id, 0);

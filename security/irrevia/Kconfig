@@ -104,6 +104,15 @@ config SECURITY_IRREVIA_PERMISSIONS_BROKER
 	  securityfs interface for querying the kernel identity of a process
 	  identified by a pidfd.
 
+config SECURITY_IRREVIA_PTRACE_EVIDENCE
+	bool "Record debugger attachment for the Irrevia permissions service"
+	depends on SECURITY_IRREVIA_PERMISSIONS_BROKER
+	help
+	  Track completed ptrace links across fork and exec. Tasks sharing an
+	  address space share this observation state. The authenticated
+	  permissions service receives the result in its pidfd identity query.
+	  The flag remains set after the debugger detaches.
+
 config SECURITY_IRREVIA_APP_GRANTS
 	bool "Enforce Irrevia application permission grants"
 	depends on SECURITY_IRREVIA_PERMISSIONS_BROKER
