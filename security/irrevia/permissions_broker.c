@@ -8,6 +8,7 @@
 #include <linux/mutex.h>
 #include <linux/pid.h>
 #include <linux/rcupdate.h>
+#include <linux/sched/exec_state.h>
 #include <linux/sched/signal.h>
 #include <linux/security.h>
 #include <linux/slab.h>
@@ -154,7 +155,7 @@ static long irrevia_broker_read_identity(void __user *argument)
 	unsigned int pidfd_flags;
 	bool pid1;
 	char *identity;
-	int len;
+	int len, ptrace_observed;
 	long ret = 0;
 
 	if (copy_from_user(&request, argument, sizeof(request)))
@@ -162,14 +163,26 @@ static long irrevia_broker_read_identity(void __user *argument)
 	task = pidfd_get_task(request.pidfd, &pidfd_flags);
 	if (IS_ERR(task))
 		return PTR_ERR(task);
+	if (IS_ENABLED(CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE)) {
+		ret = down_read_killable(&task->signal->exec_update_lock);
+		if (ret) {
+			put_task_struct(task);
+			return ret;
+		}
+	}
 	if (READ_ONCE(task->flags) & PF_EXITING) {
+		if (IS_ENABLED(CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE))
+			up_read(&task->signal->exec_update_lock);
 		put_task_struct(task);
 		return -ESRCH;
 	}
 	cred = get_task_cred(task);
 	pid1 = task_tgid_nr(task) == 1;
+	ptrace_observed = task_exec_state_ptrace_observed(task);
+	if (IS_ENABLED(CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE))
+		up_read(&task->signal->exec_update_lock);
 	put_task_struct(task);
-	len = irrevia_cred_identity(cred, pid1, &identity);
+	len = irrevia_cred_identity(cred, pid1, ptrace_observed, &identity);
 	put_cred(cred);
 	if (len < 0)
 		return len;

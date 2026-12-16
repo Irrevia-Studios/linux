@@ -16,6 +16,9 @@ struct task_exec_state {
 #ifdef CONFIG_MSEAL_RUNSC_EXCEPTION
 	bool			verified_runsc;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
+	bool			ptrace_observed;
+#endif
 	struct rcu_head		rcu;
 };
 
@@ -28,6 +31,19 @@ struct task_exec_state *task_exec_state_replace(struct task_struct *tsk,
 						struct task_exec_state *exec_state);
 int task_exec_state_copy(struct task_struct *tsk);
 void __init exec_state_init(void);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
+void task_exec_state_mark_ptraced(struct task_struct *task);
+void task_exec_state_inherit_ptrace(struct task_struct *child);
+int task_exec_state_ptrace_observed(const struct task_struct *task);
+#else
+static inline void task_exec_state_mark_ptraced(struct task_struct *task) {}
+static inline void task_exec_state_inherit_ptrace(struct task_struct *child) {}
+static inline int task_exec_state_ptrace_observed(const struct task_struct *task)
+{
+	return -1;
+}
+#endif
 
 DEFINE_FREE(put_task_exec_state, struct task_exec_state *, put_task_exec_state(_T))
 

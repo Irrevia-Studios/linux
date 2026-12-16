@@ -8,9 +8,15 @@
 #include <linux/sched/exec_state.h>
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/user_namespace.h>
 
 static struct kmem_cache *task_exec_state_cachep __ro_after_init;
+
+#ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
+/* Leaf lock shared by ptrace link publication and exec state replacement. */
+static DEFINE_RAW_SPINLOCK(exec_state_ptrace_lock);
+#endif
 
 static void __free_task_exec_state(struct rcu_head *rcu)
 {
@@ -39,6 +45,9 @@ struct task_exec_state *alloc_task_exec_state(struct user_namespace *user_ns)
 #ifdef CONFIG_MSEAL_RUNSC_EXCEPTION
 	exec_state->verified_runsc = false;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
+	exec_state->ptrace_observed = false;
+#endif
 	return exec_state;
 }
 
@@ -62,8 +71,44 @@ struct task_exec_state *task_exec_state_replace(struct task_struct *tsk,
 	lockdep_assert_held(&tsk->alloc_lock);
 	lockdep_assert_held_write(&tsk->signal->exec_update_lock);
 
+#ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+	exec_state->ptrace_observed = task_exec_state_rcu(tsk)->ptrace_observed;
+#endif
 	return rcu_replace_pointer(tsk->exec_state, exec_state, true);
 }
+
+#ifdef CONFIG_SECURITY_IRREVIA_PTRACE_EVIDENCE
+void task_exec_state_mark_ptraced(struct task_struct *task)
+{
+	struct task_exec_state *state;
+
+	lockdep_assert_held_write(&tasklist_lock);
+	guard(rcu)();
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+	state = task_exec_state_rcu(task);
+	if (state != &init_task_exec_state)
+		WRITE_ONCE(state->ptrace_observed, true);
+}
+
+void task_exec_state_inherit_ptrace(struct task_struct *child)
+{
+	struct task_exec_state *parent_state, *child_state;
+
+	lockdep_assert_held_write(&tasklist_lock);
+	/* Current cannot exec during clone, and the child is still private. */
+	parent_state = rcu_dereference_protected(current->exec_state, true);
+	child_state = rcu_dereference_protected(child->exec_state, true);
+	if (child_state != parent_state)
+		child_state->ptrace_observed = READ_ONCE(parent_state->ptrace_observed);
+}
+
+int task_exec_state_ptrace_observed(const struct task_struct *task)
+{
+	guard(rcu)();
+	return READ_ONCE(task_exec_state_rcu(task)->ptrace_observed);
+}
+#endif
 
 /*
  * The non-CLONE_VM clone path: allocate a fresh exec_state and
