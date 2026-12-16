@@ -19,6 +19,7 @@
 #include <linux/host1x_context_bus.h>
 #include <linux/iommu.h>
 #include <linux/iommufd.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/idr.h>
 #include <linux/err.h>
 #include <linux/pci.h>
@@ -3048,6 +3049,115 @@ bool iommu_default_passthrough(void)
 	return iommu_def_domain_type == IOMMU_DOMAIN_IDENTITY;
 }
 EXPORT_SYMBOL_GPL(iommu_default_passthrough);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+#define INTEGRITY_IOMMU_GROUP_LIMIT 128
+#define INTEGRITY_IOMMU_DEVICE_SCAN_LIMIT 128
+
+static unsigned int integrity_domain(const struct iommu_group *group)
+{
+	if (!group->domain)
+		return IRREVIA_DMA_DOMAIN_UNKNOWN;
+	if (group->domain == group->blocking_domain ||
+	    group->domain->type == IOMMU_DOMAIN_BLOCKED)
+		return IRREVIA_DMA_DOMAIN_BLOCKED;
+	if (group->domain->type == IOMMU_DOMAIN_IDENTITY)
+		return IRREVIA_DMA_DOMAIN_IDENTITY;
+	if (group->domain->type & __IOMMU_DOMAIN_PAGING)
+		return IRREVIA_DMA_DOMAIN_PAGING;
+	return IRREVIA_DMA_DOMAIN_UNKNOWN;
+}
+
+static void integrity_dma_group(struct iommu_group *group,
+				struct irrevia_integrity_report_v1 *report,
+				unsigned int *scanned)
+{
+	struct group_device *member;
+	unsigned int domain;
+
+	if (!mutex_trylock(&group->mutex)) {
+		report->flags |= IRREVIA_REPORT_DMA_INCOMPLETE;
+		report->dma_unknown_groups++;
+		return;
+	}
+	if (list_empty(&group->devices))
+		goto unlock;
+	domain = integrity_domain(group);
+	switch (domain) {
+	case IRREVIA_DMA_DOMAIN_PAGING:
+		report->dma_paging_groups++;
+		break;
+	case IRREVIA_DMA_DOMAIN_IDENTITY:
+		report->dma_identity_groups++;
+		break;
+	case IRREVIA_DMA_DOMAIN_BLOCKED:
+		report->dma_blocked_groups++;
+		break;
+	default:
+		report->dma_unknown_groups++;
+	}
+	if (!group->owner)
+		goto unlock;
+
+	for_each_group_device(group, member) {
+		struct irrevia_integrity_assignment_v1 *record;
+		struct pci_dev *pdev;
+		int segment;
+
+		if (*scanned == INTEGRITY_IOMMU_DEVICE_SCAN_LIMIT ||
+		    report->dma_assignment_count == IRREVIA_INTEGRITY_MAX_ASSIGNMENTS) {
+			report->flags |= IRREVIA_REPORT_DMA_INCOMPLETE;
+			break;
+		}
+		(*scanned)++;
+		if (!dev_is_pci(member->dev)) {
+			report->flags |= IRREVIA_REPORT_DMA_INCOMPLETE;
+			continue;
+		}
+		pdev = to_pci_dev(member->dev);
+		segment = pci_domain_nr(pdev->bus);
+		if (segment < 0 || segment > U16_MAX) {
+			report->flags |= IRREVIA_REPORT_DMA_INCOMPLETE;
+			continue;
+		}
+		record = &report->dma_assignments[report->dma_assignment_count++];
+		record->segment = segment;
+		record->bus = pdev->bus->number;
+		record->devfn = pdev->devfn;
+		record->domain = member->blocked ? IRREVIA_DMA_DOMAIN_BLOCKED : domain;
+		record->approved = IRREVIA_INTEGRITY_UNKNOWN;
+	}
+unlock:
+	mutex_unlock(&group->mutex);
+}
+
+void irrevia_integrity_dma(struct irrevia_integrity_report_v1 *report)
+{
+	struct kobject *objects[INTEGRITY_IOMMU_GROUP_LIMIT];
+	unsigned int count = 0, walked = 0, scanned = 0, i;
+	struct kobject *obj;
+
+	scoped_guard(spinlock, &iommu_device_lock)
+		report->iommu_registered = list_empty(&iommu_device_list) ?
+			IRREVIA_INTEGRITY_DISABLED : IRREVIA_INTEGRITY_ENABLED;
+
+	/* Get a reference before dropping the registry lock. */
+	scoped_guard(spinlock, &iommu_group_kset->list_lock) {
+		list_for_each_entry(obj, &iommu_group_kset->list, entry) {
+			if (++walked > ARRAY_SIZE(objects)) {
+				report->flags |= IRREVIA_REPORT_DMA_INCOMPLETE;
+				break;
+			}
+			if (kobject_get_unless_zero(obj))
+				objects[count++] = obj;
+		}
+	}
+	for (i = 0; i < count; i++) {
+		integrity_dma_group(to_iommu_group(objects[i]), report, &scanned);
+		kobject_put(objects[i]);
+	}
+}
+#endif
 
 static const struct iommu_device *iommu_from_fwnode(const struct fwnode_handle *fwnode)
 {

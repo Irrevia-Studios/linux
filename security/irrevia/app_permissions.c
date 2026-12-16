@@ -439,10 +439,26 @@ bool irrevia_cred_loads_bpf(const struct cred *cred)
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 struct irrevia_grants *irrevia_cred_grants(const struct cred *cred)
 {
-	struct irrevia_grants *grants = irrevia_cred(cred)->grants;
+	struct irrevia_grants *grants;
 
+	if (!irrevia_enabled)
+		return NULL;
+	grants = irrevia_cred(cred)->grants;
 	return irrevia_grants_match(grants, cred) ? grants : NULL;
 }
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+int irrevia_report_current_image(const struct cred *cred, u8 *digest)
+{
+	const struct irrevia_cred *blob = irrevia_cred(cred);
+
+	static_assert(SHA384_DIGEST_SIZE == IRREVIA_INTEGRITY_IMAGE_ID_LEN);
+	if (!blob->scope)
+		return -ENODATA;
+	memcpy(digest, blob->image.digest, SHA384_DIGEST_SIZE);
+	return 0;
+}
+#endif
 
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 struct irrevia_storage_super *irrevia_storage_super(const struct super_block *sb)

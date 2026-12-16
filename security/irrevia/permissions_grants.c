@@ -88,11 +88,15 @@ void irrevia_grants_identity(struct irrevia_grants *grants, u64 *instance,
 }
 
 int irrevia_grants_update(struct irrevia_grants *grants,
-			   const struct irrevia_broker_grant *request)
+			   const struct irrevia_broker_grant *request,
+			   struct task_struct *task, const struct cred *cred)
 {
 	struct irrevia_grant *grant;
+	bool process_grant = IS_ENABLED(CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY) &&
+			     request->permission == IRREVIA_PERMISSION_INTEGRITY_REPORT;
 
-	if (!request->permission || request->permission > ARRAY_SIZE(grants->grants))
+	if (!request->permission ||
+	    (request->permission > ARRAY_SIZE(grants->grants) && !process_grant))
 		return -EINVAL;
 	if (!grants || grants->instance != request->instance)
 		return -ESTALE;
@@ -104,6 +108,15 @@ int irrevia_grants_update(struct irrevia_grants *grants,
 	    request->expires_boottime_ns <= ktime_get_boottime_ns())
 		return -ETIME;
 
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+	if (process_grant) {
+		int ret = irrevia_integrity_set_grant(task, cred, request);
+
+		if (!ret)
+			grants->generation++;
+		return ret;
+	}
+#endif
 	grant = &grants->grants[request->permission - 1];
 	grant->policy_generation = request->policy_generation;
 	grant->expires_boottime_ns = request->expires_boottime_ns;

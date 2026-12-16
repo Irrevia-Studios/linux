@@ -70,6 +70,7 @@ struct lsm_ctx {
 #define LSM_ID_IRREVIA_BOOT_INTEGRITY	0x49525002
 #define LSM_ID_IRREVIA_TEP		0x49525003
 #define LSM_ID_IRREVIA_HOST_INTEGRITY	0x49525004
+#define LSM_ID_IRREVIA_PROCESS_INTEGRITY	0x49525005
 
 /*
  * LSM_ATTR_XXX definitions identify different LSM attributes

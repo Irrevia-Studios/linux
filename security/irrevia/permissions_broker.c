@@ -222,7 +222,8 @@ static long irrevia_broker_set_grant(struct irrevia_broker_session *session,
 		else if (READ_ONCE(task->flags) & PF_EXITING)
 			ret = -ESRCH;
 		else
-			ret = irrevia_grants_update(irrevia_cred_grants(cred), &request);
+			ret = irrevia_grants_update(irrevia_cred_grants(cred),
+						    &request, task, cred);
 	}
 	put_cred(cred);
 	put_task_struct(task);

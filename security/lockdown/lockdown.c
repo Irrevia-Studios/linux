@@ -14,9 +14,23 @@
 #include <linux/security.h>
 #include <linux/export.h>
 #include <linux/lsm_hooks.h>
+#include <linux/irrevia_integrity.h>
 #include <uapi/linux/lsm.h>
 
 static atomic_t kernel_locked_down = ATOMIC_INIT(LOCKDOWN_NONE);
+
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+unsigned int irrevia_integrity_lockdown(void)
+{
+	int level = atomic_read(&kernel_locked_down);
+
+	if (level >= LOCKDOWN_CONFIDENTIALITY_MAX)
+		return IRREVIA_INTEGRITY_LOCKDOWN_CONFIDENTIALITY;
+	if (level >= LOCKDOWN_INTEGRITY_MAX)
+		return IRREVIA_INTEGRITY_LOCKDOWN_INTEGRITY;
+	return IRREVIA_INTEGRITY_LOCKDOWN_NONE;
+}
+#endif
 
 static const enum lockdown_reason lockdown_levels[] = {LOCKDOWN_NONE,
 						 LOCKDOWN_INTEGRITY_MAX,

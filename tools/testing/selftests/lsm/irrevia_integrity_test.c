@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-2.0
+
+#include <fcntl.h>
+#include <linux/irrevia.h>
+#include <stddef.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "kselftest_harness.h"
+
+TEST(irrevia_integrity_abi)
+{
+	EXPECT_EQ(3344, sizeof(struct irrevia_integrity_report_v1));
+	EXPECT_EQ(3344, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT));
+	EXPECT_EQ(272, offsetof(struct irrevia_integrity_report_v1, processes));
+	EXPECT_EQ(3088, offsetof(struct irrevia_integrity_report_v1, dma_assignments));
+}
+
+TEST(irrevia_integrity_descriptor)
+{
+	struct irrevia_integrity_report_v1 report = {
+		.version = IRREVIA_INTEGRITY_VERSION,
+	};
+	int fd, status;
+	void *mapping;
+	pid_t child;
+
+	fd = open("/dev/irrevia-integrity", O_RDONLY);
+	if (fd < 0 && errno == ENOENT)
+		SKIP(return, "Process integrity device unavailable");
+	ASSERT_GE(fd, 0);
+
+	EXPECT_EQ(-1, ioctl(fd, 0, &report));
+	EXPECT_EQ(ENOTTY, errno);
+	mapping = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+	EXPECT_EQ(MAP_FAILED, mapping);
+	if (mapping != MAP_FAILED)
+		munmap(mapping, 4096);
+
+	child = fork();
+	ASSERT_GE(child, 0);
+	if (!child) {
+		int ret = ioctl(fd, IRREVIA_INTEGRITY_REPORT, &report);
+
+		_exit(ret == -1 && errno == EACCES ? 0 : 1);
+	}
+	ASSERT_EQ(child, waitpid(child, &status, 0));
+	ASSERT_TRUE(WIFEXITED(status));
+	EXPECT_EQ(0, WEXITSTATUS(status));
+	close(fd);
+}
+
+TEST_HARNESS_MAIN

@@ -45,6 +45,7 @@ enum irrevia_permission {
 	IRREVIA_PERMISSION_MICROPHONE = 2,
 	IRREVIA_PERMISSION_USER_NAMESPACE = 3,
 	IRREVIA_PERMISSION_EXEC_MEMORY = 4,
+	IRREVIA_PERMISSION_INTEGRITY_REPORT = 5,
 };
 
 struct irrevia_broker_grant {
@@ -122,5 +123,107 @@ struct irrevia_broker_file_owner {
 #define IRREVIA_BROKER_SET_FILE_GRANT _IOW(0xe6, 6, struct irrevia_broker_file_grant)
 #define IRREVIA_BROKER_NEXT_FILE_EVENT _IOR(0xe6, 7, struct irrevia_broker_file_event)
 #define IRREVIA_BROKER_BIND_FILE_OWNER _IOW(0xe6, 8, struct irrevia_broker_file_owner)
+
+#define IRREVIA_INTEGRITY_VERSION	1
+#define IRREVIA_INTEGRITY_MAX_PROCESSES	32
+#define IRREVIA_INTEGRITY_MAX_MODULES	32
+#define IRREVIA_INTEGRITY_MAX_ASSIGNMENTS	16
+#define IRREVIA_INTEGRITY_RELEASE_LEN	65
+#define IRREVIA_INTEGRITY_BUILD_ID_LEN	20
+#define IRREVIA_INTEGRITY_IMAGE_ID_LEN	48
+#define IRREVIA_INTEGRITY_MODULE_NAME_LEN	64
+
+enum irrevia_integrity_state {
+	IRREVIA_INTEGRITY_UNKNOWN,
+	IRREVIA_INTEGRITY_UNSUPPORTED,
+	IRREVIA_INTEGRITY_DISABLED,
+	IRREVIA_INTEGRITY_ENABLED,
+};
+
+enum irrevia_integrity_lockdown {
+	IRREVIA_INTEGRITY_LOCKDOWN_UNAVAILABLE,
+	IRREVIA_INTEGRITY_LOCKDOWN_NONE,
+	IRREVIA_INTEGRITY_LOCKDOWN_INTEGRITY,
+	IRREVIA_INTEGRITY_LOCKDOWN_CONFIDENTIALITY,
+};
+
+#define IRREVIA_REPORT_PROCESSES_TRUNCATED	(1U << 0)
+#define IRREVIA_REPORT_MODULES_TRUNCATED		(1U << 1)
+#define IRREVIA_REPORT_STALE			(1U << 2)
+#define IRREVIA_REPORT_DMA_INCOMPLETE		(1U << 3)
+
+#define IRREVIA_MODULE_OUT_OF_TREE	(1U << 0)
+#define IRREVIA_MODULE_UNSIGNED		(1U << 1)
+
+struct irrevia_integrity_process_v1 {
+	__u32 id;		/* One-based index in this snapshot. */
+	__s32 pid;		/* Thread-group ID in the caller's PID namespace. */
+	__u32 ptrace_observed;
+	__u32 enrolled;
+};
+
+struct irrevia_integrity_module_v1 {
+	__u32 signature_verified;
+	__u32 flags;
+	__u8 name[IRREVIA_INTEGRITY_MODULE_NAME_LEN];
+};
+
+enum irrevia_integrity_dma_domain {
+	IRREVIA_DMA_DOMAIN_UNKNOWN,
+	IRREVIA_DMA_DOMAIN_PAGING,
+	IRREVIA_DMA_DOMAIN_IDENTITY,
+	IRREVIA_DMA_DOMAIN_BLOCKED,
+};
+
+struct irrevia_integrity_assignment_v1 {
+	__u16 segment;
+	__u8 bus;
+	__u8 devfn;
+	__u32 domain;
+	__u32 approved;
+	__u32 reserved;
+};
+
+struct irrevia_integrity_report_v1 {
+	__u32 version;		/* Input, IRREVIA_INTEGRITY_VERSION. */
+	__u32 flags;		/* Zero on input, IRREVIA_REPORT_* on output. */
+	__aligned_u64 capture_boottime_ns;
+	__aligned_u64 captured_until_boottime_ns;
+	__aligned_u64 policy_generation;
+	__aligned_u64 kernel_taint;
+	__u32 secure_boot;
+	__u32 verified_host_root;
+	__u32 tpm2;
+	__u32 measured_boot_log;
+	__u32 guest;
+	__u32 lockdown;
+	__u32 boot_integrity;
+	__u32 module_signatures;
+	__u32 kexec_policy;
+	__u32 iommu_default_translation;
+	__u32 ptrace_observed;
+	__u32 enrolled;
+	__u32 mdwe;
+	__u32 deny_execstack_execmod_execheap;
+	__u32 process_count;
+	__u32 module_count;
+	__u32 iommu_registered;
+	__u32 interrupt_remapping;
+	__u32 vfio_unsafe_noiommu;
+	__u32 dma_paging_groups;
+	__u32 dma_identity_groups;
+	__u32 dma_blocked_groups;
+	__u32 dma_unknown_groups;
+	__u32 dma_assignment_count;
+	__u8 release[IRREVIA_INTEGRITY_RELEASE_LEN];
+	__u8 build_id[IRREVIA_INTEGRITY_BUILD_ID_LEN];
+	__u8 caller_image_sha384[IRREVIA_INTEGRITY_IMAGE_ID_LEN];
+	__u8 reserved[3];
+	struct irrevia_integrity_process_v1 processes[IRREVIA_INTEGRITY_MAX_PROCESSES];
+	struct irrevia_integrity_module_v1 modules[IRREVIA_INTEGRITY_MAX_MODULES];
+	struct irrevia_integrity_assignment_v1 dma_assignments[IRREVIA_INTEGRITY_MAX_ASSIGNMENTS];
+};
+
+#define IRREVIA_INTEGRITY_REPORT _IOWR(0xe6, 9, struct irrevia_integrity_report_v1)
 
 #endif /* _UAPI_LINUX_IRREVIA_H */

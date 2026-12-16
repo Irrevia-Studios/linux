@@ -633,3 +633,48 @@ Post-handoff PID 1 and ``/permissionsd`` exec must use that same root.
 Once the first root is approved, subsequent data mounts use the
 ordinary stacked mount policies. The status reports acceptance and
 handoff without exporting the nonce or device commitments.
+
+Process integrity report
+------------------------
+
+Enable ``CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY`` and add
+``irrevia_process_integrity`` to the active LSM list to expose
+``/dev/irrevia-integrity``. An application opens the device read-only and
+issues ``IRREVIA_INTEGRITY_REPORT`` with a
+``struct irrevia_integrity_report_v1``. The input contains the version
+and zero flags. The ioctl fills the record and clears all unused entries
+and reserved bytes. The layout is identical for native and compat tasks.
+
+The authenticated permissions broker grants
+``IRREVIA_PERMISSION_INTEGRITY_REPORT`` through the existing
+``IRREVIA_BROKER_SET_GRANT`` ioctl. The pidfd must refer to the
+process leader. The grant covers its exact credentials and expires at
+the supplied boot-time timestamp. Forked processes need their own grant.
+The descriptor stays bound to its opening process and credentials.
+The kernel checks the grant and broker generation before collecting the
+snapshot and again before copying it out. Grant revocation, policy changes
+and broker closure deny subsequent requests.
+
+The snapshot includes the running kernel release and available build ID,
+boot integrity, Secure Boot, the signed and locked host-root mapping, lockdown,
+module signature enforcement, module signature results, kernel taint,
+TPM and measured-boot availability, and the configured IOMMU default.
+The snapshot also includes the IOMMU registry state, interrupt remapping,
+VFIO no-IOMMU policy when available, and effective domain classes of
+registered IOMMU groups. The bounded assignment records identify PCI
+devices in externally owned groups. Assignment approval stays unknown
+until a trusted downstream policy can supply it. An incomplete DMA flag
+marks skipped groups or assignments. The IOMMU default and group state
+do not measure coverage of devices outside those groups. The process
+section contains the caller's exec-time image digest, sticky ptrace
+state, executable-memory restrictions and a bounded list of same-account
+processes visible in the caller's PID namespace. Each process record's
+identifier is valid within the returned snapshot. A numeric PID is
+informational and does not name a kernel object for further queries.
+
+The snapshot has capture start and end timestamps. Unknown, unsupported,
+disabled and enabled states have separate values. Process and module
+records have independent truncation flags. Each real UID can collect one
+snapshot at a time. A caller can retry after ``EAGAIN``. The last grant
+check can return ``ESTALE`` if the broker changes the grant during capture.
+This interface supports a single bounded read per request.
