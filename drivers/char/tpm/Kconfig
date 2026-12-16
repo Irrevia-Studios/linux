@@ -27,6 +27,15 @@ menuconfig TCG_TPM
 
 if TCG_TPM
 
+config TCG_TPM_REQUIRE_ADMIN
+	bool "Restrict userspace TPM management to administrators"
+	help
+	  Require CAP_SYS_ADMIN in the initial user namespace for TPM 1.2
+	  and TPM 2.0 management commands from userspace, including clear,
+	  hierarchy, persistent storage, PCR bank and reset controls, and
+	  vendor commands. Firmware physical-presence requests and device
+	  cancellation also require this capability.
+
 config TCG_TPM2_HMAC
 	bool "Use HMAC and encrypted transactions on the TPM bus"
 	default n

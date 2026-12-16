@@ -19,6 +19,7 @@
 #define __TPM_H__
 
 #include <linux/module.h>
+#include <linux/capability.h>
 #include <linux/delay.h>
 #include <linux/hex.h>
 #include <linux/mutex.h>
@@ -34,6 +35,11 @@
 
 #define TPM_MINOR		224	/* officially assigned */
 #define TPM_NUM_DEVICES		65536
+
+static inline bool tpm_admin_allowed(void)
+{
+	return !IS_ENABLED(CONFIG_TCG_TPM_REQUIRE_ADMIN) || capable(CAP_SYS_ADMIN);
+}
 #define TPM_RETRY		50
 
 enum tpm_timeout {

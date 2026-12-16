@@ -637,6 +637,18 @@ Once the first root is approved, subsequent data mounts use the
 ordinary stacked mount policies. The status reports acceptance and
 handoff without exporting the nonce or device commitments.
 
+TPM administration
+------------------
+
+``CONFIG_TCG_TPM_REQUIRE_ADMIN`` requires ``CAP_SYS_ADMIN`` in the
+initial user namespace when a task submits TPM management commands to
+the raw or resource-manager device. This includes clearing the TPM,
+hierarchy administration, persistent storage provisioning, PCR bank and
+reset controls, and vendor commands. Firmware physical-presence requests
+and device cancellation use the same capability check. Ordinary TPM
+operations such as reading PCRs, requesting random bytes, and using keys
+remain subject to device permissions and TPM authorization.
+
 Process integrity report
 ------------------------
 

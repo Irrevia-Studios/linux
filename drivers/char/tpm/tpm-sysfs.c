@@ -262,6 +262,9 @@ static ssize_t cancel_store(struct device *dev, struct device_attribute *attr,
 {
 	struct tpm_chip *chip = to_tpm_chip(dev);
 
+	if (!tpm_admin_allowed())
+		return -EPERM;
+
 	if (tpm_try_get_ops(chip))
 		return 0;
 

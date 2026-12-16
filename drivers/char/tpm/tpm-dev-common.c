@@ -15,11 +15,119 @@
 #include <linux/poll.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/unaligned.h>
 #include <linux/workqueue.h>
 #include "tpm.h"
 #include "tpm-dev.h"
 
 static struct workqueue_struct *tpm_dev_wq;
+
+static bool tpm1_admin_command(const struct tpm_header *header, u32 code, u32 len)
+{
+	switch (code) {
+	case TPM_ORD_TAKE_OWNERSHIP:
+	case TPM_ORD_CHANGE_AUTH_OWNER:
+	case TPM_ORD_KEY_CONTROL_OWNER:
+	case TPM_ORD_CREATE_MAINTENANCE_ARCHIVE:
+	case TPM_ORD_LOAD_MAINTENANCE_ARCHIVE:
+	case TPM_ORD_KILL_MAINTENANCE_FEATURE:
+	case TPM_ORD_LOAD_MANU_MAINT_PUB:
+	case TPM_ORD_SET_CAPABILITY:
+	case TPM_ORD_RESET_LOCK_VALUE:
+	case TPM_ORD_RESET:
+	case TPM_ORD_OWNER_CLEAR:
+	case TPM_ORD_DISABLE_OWNER_CLEAR:
+	case TPM_ORD_FORCE_CLEAR:
+	case TPM_ORD_DISABLE_FORCE_CLEAR:
+	case TPM_ORD_OWNER_SET_DISABLE:
+	case TPM_ORD_PHYSICAL_ENABLE:
+	case TPM_ORD_PHYSICAL_DISABLE:
+	case TPM_ORD_SET_OWNER_INSTALL:
+	case TPM_ORD_PHYSICAL_SET_DEACTIVATED:
+	case TPM_ORD_SET_TEMP_DEACTIVATED:
+	case TPM_ORD_SET_OPERATOR_AUTH:
+	case TPM_ORD_CREATE_ENDORSEMENT_KEY_PAIR:
+	case TPM_ORD_DISABLE_PUBEK_READ:
+	case TPM_ORD_CREATE_REVOCABLE_EK:
+	case TPM_ORD_REVOKE_TRUST:
+	case TPM_ORD_SET_ORDINAL_AUDIT_STATUS:
+	case TPM_ORD_INIT:
+	case TPM_ORD_SAVESTATE:
+	case TPM_ORD_STARTUP:
+	case TPM_ORD_FIELD_UPGRADE:
+	case TPM_ORD_PCR_RESET:
+	case TPM_ORD_NV_DEFINE_SPACE:
+	/* The transport can carry an opaque command. */
+	case TPM_ORD_EXECUTE_TRANSPORT:
+		return true;
+	case TPM_ORD_NV_WRITE_VALUE:
+	case TPM_ORD_NV_WRITE_VALUE_AUTH:
+		/* Index zero is the global write lock. */
+		return len >= sizeof(*header) + sizeof(__be32) &&
+		       get_unaligned_be32(header + 1) == 0;
+	default:
+		return false;
+	}
+}
+
+static bool tpm2_admin_command(u32 code)
+{
+	switch (code) {
+	case TPM2_CC_NV_UNDEFINE_SPACE_SPECIAL:
+	case TPM2_CC_EVICT_CONTROL:
+	case TPM2_CC_HIERARCHY_CONTROL:
+	case TPM2_CC_NV_UNDEFINE_SPACE:
+	case TPM2_CC_CHANGE_EPS:
+	case TPM2_CC_CHANGE_PPS:
+	case TPM2_CC_CLEAR:
+	case TPM2_CC_CLEAR_CONTROL:
+	case TPM2_CC_CLOCK_SET:
+	case TPM2_CC_HIERARCHY_CHANGE_AUTH:
+	case TPM2_CC_NV_DEFINE_SPACE:
+	case TPM2_CC_PCR_ALLOCATE:
+	case TPM2_CC_PCR_SET_AUTH_POLICY:
+	case TPM2_CC_PP_COMMANDS:
+	case TPM2_CC_SET_PRIMARY_POLICY:
+	case TPM2_CC_FIELD_UPGRADE_START:
+	case TPM2_CC_CLOCK_RATE_ADJUST:
+	case TPM2_CC_NV_GLOBAL_WRITE_LOCK:
+	case TPM2_CC_DICTIONARY_ATTACK_LOCK_RESET:
+	case TPM2_CC_DICTIONARY_ATTACK_PARAMETERS:
+	case TPM2_CC_PCR_RESET:
+	case TPM2_CC_SET_ALGORITHM_SET:
+	case TPM2_CC_SET_COMMAND_CODE_AUDIT_STATUS:
+	case TPM2_CC_FIELD_UPGRADE_DATA:
+	case TPM2_CC_STARTUP:
+	case TPM2_CC_SHUTDOWN:
+	case TPM2_CC_PCR_SET_AUTH_VALUE:
+	case TPM2_CC_ACT_SET_TIMEOUT:
+	case TPM2_CC_NV_DEFINE_SPACE2:
+	case TPM2_CC_SET_CAPABILITY:
+	case TPM2_CC_READ_ONLY_CONTROL:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool tpm_admin_command(const struct tpm_chip *chip, const struct tpm_header *header,
+			      u32 len)
+{
+	u32 code = be32_to_cpu(header->ordinal);
+	u16 tag = be16_to_cpu(header->tag);
+
+	if (!IS_ENABLED(CONFIG_TCG_TPM_REQUIRE_ADMIN))
+		return false;
+
+	/* The high bits identify vendor and other non-standard command classes. */
+	if (code > U16_MAX)
+		return true;
+	if (READ_ONCE(chip->flags) & TPM_CHIP_FLAG_TPM2)
+		return (tag != TPM2_ST_NO_SESSIONS && tag != TPM2_ST_SESSIONS) ||
+		       tpm2_admin_command(code);
+	return (tag < TPM_TAG_RQU_COMMAND || tag > TPM_TAG_RQU_AUTH2_COMMAND) ||
+	       tpm1_admin_command(header, code, len);
+}
 
 static ssize_t tpm_dev_transmit(struct tpm_chip *chip, struct tpm_space *space,
 				u8 *buf, size_t bufsiz)
@@ -183,7 +291,9 @@ out:
 ssize_t tpm_common_write(struct file *file, const char __user *buf,
 			 size_t size, loff_t *off)
 {
+	struct tpm_header *command __free(kfree) = NULL;
 	struct file_priv *priv = file->private_data;
+	u32 len;
 	int ret = 0;
 
 	if (size > TPM_BUFSIZE)
@@ -201,17 +311,29 @@ ssize_t tpm_common_write(struct file *file, const char __user *buf,
 		goto out;
 	}
 
-	if (copy_from_user(priv->data_buffer, buf, size)) {
-		ret = -EFAULT;
-		goto out;
-	}
-
-	if (size < 6 ||
-	    size < be32_to_cpu(*((__be32 *)(priv->data_buffer + 2)))) {
+	if (size < sizeof(*command)) {
 		ret = -EINVAL;
 		goto out;
 	}
 
+	command = memdup_user(buf, size);
+	if (IS_ERR(command)) {
+		ret = PTR_ERR(command);
+		command = NULL;
+		goto out;
+	}
+	len = be32_to_cpu(command->length);
+	if (len < sizeof(*command) || len > size) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	/* Authorize the writer and use the same bytes for transmission. */
+	if (tpm_admin_command(priv->chip, command, len) && !tpm_admin_allowed()) {
+		ret = -EPERM;
+		goto out;
+	}
+	memcpy(priv->data_buffer, command, size);
 	priv->response_length = 0;
 	priv->response_read = false;
 	*off = 0;
