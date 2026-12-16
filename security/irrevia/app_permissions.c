@@ -899,9 +899,11 @@ static int irrevia_bprm_creds_from_file(struct linux_binprm *bprm,
 			       task_tgid_nr(current) != 1)))
 			blob->principal.entry = NULL;
 		blob->uid = bprm->cred->euid;
+		if (blob->scope != bprm->cred->user_ns) {
+			put_user_ns(blob->scope);
+			blob->scope = get_user_ns(bprm->cred->user_ns);
+		}
 	}
-	if (!blob->scope)
-		blob->scope = get_user_ns(bprm->cred->user_ns);
 	blob->module_admission = -ENODATA;
 	if (entry && purpose != IRREVIA_EXEC_CODE && !sandbox_broker) {
 		if (blob->chain && blob->chain->admission)
