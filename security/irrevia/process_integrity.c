@@ -35,6 +35,7 @@
 
 static bool process_integrity_active __ro_after_init;
 static unsigned int firmware_dma_opt_in __ro_after_init;
+static bool unconfined_dma_seen __read_mostly;
 
 struct integrity_grant {
 	const struct cred *cred;
@@ -63,6 +64,12 @@ static_assert(sizeof(struct irrevia_integrity_report_v1) == 3344);
 static_assert(sizeof(struct irrevia_integrity_report_v2) == 3376);
 static_assert(sizeof(struct irrevia_integrity_report_v3) == 3392);
 static_assert(sizeof(struct irrevia_integrity_inventory_v1) == 12904);
+
+void irrevia_integrity_note_unconfined_dma(void)
+{
+	if (!READ_ONCE(unconfined_dma_seen))
+		WRITE_ONCE(unconfined_dma_seen, true);
+}
 
 static struct integrity_grant *integrity_task_grant(const struct task_struct *task)
 {
@@ -267,8 +274,11 @@ static void integrity_collect_kernel(struct irrevia_integrity_report_v1 *report)
 		integrity_state(!iommu_default_passthrough()) : IRREVIA_INTEGRITY_UNSUPPORTED;
 	report->interrupt_remapping = irrevia_integrity_irq_remapping();
 	report->vfio_unsafe_noiommu = irrevia_integrity_vfio_noiommu();
+	report->iommu_registered = irrevia_integrity_iommu_registered();
+	report->flags |= IRREVIA_REPORT_DMA_INCOMPLETE;
+	if (READ_ONCE(unconfined_dma_seen))
+		report->flags |= IRREVIA_REPORT_UNCONFINED_DMA;
 	integrity_tpm(report);
-	irrevia_integrity_dma(report);
 	irrevia_integrity_modules(report);
 }
 
@@ -461,7 +471,11 @@ static void integrity_inventory_devices(struct irrevia_integrity_inventory_v1 *i
 #elif IS_MODULE(CONFIG_USB4)
 	inventory_from_module(inventory, irrevia_integrity_thunderbolt_inventory);
 #endif
-	irrevia_integrity_external_dma(inventory);
+	inventory->external_dma_state = IS_ENABLED(CONFIG_PCI) ?
+		irrevia_integrity_iommu_registered() : IRREVIA_INTEGRITY_UNSUPPORTED;
+	inventory->flags |= IRREVIA_INVENTORY_EXTERNAL_DMA_INCOMPLETE;
+	if (READ_ONCE(unconfined_dma_seen))
+		inventory->flags |= IRREVIA_INVENTORY_UNCONFINED_DMA;
 }
 
 static long integrity_inventory(void __user *argument)

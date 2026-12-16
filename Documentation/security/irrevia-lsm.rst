@@ -698,13 +698,16 @@ boot integrity, Secure Boot, the signed and locked host-root mapping, lockdown,
 module signature enforcement, module signature results, kernel taint,
 TPM and measured-boot availability, and the configured IOMMU default.
 The snapshot also includes the IOMMU registry state, interrupt remapping,
-VFIO no-IOMMU policy when available, and effective domain classes of
-registered IOMMU groups. The bounded assignment records identify PCI
-devices in externally owned groups. Assignment approval stays unknown
-until a trusted downstream policy can supply it. An incomplete DMA flag
-marks skipped groups or assignments. The IOMMU default and group state
-do not measure coverage of devices outside those groups. The process
-section contains the caller's exec-time image digest, sticky ptrace
+and VFIO no-IOMMU policy when available. ``IRREVIA_REPORT_UNCONFINED_DMA``
+latches when a successful kernel DMA API mapping or allocation exposes
+RAM through the unrestricted direct path. It stays set until reboot.
+Reserved identity ranges inside a paging domain, such as RMRRs, remain
+constrained and leave the flag clear. An unset flag means Linux has
+recorded no such operation. DMA outside the kernel's DMA API may go
+unobserved. The former group and assignment fields are zeroed and marked
+with ``IRREVIA_REPORT_DMA_INCOMPLETE``.
+
+The process section contains the caller's exec-time image digest, sticky ptrace
 state, executable-memory restrictions and a bounded list of same-account
 processes visible in the caller's PID namespace. Each process record's
 identifier is valid within the returned snapshot. A numeric PID is
@@ -778,19 +781,18 @@ capability in the host interface's PCI hierarchy. A positive indication
 also supplies the firmware pre-boot DMA field. Other firmware settings
 remain unknown through this interface.
 
-The external PCI DMA counts sample the current domains of non-bridge devices
-Linux classifies as untrusted. They distinguish paging translation, identity
-mapping, blocked DMA and unknown state. Devices without an observed hardware
-IOMMU group contribute to the unknown count. The counts describe observed
-PCI devices, while the Thunderbolt driver indication describes domain-level
-platform support. Physical port-to-device associations depend on the
-platform firmware and hardware topology.
+``IRREVIA_INVENTORY_UNCONFINED_DMA`` reports the same boot-lifetime
+observation as the integrity report. The former external PCI domain counts
+are zeroed and marked with ``IRREVIA_INVENTORY_EXTERNAL_DMA_INCOMPLETE``.
+The Thunderbolt driver indication still describes domain-level support.
+Physical port-to-device associations depend on the platform firmware and
+hardware topology.
 
 The availability fields distinguish an operational collector, a disabled
 USB core, an omitted subsystem and an unavailable registry. A supported
 collector can return an empty list. Truncation flags indicate the output and
-scan limits. Incomplete flags indicate a process credential change during
-capture, a busy registry or device lock, or incomplete IOMMU traversal.
+scan limits. Incomplete flags can indicate a process credential change
+during capture, a busy registry or device lock, or unavailable DMA counts.
 Timestamps delimit the snapshot. A flag marks captures that took longer than
 one second. Each query uses the same broker generation checks and per-UID
 concurrency limit as the integrity report.
@@ -810,7 +812,6 @@ displayed as text::
     Input devices: 4
     FireWire: available, 0 controllers, 0 remote nodes
     Thunderbolt: available, 0 domains
-    External PCI DMA: 0 translated, 0 identity, 0 blocked, 0 unknown
 
 Process enrollment
 ------------------

@@ -72,17 +72,19 @@ static inline unsigned int irrevia_integrity_kexec(void)
 #endif
 
 #ifdef CONFIG_IOMMU_API
-void irrevia_integrity_dma(struct irrevia_integrity_report_v1 *report);
-void irrevia_integrity_external_dma(struct irrevia_integrity_inventory_v1 *inventory);
+unsigned int irrevia_integrity_iommu_registered(void);
 #else
-static inline void irrevia_integrity_dma(struct irrevia_integrity_report_v1 *report)
+static inline unsigned int irrevia_integrity_iommu_registered(void)
 {
-	report->iommu_registered = IRREVIA_INTEGRITY_UNSUPPORTED;
+	return IRREVIA_INTEGRITY_UNSUPPORTED;
 }
+#endif
 
-static inline void irrevia_integrity_external_dma(struct irrevia_integrity_inventory_v1 *inventory)
+#ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+void irrevia_integrity_note_unconfined_dma(void);
+#else
+static inline void irrevia_integrity_note_unconfined_dma(void)
 {
-	inventory->external_dma_state = IRREVIA_INTEGRITY_UNSUPPORTED;
 }
 #endif
 

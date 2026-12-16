@@ -6,6 +6,7 @@
  */
 #include <linux/memblock.h> /* for max_pfn */
 #include <linux/export.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/mm.h>
 #include <linux/dma-map-ops.h>
 #include <linux/scatterlist.h>
@@ -587,23 +588,25 @@ void dma_direct_unmap_sg(struct device *dev, struct scatterlist *sgl,
 #endif
 
 int dma_direct_map_sg(struct device *dev, struct scatterlist *sgl, int nents,
-		enum dma_data_direction dir, unsigned long attrs)
+		enum dma_data_direction dir, unsigned long attrs, bool unconfined)
 {
 	struct pci_p2pdma_map_state p2pdma_state = {};
 	struct scatterlist *sg;
 	int i, ret;
 	bool need_sync = false;
+	bool mapped_ram = false;
 
 	for_each_sg(sgl, sg, nents, i) {
 		switch (pci_p2pdma_state(&p2pdma_state, dev, sg_page(sg))) {
+		case PCI_P2PDMA_MAP_NONE:
+			mapped_ram = true;
+			fallthrough;
 		case PCI_P2PDMA_MAP_THRU_HOST_BRIDGE:
 			/*
 			 * Any P2P mapping that traverses the PCI host bridge
 			 * must be mapped with CPU physical address and not PCI
 			 * bus addresses.
 			 */
-			fallthrough;
-		case PCI_P2PDMA_MAP_NONE:
 			need_sync = true;
 			sg->dma_address = dma_direct_map_phys(dev, sg_phys(sg),
 					sg->length, dir, attrs, false);
@@ -626,6 +629,8 @@ int dma_direct_map_sg(struct device *dev, struct scatterlist *sgl, int nents,
 
 	if (need_sync && !dev_is_dma_coherent(dev))
 		arch_sync_dma_flush();
+	if (unconfined && mapped_ram)
+		irrevia_integrity_note_unconfined_dma();
 	return nents;
 
 out_unmap:
