@@ -133,6 +133,9 @@ static ssize_t tpm_store_ppi_request(struct device *dev,
 	struct tpm_chip *chip = to_tpm_chip(dev);
 	u64 rev = TPM_PPI_REVISION_ID_1;
 
+	if (!tpm_admin_allowed())
+		return -EPERM;
+
 	/*
 	 * the function to submit TPM operation request to pre-os environment
 	 * is updated with function index from SUBREQ to SUBREQ2 since PPI
