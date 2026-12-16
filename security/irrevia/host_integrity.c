@@ -5,6 +5,7 @@
 #include <linux/capability.h>
 #include <linux/cred.h>
 #include <linux/init.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/lsm_hooks.h>
 #include <linux/ptrace.h>
 #include <linux/rcupdate.h>
@@ -47,6 +48,18 @@ static bool host_integrity_protects(struct task_struct *task)
 	protects = irrevia_cred_has_host_role(__task_cred(task));
 	rcu_read_unlock();
 	return protects;
+}
+
+bool irrevia_host_integrity_allows_process_vm(struct task_struct *task)
+{
+	/* Check the target role under the same exec lock used to pin its mm. */
+	lockdep_assert_held(&task->signal->exec_update_lock);
+	if (!host_integrity_enabled || same_thread_group(current, task) ||
+	    !host_integrity_protects(task))
+		return true;
+
+	host_integrity_log("process_vm_access", task, 0, false);
+	return false;
 }
 
 static bool host_integrity_runsc_tracer(struct task_struct *tracer,

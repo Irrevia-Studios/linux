@@ -12,7 +12,6 @@
 #include <linux/sched/mm.h>
 #include <linux/sched/exec_state.h>
 #include <linux/highmem.h>
-#include <linux/ptrace.h>
 #include <linux/slab.h>
 #include <linux/syscalls.h>
 
@@ -200,12 +199,12 @@ static ssize_t process_vm_rw_core(pid_t pid, struct iov_iter *iter,
 		goto free_proc_pages;
 	}
 
-	mm = mm_access(task, PTRACE_MODE_ATTACH_REALCREDS);
+	mm = mm_access_for_process_vm(task);
 	if (IS_ERR(mm)) {
 		rc = PTR_ERR(mm);
 		/*
 		 * Explicitly map EACCES to EPERM as EPERM is a more
-		 * appropriate error code for process_vw_readv/writev
+		 * appropriate error code for process_vm_readv/writev
 		 */
 		if (rc == -EACCES)
 			rc = -EPERM;

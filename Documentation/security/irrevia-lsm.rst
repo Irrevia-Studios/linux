@@ -521,8 +521,11 @@ Permissions and protected processes
 ``CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY`` protects qualified system
 roles in the initial user namespace. Enable ``irrevia_host_integrity``
 with Application Permissions in the authenticated LSM stack. Ptrace
-access checks also govern cross-task proc memory opens,
-``process_vm_readv()``, ``process_vm_writev()`` and ``pidfd_getfd()``.
+access checks also govern cross-task proc memory opens and ``pidfd_getfd()``.
+``process_vm_readv()`` and ``process_vm_writev()`` return ``EPERM`` when
+the target is a qualified system role in another thread group. This
+includes verified gVisor callers and processes that share an address
+space with the target.
 Protect existing system roles from attach and prevent a traced process
 from qualifying for a protected role on exec. The verified gVisor
 executable selected by ``CONFIG_MSEAL_RUNSC_PATH`` can trace its direct

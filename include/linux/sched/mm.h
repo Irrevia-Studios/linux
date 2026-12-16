@@ -155,6 +155,7 @@ extern struct mm_struct *get_task_mm(struct task_struct *task);
  * succeeds.
  */
 extern struct mm_struct *mm_access(struct task_struct *task, unsigned int mode);
+struct mm_struct *mm_access_for_process_vm(struct task_struct *task);
 
 /*
  * Remove the current tasks stale references to the old mm_struct on exit() and

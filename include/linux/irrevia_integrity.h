@@ -5,6 +5,17 @@
 #include <linux/kconfig.h>
 #include <uapi/linux/irrevia.h>
 
+struct task_struct;
+
+#ifdef CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY
+bool irrevia_host_integrity_allows_process_vm(struct task_struct *task);
+#else
+static inline bool irrevia_host_integrity_allows_process_vm(struct task_struct *task)
+{
+	return true;
+}
+#endif
+
 unsigned int irrevia_integrity_secure_boot(void);
 unsigned int irrevia_integrity_lockdown(void);
 extern u8 irrevia_efi_hsti_status;
