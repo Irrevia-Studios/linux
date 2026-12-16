@@ -395,9 +395,14 @@ static ssize_t proc_pid_cmdline_read(struct file *file, char __user *buf,
 	tsk = get_proc_task(file_inode(file));
 	if (!tsk)
 		return -ESRCH;
-	ret = count ? task_exec_state_admit_observer(tsk) : 0;
-	if (!ret)
-		ret = get_task_cmdline(tsk, buf, count, pos);
+	ret = 0;
+	if (count) {
+		ret = task_exec_state_begin_observation(tsk);
+		if (!ret) {
+			ret = get_task_cmdline(tsk, buf, count, pos);
+			task_exec_state_end_observation(tsk, ret > 0);
+		}
+	}
 	put_task_struct(tsk);
 	if (ret > 0)
 		*pos += ret;
@@ -425,15 +430,17 @@ static int proc_pid_wchan(struct seq_file *m, struct pid_namespace *ns,
 	if (err)
 		return err;
 	if (!ptrace_may_access(task, PTRACE_MODE_READ_FSCREDS) ||
-	    task_exec_state_admit_observer(task))
+	    task_exec_state_begin_observation(task))
 		goto print0;
 
 	wchan = get_wchan(task);
 	if (wchan && !lookup_symbol_name(wchan, symname)) {
 		seq_puts(m, symname);
+		task_exec_state_end_observation(task, true);
 		up_read(&task->signal->exec_update_lock);
 		return 0;
 	}
+	task_exec_state_end_observation(task, false);
 
 print0:
 	seq_putc(m, '0');

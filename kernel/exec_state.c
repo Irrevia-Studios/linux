@@ -145,17 +145,31 @@ int task_exec_state_ptrace_observed(const struct task_struct *task)
 #endif
 
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
+static void mark_observed_locked(struct task_struct *task)
+{
+	struct task_exec_state *state = task_exec_state_rcu(task);
+	struct task_struct *leader;
+
+	lockdep_assert_held(&exec_state_ptrace_lock);
+	if (state != &init_task_exec_state)
+		WRITE_ONCE(state->external_observed, true);
+
+	/* Exec can replace the group leader while a thread is being observed. */
+	leader = pid_task(task_tgid(task), PIDTYPE_TGID);
+	if (leader && leader != task) {
+		state = task_exec_state_rcu(leader);
+		if (state != &init_task_exec_state)
+			WRITE_ONCE(state->external_observed, true);
+	}
+}
+
 void task_exec_state_mark_observed(struct task_struct *task)
 {
-	struct task_exec_state *state;
-
 	if (same_thread_group(current, task))
 		return;
 	guard(rcu)();
 	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
-	state = task_exec_state_rcu(task);
-	if (state != &init_task_exec_state)
-		WRITE_ONCE(state->external_observed, true);
+	mark_observed_locked(task);
 }
 
 bool task_exec_state_observed(const struct task_struct *task)
@@ -198,7 +212,8 @@ int task_exec_state_enroll(void)
 		return -EALREADY;
 	if (current->ptrace || state->ptrace_observed || state->external_observed)
 		return -EACCES;
-	if (!thread_group_empty(current) || !list_empty(&current->children) ||
+	if (current->signal->irrevia_observers || !thread_group_empty(current) ||
+	    !list_empty(&current->children) ||
 	    atomic_read(&mm->mm_users) != 1 || atomic_read(&current->files->count) != 1)
 		return -EBUSY;
 	mm_flags_set(MMF_IRREVIA_PROCESS_GUARDED, mm);
@@ -220,6 +235,31 @@ int task_exec_state_admit_observer(struct task_struct *task)
 	if (state != &init_task_exec_state)
 		WRITE_ONCE(state->external_observed, true);
 	return 0;
+}
+
+/* Keep a one-shot observer accounted for until it can record the outcome. */
+int task_exec_state_begin_observation(struct task_struct *task)
+{
+	if (same_thread_group(current, task))
+		return 0;
+	guard(rcu)();
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+	if (task_exec_state_rcu(task)->integrity_enrolled)
+		return -EACCES;
+	/* The count follows the thread group through exec. */
+	task->signal->irrevia_observers++;
+	return 0;
+}
+
+void task_exec_state_end_observation(struct task_struct *task, bool observed)
+{
+	if (same_thread_group(current, task))
+		return;
+	guard(rcu)();
+	guard(raw_spinlock_irqsave)(&exec_state_ptrace_lock);
+	if (observed)
+		mark_observed_locked(task);
+	task->signal->irrevia_observers--;
 }
 #endif
 

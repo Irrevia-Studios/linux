@@ -16,6 +16,9 @@ TEST(irrevia_integrity_abi)
 	EXPECT_EQ(3344, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT));
 	EXPECT_EQ(272, offsetof(struct irrevia_integrity_report_v1, processes));
 	EXPECT_EQ(3088, offsetof(struct irrevia_integrity_report_v1, dma_assignments));
+	EXPECT_EQ(3376, sizeof(struct irrevia_integrity_report_v2));
+	EXPECT_EQ(3376, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT_V2));
+	EXPECT_EQ(3344, offsetof(struct irrevia_integrity_report_v2, ipe_enforcing));
 	EXPECT_EQ(8, _IOC_SIZE(IRREVIA_INTEGRITY_ENROLL));
 	EXPECT_EQ(80, _IOC_SIZE(IRREVIA_BROKER_NEXT_ENROLLMENT));
 	EXPECT_EQ(24, _IOC_SIZE(IRREVIA_BROKER_ENROLLMENT_VERDICT));
@@ -45,9 +48,14 @@ TEST(irrevia_integrity_descriptor)
 	child = fork();
 	ASSERT_GE(child, 0);
 	if (!child) {
-		int ret = ioctl(fd, IRREVIA_INTEGRITY_REPORT, &report);
+		struct irrevia_integrity_report_v2 extended = {
+			.v1.version = IRREVIA_INTEGRITY_VERSION_2,
+		};
 
-		_exit(ret == -1 && errno == EACCES ? 0 : 1);
+		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT, &report) != -1 || errno != EACCES)
+			_exit(1);
+		_exit(ioctl(fd, IRREVIA_INTEGRITY_REPORT_V2, &extended) == -1 &&
+		      errno == EACCES ? 0 : 1);
 	}
 	ASSERT_EQ(child, waitpid(child, &status, 0));
 	ASSERT_TRUE(WIFEXITED(status));

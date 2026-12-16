@@ -125,6 +125,7 @@ struct irrevia_broker_file_owner {
 #define IRREVIA_BROKER_BIND_FILE_OWNER _IOW(0xe6, 8, struct irrevia_broker_file_owner)
 
 #define IRREVIA_INTEGRITY_VERSION	1
+#define IRREVIA_INTEGRITY_VERSION_2	2
 #define IRREVIA_INTEGRITY_MAX_PROCESSES	32
 #define IRREVIA_INTEGRITY_MAX_MODULES	32
 #define IRREVIA_INTEGRITY_MAX_ASSIGNMENTS	16
@@ -186,7 +187,7 @@ struct irrevia_integrity_assignment_v1 {
 };
 
 struct irrevia_integrity_report_v1 {
-	__u32 version;		/* Input, IRREVIA_INTEGRITY_VERSION. */
+	__u32 version;		/* Input, report version for the ioctl. */
 	__u32 flags;		/* Zero on input, IRREVIA_REPORT_* on output. */
 	__aligned_u64 capture_boottime_ns;
 	__aligned_u64 captured_until_boottime_ns;
@@ -226,6 +227,17 @@ struct irrevia_integrity_report_v1 {
 };
 
 #define IRREVIA_INTEGRITY_REPORT _IOWR(0xe6, 9, struct irrevia_integrity_report_v1)
+
+struct irrevia_integrity_report_v2 {
+	struct irrevia_integrity_report_v1 v1;
+	__u32 ipe_enforcing;
+	__u32 ipe_policy_locked;
+	__u32 enrollment_perf_gate;
+	__u32 livepatch_active;
+	__u32 reserved[4];
+};
+
+#define IRREVIA_INTEGRITY_REPORT_V2 _IOWR(0xe6, 9, struct irrevia_integrity_report_v2)
 
 struct irrevia_integrity_enroll_v1 {
 	__u32 version;

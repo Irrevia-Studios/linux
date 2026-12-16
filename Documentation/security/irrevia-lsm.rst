@@ -645,12 +645,18 @@ issues ``IRREVIA_INTEGRITY_REPORT`` with a
 and zero flags. The ioctl fills the record and clears all unused entries
 and reserved bytes. The layout is identical for native and compat tasks.
 
+Applications can also issue ``IRREVIA_INTEGRITY_REPORT_V2`` with a
+``struct irrevia_integrity_report_v2``. Set ``v1.version`` to
+``IRREVIA_INTEGRITY_VERSION_2`` and ``v1.flags`` to zero. Both formats use
+the same authorization rules and the original ioctl retains its layout.
+
 The authenticated permissions broker grants
 ``IRREVIA_PERMISSION_INTEGRITY_REPORT`` through the existing
 ``IRREVIA_BROKER_SET_GRANT`` ioctl. The pidfd must refer to the
 process leader. The grant covers its exact credentials and expires at
 the supplied boot-time timestamp. Forked processes need their own grant.
 The descriptor stays bound to its opening process and credentials.
+After exec, reopen the device and obtain a grant for the new credentials.
 The kernel checks the grant and broker generation before collecting the
 snapshot and again before copying it out. Grant revocation, policy changes
 and broker closure deny subsequent requests.
@@ -672,11 +678,22 @@ processes visible in the caller's PID namespace. Each process record's
 identifier is valid within the returned snapshot. A numeric PID is
 informational and does not name a kernel object for further queries.
 
+Version 2 reports whether IPE is enforcing an active policy and whether
+IPE policy updates are locked. These fields do not describe the contents
+of the active policy. ``enrollment_perf_gate`` describes the enrollment
+profile's restriction on userspace perf opens. Other kernel policies can
+also restrict perf opens. ``livepatch_active`` covers enabled and
+transitioning patches and returns unknown while the livepatch registry is
+busy. Unsupported facilities are reported separately.
+
 ``IRREVIA_REPORT_CALLER_OBSERVED`` is sticky across exec and fork. It
 records completed ptrace links, successful foreign ``pidfd_getfd`` calls,
 cross-process ``process_vm_readv`` and ``process_vm_writev`` transfers,
-and accesses to the process's memory, environment and auxiliary vector
-through procfs. It covers these observation paths.
+and accesses through procfs, including memory, environment, auxiliary
+vector, command line and wait-channel data. In the enrollment profile,
+admission to a sensitive persistent procfs handle can also record
+an observation. A failed one-shot transfer that exposes no data adds no
+observation evidence.
 
 The snapshot has capture start and end timestamps. Unknown, unsupported,
 disabled and enabled states have separate values. Process and module
@@ -704,11 +721,12 @@ app-instance generation before it commits protection. A denial, stale
 reply, interrupted wait or timeout leaves the process unenrolled.
 
 Enrollment requires active Boot Integrity. The first enrollment must
-come from a single-threaded process with no live child or shared address
-space or descriptor table. Debugger attachment and recorded inspection
-deny enrollment. Successful enrollment is irreversible across thread
-creation, fork and exec. A separate live report grant authorizes report
-reads. Revoking that grant leaves protection active.
+come from a single-threaded process with no live child, active foreign
+inspection, shared address space or shared descriptor table. Debugger
+attachment and recorded inspection deny enrollment. Successful
+enrollment is irreversible across thread creation, fork and exec. A
+separate live report grant authorizes report reads. Revoking that grant
+leaves protection active.
 
 The guard covers ptrace, cross-process memory access, pidfd descriptor
 receipt, protected procfs entries and core dump delivery. The kernel checks

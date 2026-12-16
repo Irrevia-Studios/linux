@@ -51,6 +51,7 @@ static const struct lsm_id process_integrity_lsmid = {
 };
 
 static_assert(sizeof(struct irrevia_integrity_report_v1) == 3344);
+static_assert(sizeof(struct irrevia_integrity_report_v2) == 3376);
 
 static struct integrity_grant *integrity_task_grant(const struct task_struct *task)
 {
@@ -117,6 +118,12 @@ static void integrity_task_free(struct task_struct *task)
 static unsigned int integrity_state(bool enabled)
 {
 	return enabled ? IRREVIA_INTEGRITY_ENABLED : IRREVIA_INTEGRITY_DISABLED;
+}
+
+static bool integrity_blocks_userspace_perf(void)
+{
+	return IS_ENABLED(CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT) &&
+	       irrevia_boot_integrity_active();
 }
 
 static unsigned int integrity_enrollment_state(const struct task_struct *task)
@@ -228,9 +235,12 @@ truncated:
 	report->flags |= IRREVIA_REPORT_PROCESSES_TRUNCATED;
 }
 
-static long integrity_report(void __user *argument)
+static long integrity_report(void __user *argument, bool extended)
 {
-	struct irrevia_integrity_report_v1 *report __free(kfree) = NULL;
+	struct irrevia_integrity_report_v2 *snapshot __free(kfree) = NULL;
+	struct irrevia_integrity_report_v1 *report;
+	size_t size = extended ? sizeof(*snapshot) : sizeof(*report);
+	u32 version = extended ? IRREVIA_INTEGRITY_VERSION_2 : IRREVIA_INTEGRITY_VERSION;
 	struct {
 		u32 version;
 		u32 flags;
@@ -244,22 +254,23 @@ static long integrity_report(void __user *argument)
 		return ret;
 	if (copy_from_user(&request, argument, sizeof(request)))
 		return -EFAULT;
-	if (request.version != IRREVIA_INTEGRITY_VERSION || request.flags)
+	if (request.version != version || request.flags)
 		return -EINVAL;
 	if (!current->mm)
 		return -ENODATA;
-	if (fault_in_safe_writeable(argument, sizeof(*report)))
+	if (fault_in_safe_writeable(argument, size))
 		return -EFAULT;
 
 	if (atomic_cmpxchg(&cred->user->irrevia_integrity_report, 0, 1))
 		return -EAGAIN;
-	report = kzalloc_obj(*report, GFP_KERNEL_ACCOUNT);
-	if (!report) {
+	snapshot = kzalloc_obj(*snapshot, GFP_KERNEL_ACCOUNT);
+	if (!snapshot) {
 		ret = -ENOMEM;
 		goto out;
 	}
 
-	report->version = IRREVIA_INTEGRITY_VERSION;
+	report = &snapshot->v1;
+	report->version = version;
 	report->capture_boottime_ns = ktime_get_boottime_ns();
 	report->policy_generation = policy;
 	ret = irrevia_report_current_image(cred, report->caller_image_sha384);
@@ -274,6 +285,14 @@ static long integrity_report(void __user *argument)
 		integrity_state(IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP));
 	integrity_collect_kernel(report);
 	integrity_collect_processes(report, cred);
+	if (extended) {
+		irrevia_integrity_ipe(snapshot);
+		snapshot->enrollment_perf_gate = IRREVIA_INTEGRITY_UNSUPPORTED;
+		if (IS_ENABLED(CONFIG_PERF_EVENTS))
+			snapshot->enrollment_perf_gate =
+				integrity_state(integrity_blocks_userspace_perf());
+		snapshot->livepatch_active = irrevia_integrity_livepatch();
+	}
 
 	ret = integrity_snapshot_grant(cred, &final_generation, &final_policy);
 	if (ret)
@@ -285,7 +304,7 @@ static long integrity_report(void __user *argument)
 	report->captured_until_boottime_ns = ktime_get_boottime_ns();
 	if (report->captured_until_boottime_ns - report->capture_boottime_ns > NSEC_PER_SEC)
 		report->flags |= IRREVIA_REPORT_STALE;
-	if (copy_to_user_nofault(argument, report, sizeof(*report)))
+	if (copy_to_user_nofault(argument, snapshot, size))
 		ret = -EFAULT;
 out:
 	atomic_set_release(&cred->user->irrevia_integrity_report, 0);
@@ -329,7 +348,9 @@ static long integrity_ioctl(struct file *file, unsigned int command, unsigned lo
 		return -EACCES;
 	switch (command) {
 	case IRREVIA_INTEGRITY_REPORT:
-		return integrity_report((void __user *)arg);
+		return integrity_report((void __user *)arg, false);
+	case IRREVIA_INTEGRITY_REPORT_V2:
+		return integrity_report((void __user *)arg, true);
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
 	case IRREVIA_INTEGRITY_ENROLL:
 		return integrity_enroll((void __user *)arg);
@@ -373,7 +394,7 @@ static int integrity_perf_open(int type)
 	 * Close that channel from boot so enrollment has no previous events
 	 * or event file descriptors to audit.
 	 */
-	if (type == PERF_SECURITY_OPEN && irrevia_boot_integrity_active())
+	if (type == PERF_SECURITY_OPEN && integrity_blocks_userspace_perf())
 		return -EACCES;
 	return 0;
 }

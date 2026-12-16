@@ -8,6 +8,25 @@
 unsigned int irrevia_integrity_secure_boot(void);
 unsigned int irrevia_integrity_lockdown(void);
 
+#ifdef CONFIG_SECURITY_IPE
+void irrevia_integrity_ipe(struct irrevia_integrity_report_v2 *report);
+#else
+static inline void irrevia_integrity_ipe(struct irrevia_integrity_report_v2 *report)
+{
+	report->ipe_enforcing = IRREVIA_INTEGRITY_UNSUPPORTED;
+	report->ipe_policy_locked = IRREVIA_INTEGRITY_UNSUPPORTED;
+}
+#endif
+
+#ifdef CONFIG_LIVEPATCH
+unsigned int irrevia_integrity_livepatch(void);
+#else
+static inline unsigned int irrevia_integrity_livepatch(void)
+{
+	return IRREVIA_INTEGRITY_UNSUPPORTED;
+}
+#endif
+
 struct file;
 
 #ifdef CONFIG_PROC_FS

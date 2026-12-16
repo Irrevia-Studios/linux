@@ -67,7 +67,6 @@ static int process_vm_rw_pages(struct page **pages,
  * @process_pages: struct pages area that can store at least
  *  nr_pages_to_copy struct page pointers
  * @mm: mm for task
- * @task: task to read/write from
  * @vm_write: 0 means copy from, 1 means copy to
  * Returns 0 on success or on failure error code
  */
@@ -76,7 +75,6 @@ static int process_vm_rw_single_vec(unsigned long addr,
 				    struct iov_iter *iter,
 				    struct page **process_pages,
 				    struct mm_struct *mm,
-				    struct task_struct *task,
 				    int vm_write)
 {
 	unsigned long pa = addr & PAGE_MASK;
@@ -113,11 +111,6 @@ static int process_vm_rw_single_vec(unsigned long addr,
 			mmap_read_unlock(mm);
 		if (pinned_pages <= 0)
 			return -EFAULT;
-		if (task_exec_state_admit_observer(task)) {
-			unpin_user_pages(process_pages, pinned_pages);
-			return -EPERM;
-		}
-
 		bytes = pinned_pages * PAGE_SIZE - start_offset;
 		if (bytes > len)
 			bytes = len;
@@ -218,11 +211,15 @@ static ssize_t process_vm_rw_core(pid_t pid, struct iov_iter *iter,
 			rc = -EPERM;
 		goto put_task_struct;
 	}
+	if (task_exec_state_begin_observation(task)) {
+		rc = -EPERM;
+		goto put_mm;
+	}
 
 	for (i = 0; i < riovcnt && iov_iter_count(iter) && !rc; i++)
 		rc = process_vm_rw_single_vec(
 			(unsigned long)rvec[i].iov_base, rvec[i].iov_len,
-			iter, process_pages, mm, task, vm_write);
+			iter, process_pages, mm, vm_write);
 
 	/* copied = space before - space after */
 	total_len -= iov_iter_count(iter);
@@ -230,11 +227,11 @@ static ssize_t process_vm_rw_core(pid_t pid, struct iov_iter *iter,
 	/* If we have managed to copy any data at all then
 	   we return the number of bytes copied. Otherwise
 	   we return the error code */
-	if (total_len) {
-		task_exec_state_mark_observed(task);
+	task_exec_state_end_observation(task, total_len != 0);
+	if (total_len)
 		rc = total_len;
-	}
 
+put_mm:
 	mmput(mm);
 
 put_task_struct:
