@@ -65,6 +65,7 @@
 #include <linux/task_io_accounting_ops.h>
 #include <linux/rcupdate.h>
 #include <linux/ptrace.h>
+#include <linux/irrevia_integrity.h>
 #include <linux/mount.h>
 #include <linux/audit.h>
 #include <linux/memcontrol.h>
@@ -1420,7 +1421,7 @@ static bool may_access_mm(struct mm_struct *mm, struct task_struct *task, unsign
 	return false;
 }
 
-struct mm_struct *mm_access(struct task_struct *task, unsigned int mode)
+static struct mm_struct *__mm_access(struct task_struct *task, unsigned int mode, bool process_vm)
 {
 	struct mm_struct *mm;
 	int err;
@@ -1432,13 +1433,24 @@ struct mm_struct *mm_access(struct task_struct *task, unsigned int mode)
 	mm = get_task_mm(task);
 	if (!mm) {
 		mm = ERR_PTR(-ESRCH);
-	} else if (!may_access_mm(mm, task, mode)) {
+	} else if ((process_vm && !irrevia_host_integrity_allows_process_vm(task)) ||
+		   !may_access_mm(mm, task, mode)) {
 		mmput(mm);
 		mm = ERR_PTR(-EACCES);
 	}
 	up_read(&task->signal->exec_update_lock);
 
 	return mm;
+}
+
+struct mm_struct *mm_access(struct task_struct *task, unsigned int mode)
+{
+	return __mm_access(task, mode, false);
+}
+
+struct mm_struct *mm_access_for_process_vm(struct task_struct *task)
+{
+	return __mm_access(task, PTRACE_MODE_ATTACH_REALCREDS, true);
 }
 
 static void complete_vfork_done(struct task_struct *tsk)
