@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
+# Copyright (C) 2026 Irrevia Studios
 
 obj-$(CONFIG_SECURITY_IRREVIA_APP_PERMISSIONS) += app_permissions.o manifest.o manifest_data.o
 obj-$(CONFIG_SECURITY_IRREVIA_HOST_INTEGRITY) += host_integrity.o

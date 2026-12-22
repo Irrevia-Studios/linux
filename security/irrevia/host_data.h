@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (C) 2026 Irrevia Studios */
 #ifndef _SECURITY_IRREVIA_HOST_DATA_H
 #define _SECURITY_IRREVIA_HOST_DATA_H
 

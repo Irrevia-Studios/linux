@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Irrevia Studios
 
 #include <linux/atomic.h>
 #include <linux/completion.h>

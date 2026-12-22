@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Copyright (C) 2026 Irrevia Studios
 
 #include <linux/cred.h>
 #include <linux/fs.h>
