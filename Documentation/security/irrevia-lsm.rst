@@ -218,8 +218,11 @@ gets a new instance, including when the images share a publisher or UID.
 
 The broker's identity response includes ``grant_instance``,
 ``grant_generation``, ``policy_generation``, ``grant_uid`` and
-``grant_userns`` for an eligible target. The principal and UID provenance
-in the identity record retain their existing meaning. Supply a pidfd and
+``grant_userns`` for an eligible target. ``grant_uid`` is the current
+effective UID in the host. If a regular user entered a subordinate user
+namespace, ``sandbox_uid`` identifies the original host account for
+consent and storage bindings. Changing the effective UID in that sandbox
+starts a new grant instance for the same account. Supply a pidfd and
 the three generation and instance fields with ``IRREVIA_BROKER_SET_GRANT``.
 The kernel uses the target's credentials and rejects stale instances,
 grant generations or policy generations with ``-ESTALE``. Read a fresh
@@ -232,7 +235,9 @@ authenticated broker can advance the policy generation with
 ``IRREVIA_BROKER_RESET_GRANTS`` to invalidate the current grants across
 all instances without closing the service. Service death, exec out of the
 verified role, or handle closure also invalidates existing grants. A new
-session starts with a fresh policy generation.
+session starts with a fresh policy generation. An account reset also advances
+the grant generation for each instance of that account, invalidating queued
+requests and prior identity snapshots for those instances.
 
 ``IRREVIA_PERMISSION_CAMERA`` covers V4L2 receiving video and video
 metadata capture nodes. ``IRREVIA_PERMISSION_MICROPHONE`` covers ALSA PCM
@@ -255,8 +260,10 @@ mappings, and comparable ``mprotect()`` transitions. Native MDWE, IPE,
 and the other executable mapping restrictions continue to apply. Revocation
 applies to future mapping or protection requests.
 
-These hooks use cached verdicts and never wait for user input. The profile
-blocks io_uring SQPOLL because its shared queue cannot establish an app
+Camera, microphone and KVM opens can wait for a verdict, as can user
+namespace creation. Other checks use cached verdicts and can report a
+permission miss for a later retry. The profile blocks io_uring SQPOLL
+because its shared queue cannot establish an app
 identity for each submission, and rejects personality switches across
 app instances. Ordinary stacking and DAC checks still apply. Revocation
 controls subsequent checks. Previously mapped or queued buffers and streams

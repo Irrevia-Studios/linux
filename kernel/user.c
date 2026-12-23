@@ -109,7 +109,7 @@ struct user_struct root_user = {
 	.__count	= REFCOUNT_INIT(1),
 	.uid		= GLOBAL_ROOT_UID,
 	.ratelimit	= RATELIMIT_STATE_INIT(root_user.ratelimit, 0, 0),
-#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 	.irrevia_grants_lock = __SPIN_LOCK_UNLOCKED(root_user.irrevia_grants_lock),
 	.irrevia_grants = LIST_HEAD_INIT(root_user.irrevia_grants),
 #endif
@@ -215,7 +215,7 @@ struct user_struct *alloc_uid(kuid_t uid)
 			return NULL;
 
 		new->uid = uid;
-#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 		spin_lock_init(&new->irrevia_grants_lock);
 		INIT_LIST_HEAD(&new->irrevia_grants);
 #endif

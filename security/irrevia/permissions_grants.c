@@ -34,8 +34,8 @@ struct irrevia_grants {
 	u64 instance;
 	u64 generation;
 	struct irrevia_grant grants[IRREVIA_PERMISSION_KVM];
-#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	struct list_head account_node;
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	struct irrevia_storage_scopes storage;
 	u8 storage_instance[IRREVIA_STORAGE_APP_ID_LEN];
 #endif
@@ -43,14 +43,14 @@ struct irrevia_grants {
 
 static atomic64_t instance_sequence = ATOMIC64_INIT(0);
 
-struct irrevia_grants *irrevia_grants_alloc(const struct cred *cred)
+struct irrevia_grants *irrevia_grants_alloc(const struct cred *cred, kuid_t account)
 {
 	struct irrevia_grants *grants;
 
 	grants = kzalloc_obj(*grants, GFP_KERNEL_ACCOUNT);
 	if (!grants)
 		return NULL;
-	grants->account = alloc_uid(cred->euid);
+	grants->account = alloc_uid(account);
 	if (!grants->account) {
 		kfree(grants);
 		return NULL;
@@ -64,9 +64,9 @@ struct irrevia_grants *irrevia_grants_alloc(const struct cred *cred)
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	INIT_LIST_HEAD(&grants->storage.rules);
 	get_random_bytes(grants->storage_instance, sizeof(grants->storage_instance));
-	scoped_guard(spinlock, &grants->account->irrevia_grants_lock)
-		list_add(&grants->account_node, &grants->account->irrevia_grants);
 #endif
+	scoped_guard(spinlock_irqsave, &grants->account->irrevia_grants_lock)
+		list_add(&grants->account_node, &grants->account->irrevia_grants);
 	return grants;
 }
 
@@ -81,9 +81,11 @@ void irrevia_grants_put(struct irrevia_grants *grants)
 	if (grants && refcount_dec_and_test(&grants->refs)) {
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 		struct irrevia_storage_rule *rule, *next;
+#endif
 
-		scoped_guard(spinlock, &grants->account->irrevia_grants_lock)
+		scoped_guard(spinlock_irqsave, &grants->account->irrevia_grants_lock)
 			list_del(&grants->account_node);
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 		list_for_each_entry_safe(rule, next, &grants->storage.rules, node) {
 			list_del_rcu(&rule->node);
 			irrevia_storage_rule_retire(rule);
@@ -215,23 +217,40 @@ u64 irrevia_grants_account_generation(const struct irrevia_grants *grants)
 	return atomic64_read(&grants->account->irrevia_account_generation);
 }
 
-#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
-static void irrevia_storage_clear_account(struct user_struct *user)
+kuid_t irrevia_grants_account_uid(const struct irrevia_grants *grants)
 {
-	struct irrevia_storage_rule *rule, *next;
-	struct irrevia_grants *grants;
-	LIST_HEAD(retired);
+	return grants->account->uid;
+}
 
-	scoped_guard(spinlock, &user->irrevia_grants_lock) {
+static void irrevia_revoke_account(struct user_struct *user)
+{
+	struct irrevia_grants *grants;
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+	struct irrevia_storage_rule *rule, *next;
+	LIST_HEAD(retired);
+#endif
+	unsigned int i;
+
+	scoped_guard(spinlock_irqsave, &user->irrevia_grants_lock) {
+		atomic64_inc(&user->irrevia_account_generation);
 		list_for_each_entry(grants, &user->irrevia_grants, account_node) {
 			guard(spinlock)(&grants->lock);
+
+			/* Reject identity snapshots and queued requests taken before reset. */
+			grants->generation++;
+			for (i = 0; i < ARRAY_SIZE(grants->grants); i++)
+				grants->grants[i].next_event = 0;
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 			list_for_each_entry_safe(rule, next, &grants->storage.rules, node) {
 				list_del_rcu(&rule->node);
 				list_add(&rule->retired, &retired);
 			}
 			grants->storage.count = 0;
+			grants->storage.next_event = 0;
+#endif
 		}
 	}
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	if (list_empty(&retired))
 		return;
 	synchronize_rcu();
@@ -239,8 +258,8 @@ static void irrevia_storage_clear_account(struct user_struct *user)
 		path_put(&rule->path);
 		kfree(rule);
 	}
-}
 #endif
+}
 
 int irrevia_grants_clear_account(u32 uid)
 {
@@ -251,10 +270,7 @@ int irrevia_grants_clear_account(u32 uid)
 		return -EINVAL;
 	user = find_user(account);
 	if (user) {
-		atomic64_inc(&user->irrevia_account_generation);
-#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
-		irrevia_storage_clear_account(user);
-#endif
+		irrevia_revoke_account(user);
 		free_uid(user);
 	}
 	return 0;
@@ -316,7 +332,7 @@ int irrevia_storage_bind_owner(struct irrevia_grants *grants,
 {
 	if (!grants || grants->instance != request->instance)
 		return -ESTALE;
-	if (request->owner_uid != __kuid_val(grants->uid) ||
+	if (request->owner_uid != __kuid_val(irrevia_grants_account_uid(grants)) ||
 	    !memchr_inv(request->app_id, 0, sizeof(request->app_id)) ||
 	    (grants->user_ns != &init_user_ns &&
 	     !memchr_inv(request->scope_id, 0, sizeof(request->scope_id))))
@@ -361,7 +377,7 @@ void irrevia_storage_instance_owner(const struct irrevia_grants *grants,
 				    struct irrevia_storage_owner *owner)
 {
 	memset(owner, 0, sizeof(*owner));
-	owner->uid = cpu_to_le32(__kuid_val(grants->uid));
+	owner->uid = cpu_to_le32(__kuid_val(irrevia_grants_account_uid(grants)));
 	owner->kind = IRREVIA_STORAGE_OWNER_INSTANCE;
 	memcpy(owner->principal, grants->storage_instance, sizeof(grants->storage_instance));
 }

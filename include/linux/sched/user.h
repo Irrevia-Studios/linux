@@ -42,8 +42,6 @@ struct user_struct {
 #endif
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 	atomic64_t irrevia_account_generation;
-#endif
-#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	spinlock_t irrevia_grants_lock;
 	struct list_head irrevia_grants;
 #endif

@@ -155,7 +155,7 @@ int irrevia_broker_enroll(void)
 		goto out_account;
 	}
 	pending.pid = get_pid(task_tgid(current));
-	pending.data.uid = __kuid_val(cred->euid);
+	pending.data.uid = __kuid_val(irrevia_grants_account_uid(grants));
 	deadline = ktime_get_boottime_ns() + 5 * NSEC_PER_SEC;
 	init_completion(&pending.reply);
 	irrevia_grants_identity(grants, &pending.data.instance, &grant_generation);

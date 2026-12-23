@@ -71,6 +71,8 @@ struct irrevia_cred {
 	bool principal_build_trusted;
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 	struct irrevia_grants *grants;
+	kuid_t sandbox_uid;
+	bool sandbox_uid_known;
 #endif
 #ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
 	bool exec_locked_root;
@@ -495,7 +497,7 @@ bool irrevia_storage_owner(const struct cred *cred, struct irrevia_storage_owner
 	const struct irrevia_manifest_entry *entry = blob->principal.entry;
 	struct irrevia_grants *grants = irrevia_cred_grants(cred);
 
-	if (!grants || !uid_eq(blob->uid, cred->euid))
+	if (!grants)
 		return false;
 	if (irrevia_storage_get_bound_owner(grants, owner))
 		return true;
@@ -503,7 +505,8 @@ bool irrevia_storage_owner(const struct cred *cred, struct irrevia_storage_owner
 		irrevia_storage_instance_owner(grants, owner);
 		return true;
 	}
-	if (cred->user_ns != &init_user_ns || blob->scope != &init_user_ns)
+	if (cred->user_ns != &init_user_ns || blob->scope != &init_user_ns ||
+	    !uid_eq(blob->uid, cred->euid))
 		return false;
 
 	memset(owner, 0, sizeof(*owner));
@@ -686,19 +689,39 @@ static int irrevia_userns_create(const struct cred *cred)
 	return irrevia_check_grant_sleepable(IRREVIA_PERMISSION_USER_NAMESPACE);
 }
 
-static int irrevia_userns_cred(struct cred *cred)
+static kuid_t irrevia_permission_account(const struct cred *cred)
 {
-	struct irrevia_cred *blob = irrevia_cred(cred);
+	const struct irrevia_cred *blob = irrevia_cred(cred);
+
+	return blob->sandbox_uid_known ? blob->sandbox_uid : cred->euid;
+}
+
+static int irrevia_replace_grants(const struct cred *cred, struct irrevia_cred *blob)
+{
 	struct irrevia_grants *replacement;
 
-	if (!blob->grants)
-		return 0;
-	replacement = irrevia_grants_alloc(cred);
+	replacement = irrevia_grants_alloc(cred, irrevia_permission_account(cred));
 	if (!replacement)
 		return -ENOMEM;
 	irrevia_grants_put(blob->grants);
 	blob->grants = replacement;
 	return 0;
+}
+
+static int irrevia_userns_cred(struct cred *cred)
+{
+	struct irrevia_cred *blob = irrevia_cred(cred);
+	const struct cred *previous = current_real_cred();
+
+	if (cred->user_ns == &init_user_ns) {
+		blob->sandbox_uid_known = false;
+	} else if (previous->user_ns == &init_user_ns) {
+		/* Record the real host user before any subordinate UID changes. */
+		blob->sandbox_uid = previous->uid;
+		blob->sandbox_uid_known = uid_valid(blob->sandbox_uid) &&
+			__kuid_val(blob->sandbox_uid) >= CONFIG_IRREVIA_FIRST_REGULAR_UID;
+	}
+	return blob->grants ? irrevia_replace_grants(cred, blob) : 0;
 }
 
 static bool irrevia_memory_backed(struct file *file)
@@ -753,10 +776,7 @@ static int irrevia_exec_grants(const struct cred *cred, struct irrevia_cred *blo
 	if ((blob->inherited || irrevia_same_app(blob, old)) &&
 	    irrevia_grants_match(blob->grants, cred))
 		return 0;
-	irrevia_grants_put(blob->grants);
-	blob->grants = NULL;
-	blob->grants = irrevia_grants_alloc(cred);
-	return blob->grants ? 0 : -ENOMEM;
+	return irrevia_replace_grants(cred, blob);
 }
 
 static int irrevia_grant_identity(const struct cred *cred, char *value, size_t capacity)
@@ -774,6 +794,9 @@ static int irrevia_grant_identity(const struct cred *cred, char *value, size_t c
 			 __kuid_val(cred->euid), cred->user_ns->ns.inum);
 	len += scnprintf(value + len, capacity - len, " grant_initial_userns=%u",
 			 cred->user_ns == &init_user_ns);
+	if (irrevia_cred(cred)->sandbox_uid_known)
+		len += scnprintf(value + len, capacity - len, " sandbox_uid=%u",
+				 __kuid_val(irrevia_permission_account(cred)));
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	{
 		struct irrevia_storage_owner owner;
@@ -906,7 +929,19 @@ static int irrevia_check_system_credentials(const struct cred *new, const struct
 
 static int irrevia_task_fix_setuid(struct cred *new, const struct cred *old, int flags)
 {
-	return irrevia_check_system_credentials(new, old);
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	struct irrevia_cred *blob = irrevia_cred(new);
+#endif
+	int ret = irrevia_check_system_credentials(new, old);
+
+	if (ret)
+		return ret;
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	/* A sandbox UID change keeps its account but starts an empty instance. */
+	if (blob->sandbox_uid_known && blob->grants && !uid_eq(new->euid, old->euid))
+		return irrevia_replace_grants(new, blob);
+#endif
+	return 0;
 }
 
 static int irrevia_capset(struct cred *new, const struct cred *old,
