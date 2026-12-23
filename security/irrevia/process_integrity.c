@@ -30,6 +30,7 @@
 
 #include <asm/cpufeature.h>
 
+#include "permissions_grants.h"
 #include "roles.h"
 
 #define IRREVIA_REPORT_PROCESS_SCAN_LIMIT 4096
@@ -43,6 +44,7 @@ struct integrity_grant {
 	u64 expires;
 	u64 generation;
 	u64 policy;
+	u64 account_generation;
 };
 
 struct integrity_snapshot_auth {
@@ -80,6 +82,7 @@ static struct integrity_grant *integrity_task_grant(const struct task_struct *ta
 int irrevia_integrity_set_grant(struct task_struct *task, const struct cred *cred,
 				const struct irrevia_broker_grant *request)
 {
+	struct irrevia_grants *grants = irrevia_cred_grants(cred);
 	struct integrity_grant *grant;
 	const struct cred *old;
 
@@ -87,6 +90,8 @@ int irrevia_integrity_set_grant(struct task_struct *task, const struct cred *cre
 		return -EOPNOTSUPP;
 	if (!thread_group_leader(task))
 		return -EINVAL;
+	if (!grants)
+		return -ESTALE;
 	grant = integrity_task_grant(task);
 	scoped_guard(spinlock, &integrity_grant_lock) {
 		if (READ_ONCE(task->real_cred) != cred ||
@@ -97,6 +102,7 @@ int irrevia_integrity_set_grant(struct task_struct *task, const struct cred *cre
 		grant->expires = request->expires_boottime_ns;
 		grant->generation = request->grant_generation + 1;
 		grant->policy = request->policy_generation;
+		grant->account_generation = irrevia_grants_account_generation(grants);
 	}
 	if (old)
 		put_cred(old);
@@ -105,7 +111,11 @@ int irrevia_integrity_set_grant(struct task_struct *task, const struct cred *cre
 
 static int integrity_snapshot_grant(const struct cred *cred, struct integrity_snapshot_auth *auth)
 {
+	struct irrevia_grants *grants = irrevia_cred_grants(cred);
 	struct integrity_grant grant;
+
+	if (!grants)
+		return -EACCES;
 
 	scoped_guard(rcu) {
 		struct task_struct *leader = pid_task(task_tgid(current), PIDTYPE_TGID);
@@ -116,7 +126,8 @@ static int integrity_snapshot_grant(const struct cred *cred, struct integrity_sn
 		grant = *integrity_task_grant(leader);
 	}
 	if (grant.cred != cred || grant.expires <= ktime_get_boottime_ns() ||
-	    !grant.policy || grant.policy != irrevia_broker_generation())
+	    !grant.policy || grant.policy != irrevia_broker_generation() ||
+	    grant.account_generation != irrevia_grants_account_generation(grants))
 		return -EACCES;
 	auth->generation = grant.generation;
 	auth->policy = grant.policy;
