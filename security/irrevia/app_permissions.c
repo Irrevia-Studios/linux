@@ -347,6 +347,19 @@ static int irrevia_bprm_creds_for_exec(struct linux_binprm *bprm)
 	return ret;
 }
 
+static bool irrevia_immutable_code(struct file *file)
+{
+	const struct inode *inode = file_inode(file);
+
+	if (fsverity_active(inode) || dm_verity_sb_is_authenticated(inode->i_sb))
+		return true;
+#ifdef CONFIG_SECURITY_IRREVIA_PERMISSIONS_BROKER
+	return irrevia_exec_on_locked_root(file);
+#else
+	return false;
+#endif
+}
+
 static int irrevia_record_interpreter(struct linux_binprm *bprm, struct file *file)
 {
 	struct irrevia_cred *blob = irrevia_cred(bprm->cred);
@@ -374,7 +387,7 @@ static int irrevia_record_interpreter(struct linux_binprm *bprm, struct file *fi
 	if (bprm->static_umh && !admitted)
 		return -EACCES;
 	chain->count++;
-	if (!fsverity_active(file_inode(file)))
+	if (!irrevia_immutable_code(file))
 		chain->mutable_interpreter = true;
 
 	if (blob->origin.entry && !chain->admission &&
@@ -941,7 +954,7 @@ static int irrevia_code_mmap(struct file *file, unsigned long reqprot,
 		return -EACCES;
 	if (file == blob->chain->protected_file)
 		return 0;
-	if (!fsverity_active(file_inode(file)))
+	if (!irrevia_immutable_code(file))
 		return -EACCES;
 	ret = irrevia_measure_image(file, &image);
 	if (ret)
