@@ -10,6 +10,7 @@ struct linux_binprm;
 struct pid;
 struct task_struct;
 struct irrevia_broker_grant;
+struct irrevia_grants;
 
 int irrevia_cred_identity(const struct cred *cred, bool pid1, int ptrace_observed,
 			  char **identity);
@@ -19,6 +20,14 @@ bool irrevia_broker_cred_matches(const struct cred *cred, struct pid *pid,
 				 const struct cred *owner);
 bool irrevia_broker_ready(void);
 u64 irrevia_broker_generation(void);
+
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+bool irrevia_broker_server_profile(void);
+bool irrevia_broker_system_wx_allowed(const u8 *image);
+bool irrevia_cred_kvm_eligible(const struct cred *cred);
+void irrevia_broker_report_native(struct irrevia_grants *grants, unsigned int permission);
+int irrevia_broker_wait_native(struct irrevia_grants *grants, unsigned int permission);
+#endif
 
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
 int irrevia_report_current_image(const struct cred *cred, u8 *digest);

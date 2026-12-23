@@ -15,6 +15,7 @@
 #include <kvm/iodev.h>
 
 #include <linux/kvm_host.h>
+#include <linux/security.h>
 #include <linux/kvm.h>
 #include <linux/module.h>
 #include <linux/errno.h>
@@ -4200,6 +4201,11 @@ static int kvm_vcpu_mmap(struct file *file, struct vm_area_struct *vma)
 {
 	struct kvm_vcpu *vcpu = file->private_data;
 	unsigned long pages = vma_pages(vma);
+	int r;
+
+	r = security_kvm_use();
+	if (r)
+		return r;
 
 	if ((kvm_page_in_dirty_ring(vcpu->kvm, vma->vm_pgoff) ||
 	     kvm_page_in_dirty_ring(vcpu->kvm, vma->vm_pgoff + pages - 1)) &&
@@ -4541,6 +4547,10 @@ static long kvm_vcpu_ioctl(struct file *filp,
 	if (vcpu->kvm->mm != current->mm || vcpu->kvm->vm_dead)
 		return -EIO;
 
+	r = security_kvm_use();
+	if (r)
+		return r;
+
 	if (unlikely(_IOC_TYPE(ioctl) != KVMIO))
 		return -EINVAL;
 
@@ -4790,6 +4800,10 @@ static long kvm_vcpu_compat_ioctl(struct file *filp,
 	if (vcpu->kvm->mm != current->mm || vcpu->kvm->vm_dead)
 		return -EIO;
 
+	r = security_kvm_use();
+	if (r)
+		return r;
+
 	switch (ioctl) {
 	case KVM_SET_SIGNAL_MASK: {
 		struct kvm_signal_mask __user *sigmask_arg = argp;
@@ -4825,6 +4839,14 @@ out:
 static int kvm_device_mmap(struct file *filp, struct vm_area_struct *vma)
 {
 	struct kvm_device *dev = filp->private_data;
+	int r;
+
+	if (dev->kvm->mm != current->mm || dev->kvm->vm_dead)
+		return -EIO;
+
+	r = security_kvm_use();
+	if (r)
+		return r;
 
 	if (dev->ops->mmap)
 		return dev->ops->mmap(dev, vma);
@@ -4852,9 +4874,14 @@ static long kvm_device_ioctl(struct file *filp, unsigned int ioctl,
 			     unsigned long arg)
 {
 	struct kvm_device *dev = filp->private_data;
+	int r;
 
 	if (dev->kvm->mm != current->mm || dev->kvm->vm_dead)
 		return -EIO;
+
+	r = security_kvm_use();
+	if (r)
+		return r;
 
 	switch (ioctl) {
 	case KVM_SET_DEVICE_ATTR:
@@ -5285,6 +5312,10 @@ static long kvm_vm_ioctl(struct file *filp,
 
 	if (kvm->mm != current->mm || kvm->vm_dead)
 		return -EIO;
+
+	r = security_kvm_use();
+	if (r)
+		return r;
 	switch (ioctl) {
 	case KVM_CREATE_VCPU:
 		r = kvm_vm_ioctl_create_vcpu(kvm, arg);
@@ -5550,6 +5581,10 @@ static long kvm_vm_compat_ioctl(struct file *filp,
 	if (kvm->mm != current->mm || kvm->vm_dead)
 		return -EIO;
 
+	r = security_kvm_use();
+	if (r)
+		return r;
+
 	r = kvm_arch_vm_compat_ioctl(filp, ioctl, arg);
 	if (r != -ENOTTY)
 		return r;
@@ -5661,8 +5696,11 @@ put_fd:
 static long kvm_dev_ioctl(struct file *filp,
 			  unsigned int ioctl, unsigned long arg)
 {
-	int r = -EINVAL;
+	int r = security_kvm_use();
 
+	if (r)
+		return r;
+	r = -EINVAL;
 	switch (ioctl) {
 	case KVM_GET_API_VERSION:
 		if (arg)
@@ -5693,7 +5731,13 @@ out:
 	return r;
 }
 
+static int kvm_dev_open(struct inode *inode, struct file *file)
+{
+	return security_kvm_use();
+}
+
 static struct file_operations kvm_chardev_ops = {
+	.open		= kvm_dev_open,
 	.unlocked_ioctl = kvm_dev_ioctl,
 	.llseek		= noop_llseek,
 	KVM_COMPAT(kvm_dev_ioctl),

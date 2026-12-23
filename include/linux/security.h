@@ -513,6 +513,7 @@ int security_file_send_sigiotask(struct task_struct *tsk,
 int security_file_receive(struct file *file);
 int security_file_open(struct file *file);
 int security_file_capture_open(struct file *file, enum lsm_capture_device device);
+int security_kvm_use(void);
 int security_file_capture_export(struct file *source, struct file *buffer);
 int security_file_capture_use(struct file *file);
 int security_file_post_open(struct file *file, int mask);
@@ -565,6 +566,7 @@ int security_task_prctl(int option, unsigned long arg2, unsigned long arg3,
 			unsigned long arg4, unsigned long arg5);
 void security_task_to_inode(struct task_struct *p, struct inode *inode);
 int security_create_user_ns(const struct cred *cred);
+int security_userns_cred(struct cred *cred);
 int security_namespace_init(struct ns_common *ns);
 void security_namespace_free(struct ns_common *ns);
 int security_namespace_install(const struct nsset *nsset, struct ns_common *ns);
@@ -1269,6 +1271,11 @@ static inline int security_file_open(struct file *file)
 	return 0;
 }
 
+static inline int security_kvm_use(void)
+{
+	return 0;
+}
+
 static inline int security_file_capture_open(struct file *file,
 					     enum lsm_capture_device device)
 {
@@ -1484,6 +1491,11 @@ static inline void security_task_to_inode(struct task_struct *p, struct inode *i
 { }
 
 static inline int security_create_user_ns(const struct cred *cred)
+{
+	return 0;
+}
+
+static inline int security_userns_cred(struct cred *cred)
 {
 	return 0;
 }

@@ -2796,6 +2796,17 @@ int security_file_capture_open(struct file *file, enum lsm_capture_device device
 EXPORT_SYMBOL_GPL(security_file_capture_open);
 
 /**
+ * security_kvm_use() - Authorize use of the virtualization interface
+ *
+ * Return: Returns 0 if the current task is authorized.
+ */
+int security_kvm_use(void)
+{
+	return call_int_hook(kvm_use);
+}
+EXPORT_SYMBOL_GPL(security_kvm_use);
+
+/**
  * security_file_capture_export() - Authorize a capture buffer export
  * @source: file description used to capture the buffer
  * @buffer: new buffer file description before descriptor installation
@@ -3493,6 +3504,17 @@ void security_task_to_inode(struct task_struct *p, struct inode *inode)
 int security_create_user_ns(const struct cred *cred)
 {
 	return call_int_hook(userns_create, cred);
+}
+
+/**
+ * security_userns_cred() - Set security state for credentials in a new namespace
+ * @cred: unpublished credentials after the namespace reference was installed
+ *
+ * Return: Returns 0 on success or a negative error code.
+ */
+int security_userns_cred(struct cred *cred)
+{
+	return call_int_hook(userns_cred, cred);
 }
 
 /**

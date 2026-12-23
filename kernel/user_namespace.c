@@ -201,7 +201,8 @@ int create_user_ns(struct cred *new)
 
 	set_cred_user_ns(new, ns);
 	ns_tree_add(ns);
-	return 0;
+	/* On failure the caller drops the unpublished credentials and namespace. */
+	return security_userns_cred(new);
 fail_keyring:
 	ns_common_free(ns);
 fail_free:
@@ -1451,7 +1452,7 @@ static int userns_install(struct nsset *nsset, struct ns_common *ns)
 	if (set_cred_ucounts(cred) < 0)
 		return -EINVAL;
 
-	return 0;
+	return security_userns_cred(cred);
 }
 
 struct ns_common *ns_get_owner(struct ns_common *ns)

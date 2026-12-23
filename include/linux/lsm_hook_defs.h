@@ -216,6 +216,7 @@ LSM_HOOK(int, 0, file_send_sigiotask, struct task_struct *tsk,
 LSM_HOOK(int, 0, file_receive, struct file *file)
 LSM_HOOK(int, 0, file_open, struct file *file)
 LSM_HOOK(int, 0, file_capture_open, struct file *file, enum lsm_capture_device device)
+LSM_HOOK(int, 0, kvm_use, void)
 LSM_HOOK(int, 0, file_capture_export, struct file *source, struct file *buffer)
 LSM_HOOK(int, 0, file_capture_use, struct file *file)
 LSM_HOOK(int, 0, file_post_open, struct file *file, int mask)
@@ -271,6 +272,7 @@ LSM_HOOK(int, -ENOSYS, task_prctl, int option, unsigned long arg2,
 LSM_HOOK(void, LSM_RET_VOID, task_to_inode, struct task_struct *p,
 	 struct inode *inode)
 LSM_HOOK(int, 0, userns_create, const struct cred *cred)
+LSM_HOOK(int, 0, userns_cred, struct cred *cred)
 LSM_HOOK(int, 0, namespace_init, struct ns_common *ns)
 LSM_HOOK(void, LSM_RET_VOID, namespace_free, struct ns_common *ns)
 LSM_HOOK(int, 0, namespace_install, const struct nsset *nsset, struct ns_common *ns)

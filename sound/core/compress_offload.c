@@ -147,9 +147,14 @@ static int snd_compr_open(struct inode *inode, struct file *f)
 	data->stream.runtime = runtime;
 	f->private_data = (void *)data;
 	ret = 0;
+	if (dirn == SND_COMPRESS_CAPTURE) {
+		ret = security_file_capture_open(f, LSM_CAPTURE_AUDIO);
+		if (ret)
+			goto __error;
+	}
 	scoped_guard(mutex, &compr->lock) {
 		if (dirn == SND_COMPRESS_CAPTURE)
-			ret = security_file_capture_open(f, LSM_CAPTURE_AUDIO);
+			ret = security_file_capture_use(f);
 		if (!ret)
 			ret = compr->ops->open(&data->stream);
 		if (!ret)

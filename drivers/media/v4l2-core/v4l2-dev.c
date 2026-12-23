@@ -437,6 +437,10 @@ static int v4l2_open(struct inode *inode, struct file *filp)
 		ret = security_file_capture_open(filp, LSM_CAPTURE_VIDEO);
 		if (ret)
 			goto done;
+		if (!video_is_registered(vdev)) {
+			ret = -ENODEV;
+			goto done;
+		}
 	}
 
 	ret = vdev->fops->open(filp);

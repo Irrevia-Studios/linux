@@ -46,6 +46,7 @@ enum irrevia_permission {
 	IRREVIA_PERMISSION_USER_NAMESPACE = 3,
 	IRREVIA_PERMISSION_EXEC_MEMORY = 4,
 	IRREVIA_PERMISSION_INTEGRITY_REPORT = 5,
+	IRREVIA_PERMISSION_KVM = 6,
 };
 
 struct irrevia_broker_grant {
@@ -59,6 +60,19 @@ struct irrevia_broker_grant {
 
 #define IRREVIA_BROKER_SET_GRANT _IOW(0xe6, 3, struct irrevia_broker_grant)
 #define IRREVIA_BROKER_RESET_GRANTS _IO(0xe6, 4)
+
+struct irrevia_broker_native_event {
+	__s32 pidfd;
+	__u32 permission;
+	__aligned_u64 instance;
+	__aligned_u64 policy_generation;
+	__aligned_u64 grant_generation;
+};
+
+#define IRREVIA_BROKER_CLEAR_ACCOUNT _IOW(0xe6, 14, __u32)
+#define IRREVIA_BROKER_NEXT_NATIVE _IOR(0xe6, 15, struct irrevia_broker_native_event)
+#define IRREVIA_BROKER_PROFILE_SERVER (1U << 0)
+#define IRREVIA_BROKER_SET_PROFILE _IOW(0xe6, 16, __u32)
 
 #define IRREVIA_STORAGE_KEY_LEN 32
 #define IRREVIA_STORAGE_APP_ID_LEN 32
@@ -123,6 +137,35 @@ struct irrevia_broker_file_owner {
 #define IRREVIA_BROKER_SET_FILE_GRANT _IOW(0xe6, 6, struct irrevia_broker_file_grant)
 #define IRREVIA_BROKER_NEXT_FILE_EVENT _IOR(0xe6, 7, struct irrevia_broker_file_event)
 #define IRREVIA_BROKER_BIND_FILE_OWNER _IOW(0xe6, 8, struct irrevia_broker_file_owner)
+
+#define IRREVIA_FILE_HANDLE_BYTES 128
+
+struct irrevia_broker_file_key {
+	__s32 targetfd;
+	__u32 type;
+	__u32 length;
+	__u32 reserved;
+	__u8 uuid[16];
+	__u8 handle[IRREVIA_FILE_HANDLE_BYTES];
+};
+
+struct irrevia_broker_home {
+	__s32 rootfd;
+	__u32 owner_uid;
+	__u32 flags;
+	__u32 reserved;
+	__u8 owner_key[IRREVIA_STORAGE_KEY_LEN];
+};
+
+#define IRREVIA_BROKER_FILE_KEY _IOWR(0xe6, 17, struct irrevia_broker_file_key)
+#define IRREVIA_BROKER_MANAGE_HOME _IOW(0xe6, 18, struct irrevia_broker_home)
+
+struct irrevia_broker_wx {
+	__u8 image_sha384[48];
+};
+
+#define IRREVIA_BROKER_ADD_WX _IOW(0xe6, 19, struct irrevia_broker_wx)
+#define IRREVIA_BROKER_DENY_NATIVE _IOW(0xe6, 20, struct irrevia_broker_grant)
 
 #define IRREVIA_INTEGRITY_VERSION	1
 #define IRREVIA_INTEGRITY_VERSION_2	2

@@ -3017,12 +3017,17 @@ static int snd_pcm_open(struct file *file, struct snd_pcm *pcm, int stream)
 		err = -ENODEV;
 		goto __error2;
 	}
+	if (stream == SNDRV_PCM_STREAM_CAPTURE) {
+		err = security_file_capture_open(file, LSM_CAPTURE_AUDIO);
+		if (err)
+			goto __error;
+	}
 	init_waitqueue_entry(&wait, current);
 	add_wait_queue(&pcm->open_wait, &wait);
 	mutex_lock(&pcm->open_mutex);
 	while (1) {
 		if (stream == SNDRV_PCM_STREAM_CAPTURE) {
-			err = security_file_capture_open(file, LSM_CAPTURE_AUDIO);
+			err = security_file_capture_use(file);
 			if (err)
 				break;
 		}

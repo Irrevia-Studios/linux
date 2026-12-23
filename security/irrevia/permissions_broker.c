@@ -11,6 +11,7 @@
 #include <linux/mutex.h>
 #include <linux/pagemap.h>
 #include <linux/pid.h>
+#include <linux/pidfd.h>
 #include <linux/pid_namespace.h>
 #include <linux/poll.h>
 #include <linux/rcupdate.h>
@@ -27,11 +28,39 @@
 #include "permissions_storage.h"
 #include "roles.h"
 
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+#define IRREVIA_NATIVE_EVENT_LIMIT 64
+#define IRREVIA_WX_IMAGE_LIMIT 32
+#define IRREVIA_NATIVE_TIMEOUT (30 * HZ)
+
+struct irrevia_native_event {
+	struct irrevia_broker_native_event data;
+	struct pid *pid;
+};
+
+struct irrevia_native_queue {
+	spinlock_t lock;
+	wait_queue_head_t wait;
+	unsigned int head;
+	unsigned int count;
+	struct irrevia_native_event events[IRREVIA_NATIVE_EVENT_LIMIT];
+};
+
+static bool server_profile;
+static DECLARE_WAIT_QUEUE_HEAD(native_decisions);
+#endif
+
 struct irrevia_broker_session {
 	struct rcu_head rcu;
 	struct pid *pid;
 	const struct cred *owner;
 	u64 generation;
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	u32 profile;
+	struct irrevia_native_queue native;
+	unsigned int wx_count;
+	struct irrevia_broker_wx wx_images[IRREVIA_WX_IMAGE_LIMIT];
+#endif
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	struct irrevia_storage_queue storage;
 #endif
@@ -259,7 +288,7 @@ static void irrevia_broker_free(struct irrevia_broker_session *session)
 	kfree(session);
 }
 
-#ifndef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+#if !defined(CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE) && !defined(CONFIG_SECURITY_IRREVIA_APP_GRANTS)
 static void irrevia_broker_free_rcu(struct rcu_head *rcu)
 {
 	irrevia_broker_free(container_of(rcu, struct irrevia_broker_session, rcu));
@@ -279,6 +308,10 @@ static int irrevia_broker_open(struct inode *inode, struct file *file)
 
 	session->pid = get_pid(pid);
 	session->owner = get_current_cred();
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	spin_lock_init(&session->native.lock);
+	init_waitqueue_head(&session->native.wait);
+#endif
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	spin_lock_init(&session->storage.lock);
 	init_waitqueue_head(&session->storage.wait);
@@ -298,6 +331,123 @@ static int irrevia_broker_open(struct inode *inode, struct file *file)
 	return -EBUSY;
 }
 
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+bool irrevia_broker_server_profile(void)
+{
+	return READ_ONCE(server_profile);
+}
+
+bool irrevia_broker_system_wx_allowed(const u8 *image)
+{
+	struct irrevia_broker_session *session;
+	unsigned int i;
+
+	guard(rcu)();
+	session = rcu_dereference(broker_session);
+	if (!session || !smp_load_acquire(&session->generation) || !irrevia_broker_is_live(session))
+		return false;
+	for (i = 0; i < session->wx_count; i++)
+		if (!memcmp(image, session->wx_images[i].image_sha384,
+			    sizeof(session->wx_images[i].image_sha384)))
+			return true;
+	return false;
+}
+
+void irrevia_broker_report_native(struct irrevia_grants *grants, unsigned int permission)
+{
+	struct irrevia_broker_native_event data = { .permission = permission };
+	struct irrevia_broker_session *session;
+	struct irrevia_native_queue *queue;
+	unsigned int slot;
+
+	guard(rcu)();
+	session = rcu_dereference(broker_session);
+	if (!session)
+		return;
+	data.policy_generation = READ_ONCE(session->generation);
+	if (!data.policy_generation ||
+	    irrevia_grants_native_denied(grants, permission, data.policy_generation) ||
+	    !irrevia_grants_native_event(grants, &data))
+		return;
+	queue = &session->native;
+	scoped_guard(spinlock, &queue->lock) {
+		if (queue->count == IRREVIA_NATIVE_EVENT_LIMIT)
+			return;
+		slot = (queue->head + queue->count++) % IRREVIA_NATIVE_EVENT_LIMIT;
+		queue->events[slot].data = data;
+		queue->events[slot].pid = get_task_pid(current, PIDTYPE_PID);
+	}
+	wake_up_interruptible_poll(&queue->wait, EPOLLIN | EPOLLRDNORM);
+}
+
+int irrevia_broker_wait_native(struct irrevia_grants *grants, unsigned int permission)
+{
+	u64 policy = irrevia_broker_generation();
+	u64 account, revision;
+	long ret;
+
+	if (!grants || !policy)
+		return -EACCES;
+	account = irrevia_grants_account_generation(grants);
+	revision = irrevia_grants_native_revision(grants, permission);
+	if (!irrevia_grants_check(grants, permission))
+		return 0;
+	if (irrevia_grants_native_denied(grants, permission, policy))
+		return -EACCES;
+	irrevia_broker_report_native(grants, permission);
+	ret = wait_event_interruptible_timeout(native_decisions,
+		irrevia_broker_generation() != policy ||
+		irrevia_grants_account_generation(grants) != account ||
+		irrevia_grants_native_revision(grants, permission) != revision,
+		IRREVIA_NATIVE_TIMEOUT);
+	if (ret < 0)
+		return ret;
+	if (irrevia_broker_generation() != policy || irrevia_grants_account_generation(grants) != account)
+		return -EACCES;
+	return irrevia_grants_check(grants, permission);
+}
+
+static bool irrevia_native_pop(struct irrevia_native_queue *queue, struct irrevia_native_event *event)
+{
+	guard(spinlock)(&queue->lock);
+	if (!queue->count)
+		return false;
+	*event = queue->events[queue->head];
+	queue->head = (queue->head + 1) % IRREVIA_NATIVE_EVENT_LIMIT;
+	queue->count--;
+	return true;
+}
+
+static long irrevia_broker_next_native(struct irrevia_broker_session *session, void __user *arg)
+{
+	struct irrevia_native_event event;
+	struct file *pid_file;
+	int pidfd;
+
+	while (irrevia_native_pop(&session->native, &event)) {
+		if (event.data.policy_generation != READ_ONCE(session->generation)) {
+			put_pid(event.pid);
+			continue;
+		}
+		pidfd = pidfd_prepare(event.pid, PIDFD_THREAD, &pid_file);
+		put_pid(event.pid);
+		if (pidfd == -ESRCH)
+			continue;
+		if (pidfd < 0)
+			return pidfd;
+		event.data.pidfd = pidfd;
+		if (copy_to_user(arg, &event.data, sizeof(event.data))) {
+			fput(pid_file);
+			put_unused_fd(pidfd);
+			return -EFAULT;
+		}
+		fd_install(pidfd, pid_file);
+		return 0;
+	}
+	return -EAGAIN;
+}
+#endif
+
 static int irrevia_broker_release(struct inode *inode, struct file *file)
 {
 	struct irrevia_broker_session *session = file->private_data;
@@ -308,9 +458,20 @@ static int irrevia_broker_release(struct inode *inode, struct file *file)
 			RCU_INIT_POINTER(broker_session, NULL);
 		}
 	}
-#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+#if defined(CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE) || defined(CONFIG_SECURITY_IRREVIA_APP_GRANTS)
 	synchronize_rcu();
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	irrevia_storage_queue_clear(&session->storage);
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	{
+		struct irrevia_native_event event;
+
+		wake_up_all(&native_decisions);
+		while (irrevia_native_pop(&session->native, &event))
+			put_pid(event.pid);
+	}
+#endif
 	irrevia_broker_free(session);
 #else
 	call_rcu(&session->rcu, irrevia_broker_free_rcu);
@@ -327,6 +488,10 @@ static int irrevia_broker_flush(struct file *file, fl_owner_t id)
 		if (irrevia_broker_locked_session() == session) {
 			enrollment_cancel_locked(session->generation);
 			RCU_INIT_POINTER(broker_session, NULL);
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+			wake_up_interruptible_poll(&session->native.wait, EPOLLHUP);
+			wake_up_all(&native_decisions);
+#endif
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 			wake_up_interruptible_poll(&session->storage.wait, EPOLLHUP);
 #endif
@@ -388,7 +553,7 @@ static long irrevia_broker_read_identity(void __user *argument)
 
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
 static long irrevia_broker_set_grant(struct irrevia_broker_session *session,
-				     void __user *argument)
+				     void __user *argument, bool deny)
 {
 	struct irrevia_broker_grant request;
 	struct task_struct *task;
@@ -411,10 +576,12 @@ static long irrevia_broker_set_grant(struct irrevia_broker_session *session,
 			ret = -ESRCH;
 		else
 			ret = irrevia_grants_update(irrevia_cred_grants(cred),
-						    &request, task, cred);
+						    &request, task, cred, deny);
 	}
 	put_cred(cred);
 	put_task_struct(task);
+	if (!ret)
+		wake_up_all(&native_decisions);
 	return ret;
 }
 #endif
@@ -465,6 +632,39 @@ static long irrevia_broker_manage_storage(struct irrevia_broker_session *session
 erase_key:
 	memzero_explicit(request.owner_key, sizeof(request.owner_key));
 	return ret;
+}
+
+static long irrevia_broker_manage_home(struct irrevia_broker_session *session, void __user *arg)
+{
+	struct irrevia_broker_home request;
+	int ret;
+
+	if (copy_from_user(&request, arg, sizeof(request))) {
+		ret = -EFAULT;
+		goto erase_key;
+	}
+	scoped_guard(mutex, &broker_lock) {
+		if (irrevia_broker_locked_session() != session || !irrevia_broker_is_live(session))
+			ret = -ESTALE;
+		else
+			ret = irrevia_storage_manage_home(&request);
+	}
+erase_key:
+	memzero_explicit(request.owner_key, sizeof(request.owner_key));
+	return ret;
+}
+
+static long irrevia_broker_file_key(void __user *arg)
+{
+	struct irrevia_broker_file_key request;
+	int ret;
+
+	if (copy_from_user(&request, arg, sizeof(request)))
+		return -EFAULT;
+	ret = irrevia_storage_file_key(&request);
+	if (ret)
+		return ret;
+	return copy_to_user(arg, &request, sizeof(request)) ? -EFAULT : 0;
 }
 
 static long irrevia_broker_set_file_grant(struct irrevia_broker_session *session,
@@ -532,7 +732,7 @@ static long irrevia_broker_bind_file_owner(struct irrevia_broker_session *sessio
 }
 #endif
 
-#if defined(CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE) || \
+#if defined(CONFIG_SECURITY_IRREVIA_APP_GRANTS) || \
 	defined(CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT)
 static __poll_t irrevia_broker_poll(struct file *file, poll_table *wait)
 {
@@ -541,6 +741,11 @@ static __poll_t irrevia_broker_poll(struct file *file, poll_table *wait)
 
 	if (!irrevia_broker_cred_matches(current_cred(), task_tgid(current), session->owner))
 		return EPOLLERR;
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	poll_wait(file, &session->native.wait, wait);
+	if (READ_ONCE(session->native.count))
+		events |= EPOLLIN | EPOLLRDNORM;
+#endif
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	poll_wait(file, &session->storage.wait, wait);
 	if (READ_ONCE(session->storage.count))
@@ -579,15 +784,57 @@ static long irrevia_broker_ioctl(struct file *file, unsigned int command,
 		if (command == IRREVIA_BROKER_READY) {
 			if (session->generation)
 				return -EALREADY;
-			WRITE_ONCE(session->generation, atomic64_inc_return(&policy_sequence));
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+			WRITE_ONCE(server_profile, !!(session->profile & IRREVIA_BROKER_PROFILE_SERVER));
+#endif
+			smp_store_release(&session->generation, atomic64_inc_return(&policy_sequence));
 			return 0;
 		}
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+		if (command == IRREVIA_BROKER_ADD_WX) {
+			struct irrevia_broker_wx image;
+
+			if (session->generation)
+				return -EALREADY;
+			if (session->wx_count >= IRREVIA_WX_IMAGE_LIMIT)
+				return -ENOSPC;
+			if (copy_from_user(&image, (void __user *)argument, sizeof(image)))
+				return -EFAULT;
+			if (!memchr_inv(image.image_sha384, 0, sizeof(image.image_sha384)))
+				return -EINVAL;
+			session->wx_images[session->wx_count++] = image;
+			return 0;
+		}
+		if (command == IRREVIA_BROKER_SET_PROFILE) {
+			u32 profile;
+
+			if (session->generation)
+				return -EALREADY;
+			if (copy_from_user(&profile, (void __user *)argument, sizeof(profile)))
+				return -EFAULT;
+			if (profile & ~IRREVIA_BROKER_PROFILE_SERVER)
+				return -EINVAL;
+			session->profile = profile;
+			return 0;
+		}
+		if (command == IRREVIA_BROKER_CLEAR_ACCOUNT) {
+			u32 uid;
+			int ret;
+
+			if (!session->generation)
+				return -EAGAIN;
+			if (copy_from_user(&uid, (void __user *)argument, sizeof(uid)))
+				return -EFAULT;
+			ret = irrevia_grants_clear_account(uid);
+			wake_up_all(&native_decisions);
+			return ret;
+		}
 		if (command == IRREVIA_BROKER_RESET_GRANTS) {
 			if (!session->generation)
 				return -EAGAIN;
 			enrollment_cancel_locked(session->generation);
-			WRITE_ONCE(session->generation, atomic64_inc_return(&policy_sequence));
+			smp_store_release(&session->generation, atomic64_inc_return(&policy_sequence));
+			wake_up_all(&native_decisions);
 			return 0;
 		}
 #endif
@@ -601,12 +848,19 @@ static long irrevia_broker_ioctl(struct file *file, unsigned int command,
 		return enrollment_verdict(session, (void __user *)argument);
 #endif
 #ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
-	if (command == IRREVIA_BROKER_SET_GRANT)
-		return irrevia_broker_set_grant(session, (void __user *)argument);
+	if (command == IRREVIA_BROKER_SET_GRANT || command == IRREVIA_BROKER_DENY_NATIVE)
+		return irrevia_broker_set_grant(session, (void __user *)argument,
+						command == IRREVIA_BROKER_DENY_NATIVE);
+	if (command == IRREVIA_BROKER_NEXT_NATIVE)
+		return irrevia_broker_next_native(session, (void __user *)argument);
 #endif
 #ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
 	if (command == IRREVIA_BROKER_MANAGE_STORAGE)
 		return irrevia_broker_manage_storage(session, (void __user *)argument);
+	if (command == IRREVIA_BROKER_MANAGE_HOME)
+		return irrevia_broker_manage_home(session, (void __user *)argument);
+	if (command == IRREVIA_BROKER_FILE_KEY)
+		return irrevia_broker_file_key((void __user *)argument);
 	if (command == IRREVIA_BROKER_SET_FILE_GRANT)
 		return irrevia_broker_set_file_grant(session, (void __user *)argument);
 	if (command == IRREVIA_BROKER_BIND_FILE_OWNER)
@@ -624,7 +878,7 @@ static const struct file_operations irrevia_broker_fops = {
 	.release = irrevia_broker_release,
 	.unlocked_ioctl = irrevia_broker_ioctl,
 	.compat_ioctl = compat_ptr_ioctl,
-#if defined(CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE) || \
+#if defined(CONFIG_SECURITY_IRREVIA_APP_GRANTS) || \
 	defined(CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT)
 	.poll = irrevia_broker_poll,
 #endif

@@ -40,6 +40,13 @@ struct user_struct {
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
 	atomic_t irrevia_integrity_enrollment;
 #endif
+#ifdef CONFIG_SECURITY_IRREVIA_APP_GRANTS
+	atomic64_t irrevia_account_generation;
+#endif
+#ifdef CONFIG_SECURITY_IRREVIA_SCOPED_STORAGE
+	spinlock_t irrevia_grants_lock;
+	struct list_head irrevia_grants;
+#endif
 
 	/* Miscellaneous per-user rate limit */
 	struct ratelimit_state ratelimit;
