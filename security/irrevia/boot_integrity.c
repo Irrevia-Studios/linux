@@ -154,6 +154,27 @@ static int __init irrevia_boot_check_rodata(void)
 }
 early_initcall(irrevia_boot_check_rodata);
 
+#ifdef CONFIG_EFI
+static int __init irrevia_boot_read_secure_boot(void)
+{
+	if (firmware_secure_boot != efi_secureboot_mode_unset ||
+	    !efi_enabled(EFI_BOOT) || !efi_enabled(EFI_RUNTIME_SERVICES) ||
+	    !efi_rt_services_supported(EFI_RT_SUPPORTED_GET_VARIABLE) ||
+	    !efi.get_variable)
+		return 0;
+
+	firmware_secure_boot = efi_get_secureboot_mode(efi.get_variable);
+	if (firmware_secure_boot != efi_secureboot_mode_enabled ||
+	    irrevia_boot_integrity_active())
+		return 0;
+
+	enable_boot_integrity();
+	return irrevia_boot_check_rodata();
+}
+/* The EFI runtime workqueue is initialized at postcore_initcall. */
+postcore_initcall_sync(irrevia_boot_read_secure_boot);
+#endif
+
 static int irrevia_boot_status_show(struct seq_file *seq, void *unused)
 {
 	const char *state = "unknown";

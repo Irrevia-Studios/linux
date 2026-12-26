@@ -432,6 +432,11 @@ It activates from the firmware-reported Secure Boot state or from
 read-only kernel data. The securityfs ``irrevia_boot_integrity`` file
 reports the firmware state, active policy, and the ``no_new_privs`` setting.
 
+On EFI boots where the loader leaves Secure Boot state unset, Boot Integrity
+queries the firmware after the EFI runtime workqueue is ready. The result
+describes the firmware's Secure Boot state. Kernel image provenance requires
+separate evidence.
+
 While active, the kernel forces secure execution, requires module
 signatures, and raises early Lockdown to confidentiality. Lockdown can
 only increase from the mode requested by the build or command line.

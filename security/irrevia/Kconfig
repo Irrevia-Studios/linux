@@ -10,8 +10,9 @@ config SECURITY_IRREVIA_BOOT_INTEGRITY
 	select SYSTEM_DATA_VERIFICATION if BPF_SYSCALL
 	help
 	  Activate boot integrity restrictions when the x86 boot state reports
-	  Secure Boot or the kernel is passed boot_integrity=on. The decision
-	  is made once per boot. This policy is registered before normal LSM
+	  Secure Boot or the kernel is passed boot_integrity=on. On EFI boots
+	  with no handoff state, check after runtime services initialize.
+	  Activation is irreversible. This policy is registered before normal LSM
 	  selection. Activation raises lockdown to confidentiality and
 	  enforces the Irrevia kexec, module, probe and BPF rules.
 
