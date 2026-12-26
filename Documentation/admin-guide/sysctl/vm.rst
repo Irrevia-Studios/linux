@@ -470,7 +470,8 @@ While most applications need less than a thousand maps, certain
 programs, particularly malloc debuggers, may consume lots of them,
 e.g., up to one or two maps per allocation.
 
-The default value is 65530.
+The default value is 1048576. Higher VMA counts increase kernel memory
+use and can make operations such as fork and exit more expensive.
 
 
 mem_profiling
