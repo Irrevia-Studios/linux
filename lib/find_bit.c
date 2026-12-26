@@ -17,7 +17,6 @@
 #include <linux/export.h>
 #include <linux/math.h>
 #include <linux/minmax.h>
-#include <linux/nospec.h>
 #include <linux/swab.h>
 #include <linux/random.h>
 
@@ -32,7 +31,6 @@
 	unsigned long idx, val, sz = (size);					\
 										\
 	for (idx = 0; idx * BITS_PER_LONG < sz; idx++) {			\
-		barrier_nospec();					\
 		val = (FETCH);							\
 		if (val) {							\
 			sz = min(idx * BITS_PER_LONG + __ffs(MUNGE(val)), sz);	\
@@ -57,14 +55,12 @@
 	if (unlikely(__start >= sz))						\
 		goto out;							\
 										\
-	barrier_nospec();						\
 	mask = MUNGE(BITMAP_FIRST_WORD_MASK(__start));				\
 	idx = __start / BITS_PER_LONG;						\
 										\
 	for (tmp = (FETCH) & mask; !tmp; tmp = (FETCH)) {			\
 		if ((idx + 1) * BITS_PER_LONG >= sz)				\
 			goto out;						\
-		barrier_nospec();					\
 		idx++;								\
 	}									\
 										\
@@ -81,7 +77,6 @@ out:										\
 		if (idx * BITS_PER_LONG + nr >= sz)				\
 			goto out;						\
 										\
-		barrier_nospec();					\
 		tmp = (FETCH);							\
 		w = hweight_long(tmp);						\
 		if (w > nr)							\
@@ -90,10 +85,8 @@ out:										\
 		nr -= w;							\
 	}									\
 										\
-	if (sz % BITS_PER_LONG) {					\
-		barrier_nospec();					\
+	if (sz % BITS_PER_LONG)							\
 		tmp = (FETCH) & BITMAP_LAST_WORD_MASK(sz);			\
-	}								\
 found:										\
 	sz = idx * BITS_PER_LONG + fns(tmp, nr);				\
 out:										\
@@ -232,7 +225,6 @@ unsigned long _find_last_bit(const unsigned long *addr, unsigned long size)
 		unsigned long idx = (size-1) / BITS_PER_LONG;
 
 		do {
-			barrier_nospec();
 			val &= addr[idx];
 			if (val)
 				return idx * BITS_PER_LONG + __fls(val);
@@ -251,7 +243,6 @@ unsigned long find_next_clump8(unsigned long *clump, const unsigned long *addr,
 	offset = find_next_bit(addr, size, offset);
 	if (offset == size)
 		return size;
-	barrier_nospec();
 
 	offset = round_down(offset, 8);
 	*clump = bitmap_get_value8(addr, offset);

@@ -628,8 +628,11 @@ static unsigned int find_next_fd(struct fdtable *fdt, unsigned int start)
 {
 	unsigned int maxfd = fdt->max_fds; /* always multiple of BITS_PER_LONG */
 	unsigned int max_fds_words = maxfd / BITS_PER_LONG;
-	unsigned int fds_word_idx = start / BITS_PER_LONG;
-	unsigned int bit;
+	unsigned int bit, fds_word_idx;
+
+	/* F_DUPFD can supply the starting descriptor. */
+	start = array_index_nospec(start, maxfd);
+	fds_word_idx = start / BITS_PER_LONG;
 
 	/*
 	 * Try to avoid looking at the second level bitmap

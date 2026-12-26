@@ -1899,10 +1899,16 @@ static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn)
 	u32 tail_call_cnt = 0;
 
 #define CONT	 ({ insn++; goto select_insn; })
-#define CONT_JMP ({ insn++; goto select_insn; })
 
+select_insn_after_branch:
+	/* Resolve the checked control flow before fetching the next insn. */
+	barrier_nospec();
 select_insn:
 	goto *jumptable[insn->code];
+
+continue_after_branch:
+	insn++;
+	goto select_insn_after_branch;
 
 	/* Explicitly mask the register-based shift amounts with 63 or 31
 	 * to avoid undefined behavior. Normally this won't affect the
@@ -2188,6 +2194,7 @@ select_insn:
 		if (unlikely(tail_call_cnt >= MAX_TAIL_CALL_CNT))
 			goto out;
 
+		index = array_index_nospec(index, array->map.max_entries);
 		prog = READ_ONCE(array->ptrs[index]);
 		if (!prog)
 			goto out;
@@ -2200,9 +2207,9 @@ select_insn:
 		 * where arg1_type is ARG_PTR_TO_CTX.
 		 */
 		insn = prog->insnsi;
-		goto select_insn;
+		goto select_insn_after_branch;
 out:
-		CONT;
+		goto continue_after_branch;
 	}
 	JMP_JA:
 		insn += insn->off;
@@ -2217,27 +2224,23 @@ out:
 	JMP_##OPCODE##_X:					\
 		if ((SIGN##64) DST CMP_OP (SIGN##64) SRC) {	\
 			insn += insn->off;			\
-			CONT_JMP;				\
 		}						\
-		CONT;						\
+		goto continue_after_branch;			\
 	JMP32_##OPCODE##_X:					\
 		if ((SIGN##32) DST CMP_OP (SIGN##32) SRC) {	\
 			insn += insn->off;			\
-			CONT_JMP;				\
 		}						\
-		CONT;						\
+		goto continue_after_branch;			\
 	JMP_##OPCODE##_K:					\
 		if ((SIGN##64) DST CMP_OP (SIGN##64) IMM) {	\
 			insn += insn->off;			\
-			CONT_JMP;				\
 		}						\
-		CONT;						\
+		goto continue_after_branch;			\
 	JMP32_##OPCODE##_K:					\
 		if ((SIGN##32) DST CMP_OP (SIGN##32) IMM) {	\
 			insn += insn->off;			\
-			CONT_JMP;				\
 		}						\
-		CONT;
+		goto continue_after_branch;
 	COND_JMP(u, JEQ, ==)
 	COND_JMP(u, JNE, !=)
 	COND_JMP(u, JGT, >)

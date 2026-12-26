@@ -7,6 +7,7 @@
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/mm.h>
+#include <linux/nospec.h>
 #include <linux/filter.h>
 #include <linux/perf_event.h>
 #include <uapi/linux/btf.h>
@@ -172,7 +173,8 @@ static void *array_map_lookup_elem(struct bpf_map *map, void *key)
 	if (unlikely(index >= array->map.max_entries))
 		return NULL;
 
-	return array->value + (u64)array->elem_size * (index & array->index_mask);
+	index = array_index_nospec(index, array->map.max_entries);
+	return array_map_elem_ptr(array, index);
 }
 
 static int array_map_get_hash(struct bpf_map *map)
@@ -256,7 +258,8 @@ static void *percpu_array_map_lookup_elem(struct bpf_map *map, void *key)
 	if (unlikely(index >= array->map.max_entries))
 		return NULL;
 
-	return this_cpu_ptr(array->pptrs[index & array->index_mask]);
+	index = array_index_nospec(index, array->map.max_entries);
+	return this_cpu_ptr(array->pptrs[index]);
 }
 
 static int percpu_array_map_direct_value_addr(const struct bpf_map *map, u64 *imm, u32 off)
@@ -333,7 +336,9 @@ static void *percpu_array_map_lookup_percpu_elem(struct bpf_map *map, void *key,
 	if (unlikely(index >= array->map.max_entries))
 		return NULL;
 
-	return per_cpu_ptr(array->pptrs[index & array->index_mask], cpu);
+	index = array_index_nospec(index, array->map.max_entries);
+	cpu = array_index_nospec(cpu, nr_cpu_ids);
+	return per_cpu_ptr(array->pptrs[index], cpu);
 }
 
 int bpf_percpu_array_copy(struct bpf_map *map, void *key, void *value, u64 map_flags)
@@ -353,9 +358,10 @@ int bpf_percpu_array_copy(struct bpf_map *map, void *key, void *value, u64 map_f
 	 */
 	size = array->elem_size;
 	rcu_read_lock();
-	pptr = array->pptrs[index & array->index_mask];
+	index = array_index_nospec(index, array->map.max_entries);
+	pptr = array->pptrs[index];
 	if (map_flags & BPF_F_CPU) {
-		cpu = map_flags >> 32;
+		cpu = array_index_nospec((u32)(map_flags >> 32), nr_cpu_ids);
 		copy_map_value(map, value, per_cpu_ptr(pptr, cpu));
 		check_and_init_map_value(map, value);
 		goto unlock;
@@ -412,13 +418,13 @@ static long array_map_update_elem(struct bpf_map *map, void *key, void *value,
 		     !btf_record_has_field(map->record, BPF_SPIN_LOCK)))
 		return -EINVAL;
 
+	index = array_index_nospec(index, array->map.max_entries);
 	if (array->map.map_type == BPF_MAP_TYPE_PERCPU_ARRAY) {
-		val = this_cpu_ptr(array->pptrs[index & array->index_mask]);
+		val = this_cpu_ptr(array->pptrs[index]);
 		copy_map_value(map, val, value);
 		bpf_obj_cancel_fields(map, val);
 	} else {
-		val = array->value +
-			(u64)array->elem_size * (index & array->index_mask);
+		val = array_map_elem_ptr(array, index);
 		if (map_flags & BPF_F_LOCK)
 			copy_map_value_locked(map, val, value, false);
 		else
@@ -458,9 +464,10 @@ int bpf_percpu_array_update(struct bpf_map *map, void *key, void *value,
 	 */
 	size = array->elem_size;
 	rcu_read_lock();
-	pptr = array->pptrs[index & array->index_mask];
+	index = array_index_nospec(index, array->map.max_entries);
+	pptr = array->pptrs[index];
 	if (map_flags & BPF_F_CPU) {
-		cpu = map_flags >> 32;
+		cpu = array_index_nospec((u32)(map_flags >> 32), nr_cpu_ids);
 		ptr = per_cpu_ptr(pptr, cpu);
 		copy_map_value(map, ptr, value);
 		bpf_obj_cancel_fields(map, ptr);
