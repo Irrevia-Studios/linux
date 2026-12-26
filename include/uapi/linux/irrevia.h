@@ -168,8 +168,6 @@ struct irrevia_broker_wx {
 #define IRREVIA_BROKER_DENY_NATIVE _IOW(0xe6, 20, struct irrevia_broker_grant)
 
 #define IRREVIA_INTEGRITY_VERSION	1
-#define IRREVIA_INTEGRITY_VERSION_2	2
-#define IRREVIA_INTEGRITY_VERSION_3	3
 #define IRREVIA_INTEGRITY_MAX_PROCESSES	32
 #define IRREVIA_INTEGRITY_MAX_MODULES	32
 #define IRREVIA_INTEGRITY_MAX_ASSIGNMENTS	16
@@ -231,6 +229,12 @@ struct irrevia_integrity_assignment_v1 {
 	__u32 reserved;
 };
 
+enum irrevia_integrity_hsti_status {
+	IRREVIA_HSTI_UNSUPPORTED,
+	IRREVIA_HSTI_FAILED,
+	IRREVIA_HSTI_PASSED,
+};
+
 struct irrevia_integrity_report_v1 {
 	__u32 version;		/* Input, report version for the ioctl. */
 	__u32 flags;		/* Zero on input, IRREVIA_REPORT_* on output. */
@@ -269,35 +273,17 @@ struct irrevia_integrity_report_v1 {
 	struct irrevia_integrity_process_v1 processes[IRREVIA_INTEGRITY_MAX_PROCESSES];
 	struct irrevia_integrity_module_v1 modules[IRREVIA_INTEGRITY_MAX_MODULES];
 	struct irrevia_integrity_assignment_v1 dma_assignments[IRREVIA_INTEGRITY_MAX_ASSIGNMENTS];
-};
-
-#define IRREVIA_INTEGRITY_REPORT _IOWR(0xe6, 9, struct irrevia_integrity_report_v1)
-
-struct irrevia_integrity_report_v2 {
-	struct irrevia_integrity_report_v1 v1;
 	__u32 ipe_enforcing;
 	__u32 ipe_policy_locked;
 	__u32 enrollment_perf_gate;
 	__u32 livepatch_active;
-	__u32 reserved[4];
-};
-
-#define IRREVIA_INTEGRITY_REPORT_V2 _IOWR(0xe6, 9, struct irrevia_integrity_report_v2)
-
-enum irrevia_integrity_hsti_status {
-	IRREVIA_HSTI_UNSUPPORTED,
-	IRREVIA_HSTI_FAILED,
-	IRREVIA_HSTI_PASSED,
-};
-
-struct irrevia_integrity_report_v3 {
-	struct irrevia_integrity_report_v2 v2;
+	__u32 reserved_ipe[4];
 	__u32 firmware_dma_opt_in;	/* enum irrevia_integrity_state */
 	__u32 hsti_status;		/* enum irrevia_integrity_hsti_status */
-	__u32 reserved[2];
+	__u32 reserved_firmware[2];
 };
 
-#define IRREVIA_INTEGRITY_REPORT_V3 _IOWR(0xe6, 9, struct irrevia_integrity_report_v3)
+#define IRREVIA_INTEGRITY_REPORT _IOWR(0xe6, 9, struct irrevia_integrity_report_v1)
 
 struct irrevia_integrity_enroll_v1 {
 	__u32 version;

@@ -669,19 +669,13 @@ Enable ``CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY`` and add
 ``irrevia_process_integrity`` to the active LSM list to expose
 ``/dev/irrevia-integrity``. An application opens the device read-only and
 issues ``IRREVIA_INTEGRITY_REPORT`` with a
-``struct irrevia_integrity_report_v1``. The input contains the version
-and zero flags. The ioctl fills the record and clears all unused entries
-and reserved bytes. The layout is identical for native and compat tasks.
+``struct irrevia_integrity_report_v1``. Set ``version`` to
+``IRREVIA_INTEGRITY_VERSION`` and ``flags`` to zero. The ioctl fills the
+flat record and clears all unused entries and reserved bytes. The layout
+is identical for native and compat tasks. Existing binaries using earlier
+report ioctls still receive their original record sizes and versions.
 
-Applications can also issue ``IRREVIA_INTEGRITY_REPORT_V2`` with a
-``struct irrevia_integrity_report_v2``. Set ``v1.version`` to
-``IRREVIA_INTEGRITY_VERSION_2`` and ``v1.flags`` to zero. Both formats use
-the same authorization rules and the original ioctl retains its layout.
-
-Version 3 uses ``IRREVIA_INTEGRITY_REPORT_V3`` with
-``struct irrevia_integrity_report_v3``. Set ``v2.v1.version`` to
-``IRREVIA_INTEGRITY_VERSION_3`` and ``v2.v1.flags`` to zero. The firmware
-DMA protection opt-in comes from the platform's ACPI DMAR or IVRS table
+The firmware DMA protection opt-in comes from the platform's ACPI DMAR or IVRS table
 on an EFI boot. It describes the firmware's advertised protection at boot.
 The IOMMU registry and default translation fields describe the running
 kernel. The firmware flag alone cannot establish that translation stayed

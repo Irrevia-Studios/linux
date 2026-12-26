@@ -14,7 +14,7 @@ extern const char *const ipe_boot_policy;
 bool ipe_enabled;
 
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_INTEGRITY
-void irrevia_integrity_ipe(struct irrevia_integrity_report_v2 *report)
+void irrevia_integrity_ipe(struct irrevia_integrity_report_v1 *report)
 {
 	bool active = ipe_enabled && rcu_access_pointer(ipe_active_policy);
 

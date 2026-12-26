@@ -25,9 +25,9 @@ void irrevia_integrity_firewire_inventory(struct irrevia_integrity_inventory_v1 
 void irrevia_integrity_thunderbolt_inventory(struct irrevia_integrity_inventory_v1 *inventory);
 
 #ifdef CONFIG_SECURITY_IPE
-void irrevia_integrity_ipe(struct irrevia_integrity_report_v2 *report);
+void irrevia_integrity_ipe(struct irrevia_integrity_report_v1 *report);
 #else
-static inline void irrevia_integrity_ipe(struct irrevia_integrity_report_v2 *report)
+static inline void irrevia_integrity_ipe(struct irrevia_integrity_report_v1 *report)
 {
 	report->ipe_enforcing = IRREVIA_INTEGRITY_UNSUPPORTED;
 	report->ipe_policy_locked = IRREVIA_INTEGRITY_UNSUPPORTED;

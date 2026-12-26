@@ -10,19 +10,18 @@
 
 #include "kselftest_harness.h"
 
+#define LEGACY_REPORT_IOCTL(size) _IOC(_IOC_READ | _IOC_WRITE, 0xe6, 9, (size))
+
 TEST(irrevia_integrity_abi)
 {
-	EXPECT_EQ(3344, sizeof(struct irrevia_integrity_report_v1));
-	EXPECT_EQ(3344, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT));
+	EXPECT_EQ(3392, sizeof(struct irrevia_integrity_report_v1));
+	EXPECT_EQ(3392, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT));
+	EXPECT_EQ(LEGACY_REPORT_IOCTL(3392), IRREVIA_INTEGRITY_REPORT);
 	EXPECT_EQ(272, offsetof(struct irrevia_integrity_report_v1, processes));
 	EXPECT_EQ(3088, offsetof(struct irrevia_integrity_report_v1, dma_assignments));
-	EXPECT_EQ(3376, sizeof(struct irrevia_integrity_report_v2));
-	EXPECT_EQ(3376, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT_V2));
-	EXPECT_EQ(3344, offsetof(struct irrevia_integrity_report_v2, ipe_enforcing));
-	EXPECT_EQ(3392, sizeof(struct irrevia_integrity_report_v3));
-	EXPECT_EQ(3392, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT_V3));
-	EXPECT_EQ(3376, offsetof(struct irrevia_integrity_report_v3, firmware_dma_opt_in));
-	EXPECT_EQ(3380, offsetof(struct irrevia_integrity_report_v3, hsti_status));
+	EXPECT_EQ(3344, offsetof(struct irrevia_integrity_report_v1, ipe_enforcing));
+	EXPECT_EQ(3376, offsetof(struct irrevia_integrity_report_v1, firmware_dma_opt_in));
+	EXPECT_EQ(3380, offsetof(struct irrevia_integrity_report_v1, hsti_status));
 	EXPECT_EQ(8, _IOC_SIZE(IRREVIA_INTEGRITY_ENROLL));
 	EXPECT_EQ(80, _IOC_SIZE(IRREVIA_BROKER_NEXT_ENROLLMENT));
 	EXPECT_EQ(24, _IOC_SIZE(IRREVIA_BROKER_ENROLLMENT_VERDICT));
@@ -61,21 +60,19 @@ TEST(irrevia_integrity_descriptor)
 	child = fork();
 	ASSERT_GE(child, 0);
 	if (!child) {
-		struct irrevia_integrity_report_v2 extended = {
-			.v1.version = IRREVIA_INTEGRITY_VERSION_2,
-		};
-		struct irrevia_integrity_report_v3 platform = {
-			.v2.v1.version = IRREVIA_INTEGRITY_VERSION_3,
-		};
 		struct irrevia_integrity_inventory_v1 inventory = {
 			.version = IRREVIA_INVENTORY_VERSION,
 		};
 
 		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT, &report) != -1 || errno != EACCES)
 			_exit(1);
-		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT_V2, &extended) != -1 || errno != EACCES)
+		if (ioctl(fd, LEGACY_REPORT_IOCTL(3344), &report) != -1 || errno != EACCES)
 			_exit(1);
-		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT_V3, &platform) != -1 || errno != EACCES)
+		report.version = 2;
+		if (ioctl(fd, LEGACY_REPORT_IOCTL(3376), &report) != -1 || errno != EACCES)
+			_exit(1);
+		report.version = 3;
+		if (ioctl(fd, LEGACY_REPORT_IOCTL(3392), &report) != -1 || errno != EACCES)
 			_exit(1);
 		_exit(ioctl(fd, IRREVIA_INTEGRITY_INVENTORY, &inventory) == -1 &&
 		      errno == EACCES ? 0 : 1);
