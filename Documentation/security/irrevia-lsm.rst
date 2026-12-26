@@ -16,8 +16,8 @@ LSM selection and execution context
 
 ``security/lsm_init.c`` uses ``CONFIG_LSM`` and accepts ``lsm=`` at boot.
 The Irrevia defconfig selects Landlock, Lockdown, Yama, LoadPin, SafeSetID,
-SELinux, IPE, Trusted Executable Paths, Application Permissions, Host
-Process Integrity, integrity, and BPF. IMA and EVM register at the end
+SELinux, IPE, Trusted Executable Paths, Application Permissions, and Host
+Process Integrity. IMA and EVM register at the end
 when compiled. Boot Integrity registers early and the defconfig enables
 it with ``boot_integrity=on``. Application Permissions and Host Process
 Integrity also require the release build to supply the signed executable
@@ -672,8 +672,7 @@ issues ``IRREVIA_INTEGRITY_REPORT`` with a
 ``struct irrevia_integrity_report_v1``. Set ``version`` to
 ``IRREVIA_INTEGRITY_VERSION`` and ``flags`` to zero. The ioctl fills the
 flat record and clears all unused entries and reserved bytes. The layout
-is identical for native and compat tasks. Existing binaries using earlier
-report ioctls still receive their original record sizes and versions.
+is identical for native and compat tasks.
 
 The firmware DMA protection opt-in comes from the platform's ACPI DMAR or IVRS table
 on an EFI boot. It describes the firmware's advertised protection at boot.
@@ -720,7 +719,7 @@ processes visible in the caller's PID namespace. Each process record's
 identifier is valid within the returned snapshot. A numeric PID is
 informational and does not name a kernel object for further queries.
 
-Version 2 reports whether IPE is enforcing an active policy and whether
+The report shows whether IPE is enforcing an active policy and whether
 IPE policy updates are locked. These fields do not describe the contents
 of the active policy. ``enrollment_perf_gate`` describes the enrollment
 profile's restriction on userspace perf opens. Other kernel policies can
