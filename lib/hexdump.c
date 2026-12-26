@@ -9,6 +9,7 @@
 #include <linux/hex.h>
 #include <linux/kernel.h>
 #include <linux/minmax.h>
+#include <linux/nospec.h>
 #include <linux/export.h>
 #include <linux/unaligned.h>
 
@@ -150,6 +151,7 @@ int hex_dump_to_buffer(const void *buf, size_t len, int rowsize, int groupsize,
 
 	if (!linebuflen)
 		goto overflow1;
+	barrier_nospec();
 
 	if (!len)
 		goto nil;
@@ -158,6 +160,7 @@ int hex_dump_to_buffer(const void *buf, size_t len, int rowsize, int groupsize,
 		const u64 *ptr8 = buf;
 
 		for (j = 0; j < ngroups; j++) {
+			barrier_nospec();
 			ret = snprintf(linebuf + lx, linebuflen - lx,
 				       "%s%16.16llx", j ? " " : "",
 				       get_unaligned(ptr8 + j));
@@ -169,6 +172,7 @@ int hex_dump_to_buffer(const void *buf, size_t len, int rowsize, int groupsize,
 		const u32 *ptr4 = buf;
 
 		for (j = 0; j < ngroups; j++) {
+			barrier_nospec();
 			ret = snprintf(linebuf + lx, linebuflen - lx,
 				       "%s%8.8x", j ? " " : "",
 				       get_unaligned(ptr4 + j));
@@ -180,6 +184,7 @@ int hex_dump_to_buffer(const void *buf, size_t len, int rowsize, int groupsize,
 		const u16 *ptr2 = buf;
 
 		for (j = 0; j < ngroups; j++) {
+			barrier_nospec();
 			ret = snprintf(linebuf + lx, linebuflen - lx,
 				       "%s%4.4x", j ? " " : "",
 				       get_unaligned(ptr2 + j));
@@ -191,13 +196,16 @@ int hex_dump_to_buffer(const void *buf, size_t len, int rowsize, int groupsize,
 		for (j = 0; j < len; j++) {
 			if (linebuflen < lx + 2)
 				goto overflow2;
+			barrier_nospec();
 			ch = ptr[j];
 			linebuf[lx++] = hex_asc_hi(ch);
 			if (linebuflen < lx + 2)
 				goto overflow2;
+			barrier_nospec();
 			linebuf[lx++] = hex_asc_lo(ch);
 			if (linebuflen < lx + 2)
 				goto overflow2;
+			barrier_nospec();
 			linebuf[lx++] = ' ';
 		}
 		if (j)
@@ -209,18 +217,22 @@ int hex_dump_to_buffer(const void *buf, size_t len, int rowsize, int groupsize,
 	while (lx < ascii_column) {
 		if (linebuflen < lx + 2)
 			goto overflow2;
+		barrier_nospec();
 		linebuf[lx++] = ' ';
 	}
 	for (j = 0; j < len; j++) {
 		if (linebuflen < lx + 2)
 			goto overflow2;
+		barrier_nospec();
 		ch = ptr[j];
 		linebuf[lx++] = (isascii(ch) && isprint(ch)) ? ch : '.';
 	}
 nil:
+	barrier_nospec();
 	linebuf[lx] = '\0';
 	return lx;
 overflow2:
+	barrier_nospec();
 	linebuf[lx++] = '\0';
 overflow1:
 	return ascii ? ascii_column + len : (groupsize * 2 + 1) * ngroups - 1;

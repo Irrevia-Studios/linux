@@ -30,6 +30,7 @@
 #include <linux/cpu.h>
 #include <linux/kvm_host.h>
 #include <linux/highmem.h>
+#include <linux/nospec.h>
 #include <linux/sched/cputime.h>
 #include <linux/spinlock.h>
 #include <linux/eventfd.h>
@@ -67,6 +68,7 @@ static void stimer_mark_pending(struct kvm_vcpu_hv_stimer *stimer,
 
 static inline u64 synic_read_sint(struct kvm_vcpu_hv_synic *synic, int sint)
 {
+	sint = array_index_nospec(sint, ARRAY_SIZE(synic->sint));
 	return atomic64_read(&synic->sint[sint]);
 }
 
@@ -176,6 +178,7 @@ static int synic_set_sint(struct kvm_vcpu_hv_synic *synic, int sint,
 	 */
 	old_vector = synic_read_sint(synic, sint) & HV_SYNIC_SINT_VECTOR_MASK;
 
+	sint = array_index_nospec(sint, ARRAY_SIZE(synic->sint));
 	atomic64_set(&synic->sint[sint], data);
 
 	synic_update_vector(synic, old_vector);
@@ -466,7 +469,7 @@ static int synic_get_msr(struct kvm_vcpu_hv_synic *synic, u32 msr, u64 *pdata,
 		*pdata = 0;
 		break;
 	case HV_X64_MSR_SINT0 ... HV_X64_MSR_SINT15:
-		*pdata = atomic64_read(&synic->sint[msr - HV_X64_MSR_SINT0]);
+		*pdata = synic_read_sint(synic, msr - HV_X64_MSR_SINT0);
 		break;
 	default:
 		ret = 1;
@@ -1624,8 +1627,9 @@ static int kvm_hv_set_msr(struct kvm_vcpu *vcpu, u32 msr, u64 data, bool host)
 	case HV_X64_MSR_STIMER1_CONFIG:
 	case HV_X64_MSR_STIMER2_CONFIG:
 	case HV_X64_MSR_STIMER3_CONFIG: {
-		int timer_index = (msr - HV_X64_MSR_STIMER0_CONFIG)/2;
+		int timer_index = (msr - HV_X64_MSR_STIMER0_CONFIG) / 2;
 
+		timer_index = array_index_nospec(timer_index, HV_SYNIC_STIMER_COUNT);
 		return stimer_set_config(to_hv_stimer(vcpu, timer_index),
 					 data, host);
 	}
@@ -1633,8 +1637,9 @@ static int kvm_hv_set_msr(struct kvm_vcpu *vcpu, u32 msr, u64 data, bool host)
 	case HV_X64_MSR_STIMER1_COUNT:
 	case HV_X64_MSR_STIMER2_COUNT:
 	case HV_X64_MSR_STIMER3_COUNT: {
-		int timer_index = (msr - HV_X64_MSR_STIMER0_COUNT)/2;
+		int timer_index = (msr - HV_X64_MSR_STIMER0_COUNT) / 2;
 
+		timer_index = array_index_nospec(timer_index, HV_SYNIC_STIMER_COUNT);
 		return stimer_set_count(to_hv_stimer(vcpu, timer_index),
 					data, host);
 	}
@@ -1744,8 +1749,9 @@ static int kvm_hv_get_msr(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata,
 	case HV_X64_MSR_STIMER1_CONFIG:
 	case HV_X64_MSR_STIMER2_CONFIG:
 	case HV_X64_MSR_STIMER3_CONFIG: {
-		int timer_index = (msr - HV_X64_MSR_STIMER0_CONFIG)/2;
+		int timer_index = (msr - HV_X64_MSR_STIMER0_CONFIG) / 2;
 
+		timer_index = array_index_nospec(timer_index, HV_SYNIC_STIMER_COUNT);
 		return stimer_get_config(to_hv_stimer(vcpu, timer_index),
 					 pdata);
 	}
@@ -1753,8 +1759,9 @@ static int kvm_hv_get_msr(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata,
 	case HV_X64_MSR_STIMER1_COUNT:
 	case HV_X64_MSR_STIMER2_COUNT:
 	case HV_X64_MSR_STIMER3_COUNT: {
-		int timer_index = (msr - HV_X64_MSR_STIMER0_COUNT)/2;
+		int timer_index = (msr - HV_X64_MSR_STIMER0_COUNT) / 2;
 
+		timer_index = array_index_nospec(timer_index, HV_SYNIC_STIMER_COUNT);
 		return stimer_get_count(to_hv_stimer(vcpu, timer_index),
 					pdata);
 	}

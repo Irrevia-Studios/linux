@@ -13,6 +13,7 @@
  */
 
 #include <linux/kvm_host.h>
+#include <linux/nospec.h>
 #include <linux/slab.h>
 #include <linux/srcu.h>
 #include <linux/export.h>
@@ -28,6 +29,7 @@ int kvm_irq_map_gsi(struct kvm *kvm,
 	irq_rt = srcu_dereference_check(kvm->irq_routing, &kvm->irq_srcu,
 					lockdep_is_held(&kvm->irq_lock));
 	if (irq_rt && gsi < irq_rt->nr_rt_entries) {
+		gsi = array_index_nospec(gsi, irq_rt->nr_rt_entries);
 		hlist_for_each_entry(e, &irq_rt->map[gsi], link) {
 			entries[n] = *e;
 			++n;
@@ -42,6 +44,9 @@ int kvm_irq_map_chip_pin(struct kvm *kvm, unsigned irqchip, unsigned pin)
 	struct kvm_irq_routing_table *irq_rt;
 
 	irq_rt = srcu_dereference(kvm->irq_routing, &kvm->irq_srcu);
+	if (!irq_rt || irqchip >= KVM_NR_IRQCHIPS || pin >= KVM_IRQCHIP_NUM_PINS)
+		return -1;
+	barrier_nospec();
 	return irq_rt->chip[irqchip][pin];
 }
 
@@ -131,7 +136,7 @@ static int setup_routing_entry(struct kvm *kvm,
 {
 	struct kvm_kernel_irq_routing_entry *ei;
 	int r;
-	u32 gsi = array_index_nospec(ue->gsi, KVM_MAX_IRQ_ROUTES);
+	u32 gsi = array_index_nospec(ue->gsi, rt->nr_rt_entries);
 
 	/*
 	 * Do not allow GSI to be mapped to the same irqchip more than once.
@@ -148,8 +153,10 @@ static int setup_routing_entry(struct kvm *kvm,
 	r = kvm_set_routing_entry(kvm, e, ue);
 	if (r)
 		return r;
-	if (e->type == KVM_IRQ_ROUTING_IRQCHIP)
+	if (e->type == KVM_IRQ_ROUTING_IRQCHIP) {
+		barrier_nospec();
 		rt->chip[e->irqchip.irqchip][e->irqchip.pin] = e->gsi;
+	}
 
 	hlist_add_head(&e->link, &rt->map[e->gsi]);
 

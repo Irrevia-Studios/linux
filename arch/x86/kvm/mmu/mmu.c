@@ -2611,6 +2611,7 @@ static void shadow_walk_init_using_root(struct kvm_shadow_walk_iterator *iterato
 		 * the active root_hpa is valid here.
 		 */
 		BUG_ON(root != vcpu->arch.mmu->root.hpa);
+		barrier_nospec();
 
 		iterator->shadow_addr
 			= vcpu->arch.mmu->pae_root[(addr >> 30) & 3];

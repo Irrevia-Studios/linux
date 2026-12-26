@@ -10,11 +10,15 @@
 #include <asm/cpu_entry_area.h>
 
 #include <linux/debug_locks.h>
+#include <linux/nospec.h>
 #include <linux/smp.h>
 #include <linux/percpu.h>
 
 static inline void fill_ldt(struct desc_struct *desc, const struct user_desc *info)
 {
+	/* Complete the caller's segment checks before constructing the descriptor. */
+	barrier_nospec();
+
 	desc->limit0		= info->limit & 0x0ffff;
 
 	desc->base0		= (info->base_addr & 0x0000ffff);

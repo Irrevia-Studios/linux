@@ -231,9 +231,10 @@ static inline bool kvm_apic_map_get_logical_dest(struct kvm_apic_map *map,
 		u32 max_apic_id = map->max_apic_id;
 
 		if (offset <= max_apic_id) {
-			u8 cluster_size = min(max_apic_id - offset + 1, 16U);
+			u8 cluster_size;
 
-			offset = array_index_nospec(offset, map->max_apic_id + 1);
+			offset = array_index_nospec(offset, max_apic_id + 1);
+			cluster_size = min(max_apic_id - offset + 1, 16U);
 			*cluster = &map->phys_map[offset];
 			*mask = dest_id & (0xffff >> (16 - cluster_size));
 		} else {
