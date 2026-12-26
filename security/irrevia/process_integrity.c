@@ -35,13 +35,6 @@
 
 #define IRREVIA_REPORT_PROCESS_SCAN_LIMIT 4096
 
-/* Earlier report ioctls copied a prefix of the current wire layout. */
-#define IRREVIA_REPORT_LEGACY_V1_SIZE 3344
-#define IRREVIA_REPORT_LEGACY_V2_SIZE 3376
-#define IRREVIA_REPORT_LEGACY_IOCTL(size) \
-	_IOC(_IOC_DIR(IRREVIA_INTEGRITY_REPORT), _IOC_TYPE(IRREVIA_INTEGRITY_REPORT), \
-	     _IOC_NR(IRREVIA_INTEGRITY_REPORT), (size))
-
 static bool process_integrity_active __ro_after_init;
 static unsigned int firmware_dma_opt_in __ro_after_init;
 static bool unconfined_dma_seen __read_mostly;
@@ -57,7 +50,6 @@ struct integrity_grant {
 struct integrity_snapshot_auth {
 	u64 generation;
 	u64 policy;
-	u32 version;
 };
 
 static DEFINE_SPINLOCK(integrity_grant_lock);
@@ -71,10 +63,6 @@ static const struct lsm_id process_integrity_lsmid = {
 	.id = LSM_ID_IRREVIA_PROCESS_INTEGRITY,
 };
 
-static_assert(offsetof(struct irrevia_integrity_report_v1, ipe_enforcing) ==
-	      IRREVIA_REPORT_LEGACY_V1_SIZE);
-static_assert(offsetof(struct irrevia_integrity_report_v1, firmware_dma_opt_in) ==
-	      IRREVIA_REPORT_LEGACY_V2_SIZE);
 static_assert(sizeof(struct irrevia_integrity_report_v1) == 3392);
 static_assert(sizeof(struct irrevia_integrity_inventory_v1) == 12904);
 
@@ -145,7 +133,7 @@ static int integrity_snapshot_grant(const struct cred *cred, struct integrity_sn
 }
 
 static int integrity_snapshot_prepare(const struct cred *cred, void __user *argument,
-				      u32 version, u32 legacy_version, size_t size,
+				      u32 version, size_t size,
 				      struct integrity_snapshot_auth *auth)
 {
 	struct {
@@ -159,8 +147,7 @@ static int integrity_snapshot_prepare(const struct cred *cred, void __user *argu
 		return ret;
 	if (copy_from_user(&request, argument, sizeof(request)))
 		return -EFAULT;
-	if (request.flags || !request.version ||
-	    (request.version != version && request.version != legacy_version))
+	if (request.flags || request.version != version)
 		return -EINVAL;
 	if (!current->mm)
 		return -ENODATA;
@@ -168,7 +155,6 @@ static int integrity_snapshot_prepare(const struct cred *cred, void __user *argu
 		return -EFAULT;
 	if (atomic_cmpxchg(&cred->user->irrevia_integrity_report, 0, 1))
 		return -EAGAIN;
-	auth->version = request.version;
 	return 0;
 }
 
@@ -348,16 +334,15 @@ truncated:
 	report->flags |= IRREVIA_REPORT_PROCESSES_TRUNCATED;
 }
 
-static long integrity_report(void __user *argument, u32 version,
-			     u32 legacy_version, size_t size)
+static long integrity_report(void __user *argument)
 {
 	struct irrevia_integrity_report_v1 *report __free(kfree) = NULL;
 	const struct cred *cred = current_cred();
 	struct integrity_snapshot_auth auth;
 	int ret;
 
-	ret = integrity_snapshot_prepare(cred, argument, version, legacy_version,
-					 size, &auth);
+	ret = integrity_snapshot_prepare(cred, argument, IRREVIA_INTEGRITY_VERSION,
+					 sizeof(*report), &auth);
 	if (ret)
 		return ret;
 	report = kzalloc_obj(*report, GFP_KERNEL_ACCOUNT);
@@ -366,7 +351,7 @@ static long integrity_report(void __user *argument, u32 version,
 		goto out;
 	}
 
-	report->version = auth.version;
+	report->version = IRREVIA_INTEGRITY_VERSION;
 	report->capture_boottime_ns = ktime_get_boottime_ns();
 	report->policy_generation = auth.policy;
 	ret = irrevia_report_current_image(cred, report->caller_image_sha384);
@@ -381,18 +366,14 @@ static long integrity_report(void __user *argument, u32 version,
 		integrity_state(IS_ENABLED(CONFIG_DENY_EXECSTACK_EXECMOD_EXECHEAP));
 	integrity_collect_kernel(report);
 	integrity_collect_processes(report, cred);
-	if (size >= IRREVIA_REPORT_LEGACY_V2_SIZE) {
-		irrevia_integrity_ipe(report);
-		report->enrollment_perf_gate = IRREVIA_INTEGRITY_UNSUPPORTED;
-		if (IS_ENABLED(CONFIG_PERF_EVENTS))
-			report->enrollment_perf_gate =
-				integrity_state(integrity_blocks_userspace_perf());
-		report->livepatch_active = irrevia_integrity_livepatch();
-	}
-	if (size == sizeof(*report)) {
-		report->firmware_dma_opt_in = firmware_dma_opt_in;
-		report->hsti_status = irrevia_efi_hsti_status;
-	}
+	irrevia_integrity_ipe(report);
+	report->enrollment_perf_gate = IRREVIA_INTEGRITY_UNSUPPORTED;
+	if (IS_ENABLED(CONFIG_PERF_EVENTS))
+		report->enrollment_perf_gate =
+			integrity_state(integrity_blocks_userspace_perf());
+	report->livepatch_active = irrevia_integrity_livepatch();
+	report->firmware_dma_opt_in = firmware_dma_opt_in;
+	report->hsti_status = irrevia_efi_hsti_status;
 
 	ret = integrity_snapshot_recheck(cred, &auth);
 	if (ret)
@@ -400,7 +381,7 @@ static long integrity_report(void __user *argument, u32 version,
 	report->captured_until_boottime_ns = ktime_get_boottime_ns();
 	if (report->captured_until_boottime_ns - report->capture_boottime_ns > NSEC_PER_SEC)
 		report->flags |= IRREVIA_REPORT_STALE;
-	if (copy_to_user_nofault(argument, report, size))
+	if (copy_to_user_nofault(argument, report, sizeof(*report)))
 		ret = -EFAULT;
 out:
 	atomic_set_release(&cred->user->irrevia_integrity_report, 0);
@@ -510,7 +491,7 @@ static long integrity_inventory(void __user *argument)
 	if (!task_exec_state_enrolled(current))
 		return -EACCES;
 	ret = integrity_snapshot_prepare(cred, argument, IRREVIA_INVENTORY_VERSION,
-					 0, sizeof(*inventory), &auth);
+					 sizeof(*inventory), &auth);
 	if (ret)
 		return ret;
 	inventory = kvzalloc_obj(*inventory, GFP_KERNEL_ACCOUNT);
@@ -561,13 +542,7 @@ static long integrity_ioctl(struct file *file, unsigned int command, unsigned lo
 		return -EACCES;
 	switch (command) {
 	case IRREVIA_INTEGRITY_REPORT:
-		/* The former version 3 used the same ioctl number and layout. */
-		return integrity_report((void __user *)arg, IRREVIA_INTEGRITY_VERSION,
-					3, _IOC_SIZE(command));
-	case IRREVIA_REPORT_LEGACY_IOCTL(IRREVIA_REPORT_LEGACY_V1_SIZE):
-		return integrity_report((void __user *)arg, 1, 0, _IOC_SIZE(command));
-	case IRREVIA_REPORT_LEGACY_IOCTL(IRREVIA_REPORT_LEGACY_V2_SIZE):
-		return integrity_report((void __user *)arg, 2, 0, _IOC_SIZE(command));
+		return integrity_report((void __user *)arg);
 #ifdef CONFIG_SECURITY_IRREVIA_PROCESS_ENROLLMENT
 	case IRREVIA_INTEGRITY_ENROLL:
 		return integrity_enroll((void __user *)arg);

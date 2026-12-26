@@ -10,13 +10,14 @@
 
 #include "kselftest_harness.h"
 
-#define LEGACY_REPORT_IOCTL(size) _IOC(_IOC_READ | _IOC_WRITE, 0xe6, 9, (size))
+#define REPORT_IOCTL_WITH_SIZE(size) _IOC(_IOC_READ | _IOC_WRITE, 0xe6, 9, (size))
 
 TEST(irrevia_integrity_abi)
 {
+	EXPECT_EQ(1, IRREVIA_INTEGRITY_VERSION);
 	EXPECT_EQ(3392, sizeof(struct irrevia_integrity_report_v1));
 	EXPECT_EQ(3392, _IOC_SIZE(IRREVIA_INTEGRITY_REPORT));
-	EXPECT_EQ(LEGACY_REPORT_IOCTL(3392), IRREVIA_INTEGRITY_REPORT);
+	EXPECT_EQ(REPORT_IOCTL_WITH_SIZE(3392), IRREVIA_INTEGRITY_REPORT);
 	EXPECT_EQ(272, offsetof(struct irrevia_integrity_report_v1, processes));
 	EXPECT_EQ(3088, offsetof(struct irrevia_integrity_report_v1, dma_assignments));
 	EXPECT_EQ(3344, offsetof(struct irrevia_integrity_report_v1, ipe_enforcing));
@@ -50,6 +51,10 @@ TEST(irrevia_integrity_descriptor)
 
 	EXPECT_EQ(-1, ioctl(fd, 0, &report));
 	EXPECT_EQ(ENOTTY, errno);
+	EXPECT_EQ(-1, ioctl(fd, REPORT_IOCTL_WITH_SIZE(3344), &report));
+	EXPECT_EQ(ENOTTY, errno);
+	EXPECT_EQ(-1, ioctl(fd, REPORT_IOCTL_WITH_SIZE(3376), &report));
+	EXPECT_EQ(ENOTTY, errno);
 	EXPECT_EQ(-1, read(fd, &byte, sizeof(byte)));
 	EXPECT_EQ(EINVAL, errno);
 	mapping = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
@@ -65,14 +70,6 @@ TEST(irrevia_integrity_descriptor)
 		};
 
 		if (ioctl(fd, IRREVIA_INTEGRITY_REPORT, &report) != -1 || errno != EACCES)
-			_exit(1);
-		if (ioctl(fd, LEGACY_REPORT_IOCTL(3344), &report) != -1 || errno != EACCES)
-			_exit(1);
-		report.version = 2;
-		if (ioctl(fd, LEGACY_REPORT_IOCTL(3376), &report) != -1 || errno != EACCES)
-			_exit(1);
-		report.version = 3;
-		if (ioctl(fd, LEGACY_REPORT_IOCTL(3392), &report) != -1 || errno != EACCES)
 			_exit(1);
 		_exit(ioctl(fd, IRREVIA_INTEGRITY_INVENTORY, &inventory) == -1 &&
 		      errno == EACCES ? 0 : 1);
